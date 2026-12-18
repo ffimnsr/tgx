@@ -24,15 +24,15 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-musl
             archive_ext: tar.gz
-            binary_name: tw-dl
+            binary_name: tgx
           - os: macos-latest
             target: x86_64-apple-darwin
             archive_ext: tar.gz
-            binary_name: tw-dl
+            binary_name: tgx
           - os: macos-latest
             target: aarch64-apple-darwin
             archive_ext: tar.gz
-            binary_name: tw-dl
+            binary_name: tgx
 
     steps:
       - name: Checkout
@@ -63,7 +63,7 @@ jobs:
           else
             VERSION="$(grep '^version = ' Cargo.toml | head -n1 | cut -d '"' -f2)"
           fi
-          BASENAME="tw-dl-${VERSION}-${{ matrix.target }}"
+          BASENAME="tgx-${VERSION}-${{ matrix.target }}"
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "basename=${BASENAME}" >> "${GITHUB_OUTPUT}"
 
@@ -73,7 +73,7 @@ jobs:
           set -euo pipefail
           BASENAME="${{ steps.meta.outputs.basename }}"
           mkdir -p "${BASENAME}"
-          cp "target/${{ matrix.target }}/release/${{ matrix.binary_name }}" "${BASENAME}/tw-dl"
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary_name }}" "${BASENAME}/tgx"
           cp README.md LICENSE "${BASENAME}/"
           tar -czf "${BASENAME}.tar.gz" "${BASENAME}"
           shasum -a 256 "${BASENAME}.tar.gz" | awk '{print $1 "  ${{ steps.meta.outputs.basename }}.tar.gz"}' > "${BASENAME}.tar.gz.sha256"

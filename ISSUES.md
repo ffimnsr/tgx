@@ -1,6 +1,6 @@
 # ISSUES
 
-This file tracks feature ideas and follow-up work for `tw-dl`.
+This file tracks feature ideas and follow-up work for `tgx`.
 
 The list is intentionally descriptive so it can serve as both a roadmap and an issue drafting source later. Items are grouped by theme, not by implementation order.
 
@@ -101,7 +101,7 @@ The list is intentionally descriptive so it can serve as both a roadmap and an i
 - [x] Add archive mode that stores downloaded item metadata in SQLite or JSON.
 - [x] Add export/import support for manifests and checkpoints.
 - [x] Emit canonical source links in manifests and output where possible.
-- [x] Split reusable logic into a library crate so other Rust tools can integrate with `tw-dl`.
+- [x] Split reusable logic into a library crate so other Rust tools can integrate with `tgx`.
 - [ ] Add archive-aware skip mode so previously downloaded items can be skipped across separate runs, not only within the current checkpoint file.
 
 ## Sync and Automation

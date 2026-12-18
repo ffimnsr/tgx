@@ -1268,7 +1268,7 @@ mod tests {
     #[tokio::test]
     async fn test_load_completed_links() {
         let path = std::env::temp_dir().join(format!(
-            "tw-dl-checkpoint-{}-{}.jsonl",
+            "tgx-checkpoint-{}-{}.jsonl",
             std::process::id(),
             crate::output::unix_timestamp()
         ));
@@ -1312,7 +1312,7 @@ mod tests {
     #[tokio::test]
     async fn test_load_failed_links() {
         let path = std::env::temp_dir().join(format!(
-            "tw-dl-failed-links-{}-{}.jsonl",
+            "tgx-failed-links-{}-{}.jsonl",
             std::process::id(),
             crate::output::unix_timestamp()
         ));

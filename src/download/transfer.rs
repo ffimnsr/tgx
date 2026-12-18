@@ -1623,7 +1623,7 @@ mod tests {
     #[tokio::test]
     async fn test_choose_suffix_output_path_picks_next_available_name() {
         let base = std::env::temp_dir().join(format!(
-            "tw-dl-suffix-{}-{}",
+            "tgx-suffix-{}-{}",
             std::process::id(),
             crate::output::unix_timestamp()
         ));
@@ -1662,7 +1662,7 @@ mod tests {
     #[tokio::test]
     async fn test_inspect_output_collision() {
         let base = std::env::temp_dir().join(format!(
-            "tw-dl-collision-{}-{}",
+            "tgx-collision-{}-{}",
             std::process::id(),
             crate::output::unix_timestamp()
         ));

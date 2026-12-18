@@ -2,18 +2,18 @@ use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-use tw_dl::output::JSON_SCHEMA_VERSION;
+use tgx::output::JSON_SCHEMA_VERSION;
 
 fn bin_path() -> &'static str {
-    env!("CARGO_BIN_EXE_tw-dl")
+    env!("CARGO_BIN_EXE_tgx")
 }
 
 fn temp_path(name: &str, extension: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "tw-dl-{}-{}-{}.{}",
+        "tgx-{}-{}-{}.{}",
         name,
         std::process::id(),
-        tw_dl::output::unix_timestamp(),
+        tgx::output::unix_timestamp(),
         extension
     ))
 }
@@ -128,9 +128,9 @@ fn test_completions_bash_cli() {
     assert!(result.status.success(), "{:?}", result);
 
     let stdout = String::from_utf8(result.stdout).unwrap();
-    assert!(stdout.contains("_tw-dl()"));
-    assert!(stdout.contains("complete -F _tw-dl"));
-    assert!(stdout.contains("tw-dl"));
+    assert!(stdout.contains("_tgx()"));
+    assert!(stdout.contains("complete -F _tgx"));
+    assert!(stdout.contains("tgx"));
 }
 
 #[test]
@@ -143,8 +143,8 @@ fn test_completions_zsh_cli() {
     assert!(result.status.success(), "{:?}", result);
 
     let stdout = String::from_utf8(result.stdout).unwrap();
-    assert!(stdout.contains("#compdef tw-dl"));
-    assert!(stdout.contains("_tw-dl()"));
+    assert!(stdout.contains("#compdef tgx"));
+    assert!(stdout.contains("_tgx()"));
 }
 
 #[test]
@@ -157,8 +157,8 @@ fn test_completions_fish_cli() {
     assert!(result.status.success(), "{:?}", result);
 
     let stdout = String::from_utf8(result.stdout).unwrap();
-    assert!(stdout.contains("complete -c tw-dl"));
-    assert!(stdout.contains("__fish_tw_dl_needs_command"));
+    assert!(stdout.contains("complete -c tgx"));
+    assert!(stdout.contains("__fish_tgx_needs_command"));
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn test_completions_powershell_cli() {
 
     let stdout = String::from_utf8(result.stdout).unwrap();
     assert!(stdout.contains("Register-ArgumentCompleter"));
-    assert!(stdout.contains("-CommandName 'tw-dl'"));
+    assert!(stdout.contains("-CommandName 'tgx'"));
 }
 
 #[test]

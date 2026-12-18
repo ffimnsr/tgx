@@ -96,14 +96,14 @@ mod tests {
 
     #[test]
     fn test_load_config_missing_file() {
-        let path = PathBuf::from("/tmp/tw-dl-config-missing.toml");
+        let path = PathBuf::from("/tmp/tgx-config-missing.toml");
         let loaded = load_config(&path).unwrap();
         assert!(loaded.is_none());
     }
 
     #[test]
     fn test_load_config_parses_toml() {
-        let base = std::env::temp_dir().join(format!("tw-dl-config-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("tgx-config-{}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
         let path = base.join("config.toml");
         std::fs::write(

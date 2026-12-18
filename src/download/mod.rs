@@ -368,7 +368,7 @@ pub async fn cmd_resolve(
 async fn ensure_authorized(client: &ResilientClient) -> Result<()> {
     let current_client = client.client().await;
     if !current_client.is_authorized().await? {
-        bail!("Not logged in. Run `tw-dl login` first.");
+        bail!("Not logged in. Run `tgx login` first.");
     }
     Ok(())
 }

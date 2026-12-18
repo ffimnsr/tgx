@@ -1,5 +1,5 @@
 [package]
-name = "tw-dl"
+name = "tgx"
 version = "0.2.2"
 edition = "2021"
 description = "A CLI tool for downloading Telegram media via MTProto"
@@ -7,7 +7,7 @@ license = "MIT"
 authors = ["Edward Fitz Abucay"]
 
 [[bin]]
-name = "tw-dl"
+name = "tgx"
 path = "src/main.rs"
 
 [dependencies]
@@ -23,7 +23,6 @@ dirs = "6.0.0"
 anyhow = "1"
 rpassword = "7"
 regex = "1"
-tokio-util = { version = "0.7", features = ["io"] }
 dotenvy = "0.15"
 toml = "1.1.2"
 sha2 = "0.10"

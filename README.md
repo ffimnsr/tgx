@@ -1,6 +1,6 @@
-# tw-dl (Telegram Web Downloader)
+# tgx (Telegram Web Downloader)
 
-`tw-dl` is a Rust CLI for downloading Telegram media through MTProto.
+`tgx` is a Rust CLI for downloading Telegram media through MTProto.
 
 It signs in as your normal Telegram account and can download media from chats, channels, and groups your account can already access. It does not bypass Telegram permissions or restrictions.
 
@@ -33,7 +33,7 @@ It signs in as your normal Telegram account and can download media from chats, c
 - Supports JSONL archives for downloaded item metadata
 - Supports shell completion generation for Bash, Zsh, Fish, and PowerShell
 - Emits stable schema-tagged JSON envelopes for scripting
-- Exposes reusable logic as a `tw_dl` library crate
+- Exposes reusable logic as a `tgx` library crate
 - Shows transfer throughput, retry count, and backoff state in progress output
 - Supports stale session-lock expiry and manual recovery with `--force-unlock`
 - Supports metadata inspection without downloading via `inspect`
@@ -44,16 +44,16 @@ It signs in as your normal Telegram account and can download media from chats, c
 ## Quick Start
 
 ```bash
-git clone https://github.com/ffimnsr/tw-dl
-cd tw-dl
+git clone https://github.com/ffimnsr/tgx
+cd tgx
 cargo build --release
 
 cp .env.example .env
 # edit .env and fill in your Telegram API credentials
 
-./target/release/tw-dl login
-./target/release/tw-dl download https://t.me/channelname/123
-./target/release/tw-dl download --include-comments https://t.me/channelname/123
+./target/release/tgx login
+./target/release/tgx download https://t.me/channelname/123
+./target/release/tgx download --include-comments https://t.me/channelname/123
 ```
 
 ## Requirements
@@ -73,7 +73,7 @@ cargo build --release
 The compiled binary will be available at:
 
 ```bash
-./target/release/tw-dl
+./target/release/tgx
 ```
 
 Optional global install:
@@ -85,6 +85,27 @@ cargo install --path . --locked
 `--locked` is currently required because the `grammers` dependency chain resolves
 through a yanked `glass_pumpkin` release during fresh dependency resolution.
 This repository's checked-in `Cargo.lock` still installs correctly.
+
+### Upgrading from `tw-dl`
+
+`tgx` is a rename of `tw-dl`, including the binary name, package name, default state
+directory, and hook environment variables. Existing installations keep their files in
+the old directory until they migrate them manually:
+
+```bash
+# Linux/macOS
+mv ~/.config/tw-dl ~/.config/tgx
+
+# Windows (PowerShell)
+Move-Item "$env:APPDATA\tw-dl" "$env:APPDATA\tgx"
+```
+
+Moving the directory carries over `config.toml`, the authenticated `session` database,
+and any adjacent lock file. If `--session-path` was used with a custom location, no
+change is needed for that file.
+
+Hooks must replace the old `TW_DL_*` variables with `TGX_COMMAND`, `TGX_EVENT`,
+`TGX_SCHEMA_VERSION`, and `TGX_EVENT_JSON`.
 
 ## Configuration
 
@@ -99,7 +120,7 @@ Treat these like secrets.
 
 ### 2. Create a `.env` File
 
-`tw-dl` loads `.env` automatically with `dotenvy`.
+`tgx` loads `.env` automatically with `dotenvy`.
 
 ```env
 TELEGRAM_API_ID=12345678
@@ -130,10 +151,10 @@ $env:TELEGRAM_API_HASH="abcdef1234567890abcdef1234567890"
 
 ## First Login
 
-Authenticate once and `tw-dl` will save your session locally.
+Authenticate once and `tgx` will save your session locally.
 
 ```bash
-tw-dl login
+tgx login
 ```
 
 You will be prompted for:
@@ -145,11 +166,11 @@ You will be prompted for:
 Example:
 
 ```bash
-$ tw-dl login
+$ tgx login
 Phone number (international format, e.g. +15550001234): +15550001234
 Enter the code you received: 12345
 Signed in as Alice (id: 123456789)
-Session saved to '/Users/alice/.config/tw-dl/session'.
+Session saved to '/Users/alice/.config/tgx/session'.
 ```
 
 ## Command Overview
@@ -157,12 +178,12 @@ Session saved to '/Users/alice/.config/tw-dl/session'.
 Top-level help:
 
 ```text
-Usage: tw-dl [OPTIONS] <COMMAND>
+Usage: tgx [OPTIONS] <COMMAND>
 ```
 
 Commands:
 
-- `init` - create `~/.config/tw-dl/config.toml` interactively
+- `init` - create `~/.config/tgx/config.toml` interactively
 - `login` - authenticate and save a session
 - `logout` - remove the saved session
 - `session repair` - refresh cached per-datacenter session keys (no re-login needed)
@@ -193,10 +214,10 @@ Global options:
 
 ### `init`
 
-Create `~/.config/tw-dl/config.toml` interactively.
+Create `~/.config/tgx/config.toml` interactively.
 
 ```bash
-tw-dl init
+tgx init
 ```
 
 Options:
@@ -207,8 +228,8 @@ Options:
 Examples:
 
 ```bash
-tw-dl init
-tw-dl init --force
+tgx init
+tgx init --force
 ```
 
 ### `login`
@@ -216,7 +237,7 @@ tw-dl init --force
 Authenticate interactively and save your session.
 
 ```bash
-tw-dl login
+tgx login
 ```
 
 Options:
@@ -227,8 +248,8 @@ Options:
 Examples:
 
 ```bash
-tw-dl login
-tw-dl --session-path ~/.config/tw-dl/work.session login
+tgx login
+tgx --session-path ~/.config/tgx/work.session login
 ```
 
 ### `logout`
@@ -236,7 +257,7 @@ tw-dl --session-path ~/.config/tw-dl/work.session login
 Remove the saved Telegram session file.
 
 ```bash
-tw-dl logout
+tgx logout
 ```
 
 Options:
@@ -245,17 +266,17 @@ Options:
 
 ### `session repair`
 
-Drop cached per-datacenter auth keys so `tw-dl` re-exports them on the next
+Drop cached per-datacenter auth keys so `tgx` re-exports them on the next
 media request. The account authorization is kept intact, so no login code is
 required.
 
 ```bash
-tw-dl session repair
-tw-dl --json session repair
+tgx session repair
+tgx --json session repair
 ```
 
 Use this when downloads fail with `401: SESSION_REVOKED` after Telegram revoked
-a session, while `tw-dl whoami` still works.
+a session, while `tgx whoami` still works.
 
 Options:
 
@@ -267,7 +288,7 @@ Options:
 Print the currently authenticated user as JSON.
 
 ```bash
-tw-dl whoami
+tgx whoami
 ```
 
 Options:
@@ -291,7 +312,7 @@ Example output:
 Download media from a Telegram message.
 
 ```bash
-tw-dl download [OPTIONS] [LINK]
+tgx download [OPTIONS] [LINK]
 ```
 
 Arguments:
@@ -349,8 +370,8 @@ Notes:
 - `--checkpoint` is valid with `--file`, stdin batch input, and `--retry-from`
 - `--continue-on-error` is the default batch behavior; `--fail-fast` makes the stop condition explicit
 - `--from-line` and `--to-line` apply to physical input lines and are valid with `--file` or stdin batch input
-- `--file -` or piping to `tw-dl download` reads batch input from stdin
-- hooks receive JSON in `TW_DL_EVENT_JSON` and on stdin, with `TW_DL_COMMAND`, `TW_DL_EVENT`, and `TW_DL_SCHEMA_VERSION` also set
+- `--file -` or piping to `tgx download` reads batch input from stdin
+- hooks receive JSON in `TGX_EVENT_JSON` and on stdin, with `TGX_COMMAND`, `TGX_EVENT`, and `TGX_SCHEMA_VERSION` also set
 - `--archive` writes one JSONL record per processed item using the same stable schema version as stdout
 - grouped Telegram messages and albums are downloaded as multiple output items when media is available
 - `--name-template` supports `{chat}`, `{chat_id}`, `{msg_id}`, `{filename}`, `{media_type}`, and `{date}`
@@ -369,18 +390,18 @@ Notes:
 List accessible chats, groups, channels, and their latest message summary as JSON.
 
 ```bash
-tw-dl list-chats
+tgx list-chats
 ```
 
 ### `resolve`
 
-Resolve a Telegram message link, username, or numeric chat id and print what `tw-dl` can infer about it.
+Resolve a Telegram message link, username, or numeric chat id and print what `tgx` can infer about it.
 
 ```bash
-tw-dl resolve https://t.me/mychannel/42
-tw-dl resolve mychannel
-tw-dl resolve @mychannel
-tw-dl resolve 1234567890
+tgx resolve https://t.me/mychannel/42
+tgx resolve mychannel
+tgx resolve @mychannel
+tgx resolve 1234567890
 ```
 
 ### `inspect`
@@ -388,7 +409,7 @@ tw-dl resolve 1234567890
 Inspect a Telegram message and print metadata as JSON without downloading media.
 
 ```bash
-tw-dl inspect [OPTIONS] [LINK]
+tgx inspect [OPTIONS] [LINK]
 ```
 
 Arguments:
@@ -406,7 +427,7 @@ Options:
 Validate local configuration, session state, and whether the saved session is authorized.
 
 ```bash
-tw-dl doctor
+tgx doctor
 ```
 
 Options:
@@ -418,10 +439,10 @@ Options:
 Generate shell completion scripts.
 
 ```bash
-tw-dl completions bash
-tw-dl completions zsh
-tw-dl completions fish
-tw-dl completions powershell
+tgx completions bash
+tgx completions zsh
+tgx completions fish
+tgx completions powershell
 ```
 
 ### `manifest`
@@ -429,8 +450,8 @@ tw-dl completions powershell
 Import or export checkpoint and manifest files.
 
 ```bash
-tw-dl manifest export --input ./links.checkpoint.jsonl --output ./links.checkpoint.json
-tw-dl manifest import --input ./links.checkpoint.json --output ./links.imported.jsonl
+tgx manifest export --input ./links.checkpoint.jsonl --output ./links.checkpoint.json
+tgx manifest import --input ./links.checkpoint.json --output ./links.imported.jsonl
 ```
 
 ## Download Examples
@@ -438,50 +459,50 @@ tw-dl manifest import --input ./links.checkpoint.json --output ./links.imported.
 Download from a public channel:
 
 ```bash
-tw-dl download https://t.me/mychannel/42
+tgx download https://t.me/mychannel/42
 ```
 
 Download from a private channel or supergroup:
 
 ```bash
-tw-dl download https://t.me/c/1234567890/10
+tgx download https://t.me/c/1234567890/10
 ```
 
 Download using a username and message ID:
 
 ```bash
-tw-dl download --peer mychannel --msg 42
+tgx download --peer mychannel --msg 42
 ```
 
 Download using a numeric channel ID:
 
 ```bash
-tw-dl download --peer 1234567890 --msg 42
+tgx download --peer 1234567890 --msg 42
 ```
 
 Use a profile-like named session for work vs personal accounts:
 
 ```bash
-tw-dl --session-path ~/.config/tw-dl/work.session login
-tw-dl --session-path ~/.config/tw-dl/work.session download https://t.me/mychannel/42
+tgx --session-path ~/.config/tgx/work.session login
+tgx --session-path ~/.config/tgx/work.session download https://t.me/mychannel/42
 ```
 
 Download to a specific directory:
 
 ```bash
-tw-dl download https://t.me/mychannel/42 --out ./media
+tgx download https://t.me/mychannel/42 --out ./media
 ```
 
 Batch download from a file:
 
 ```bash
-tw-dl download --file links.txt --out ./media
+tgx download --file links.txt --out ./media
 ```
 
 Batch download with retries, concurrency, and a checkpoint manifest:
 
 ```bash
-tw-dl download \
+tgx download \
   --file links.txt \
   --out ./media \
   --jobs 4 \
@@ -496,7 +517,7 @@ tw-dl download \
 Batch download with explicit timeouts and preserved partials:
 
 ```bash
-tw-dl download \
+tgx download \
   --file links.txt \
   --jobs 4 \
   --resume \
@@ -509,9 +530,9 @@ tw-dl download \
 Batch download with structured logs, hooks, and an archive:
 
 ```bash
-tw-dl download \
+tgx download \
   --file links.txt \
-  --log-file ./tw-dl.log.jsonl \
+  --log-file ./tgx.log.jsonl \
   --archive ./downloads.archive.jsonl \
   --success-hook 'jq -r .data.file >/dev/null' \
   --failure-hook 'cat >/dev/stderr'
@@ -520,7 +541,7 @@ tw-dl download \
 Batch download with fail-fast behavior and a failure cap:
 
 ```bash
-tw-dl download \
+tgx download \
   --file links.txt \
   --jobs 4 \
   --fail-fast \
@@ -530,51 +551,51 @@ tw-dl download \
 Process only a slice of a large batch file:
 
 ```bash
-tw-dl download --file links.txt --from-line 1001 --to-line 1500 --resume
+tgx download --file links.txt --from-line 1001 --to-line 1500 --resume
 ```
 
 Read batch input from stdin:
 
 ```bash
-cat links.txt | tw-dl download --resume --jobs 4
-cat links.csv | tw-dl download --input-format csv --checkpoint ./stdin.checkpoint.jsonl
+cat links.txt | tgx download --resume --jobs 4
+cat links.csv | tgx download --input-format csv --checkpoint ./stdin.checkpoint.jsonl
 ```
 
 Skip existing completed files:
 
 ```bash
-tw-dl download --file links.txt --skip-existing
+tgx download --file links.txt --skip-existing
 ```
 
 Overwrite existing outputs:
 
 ```bash
-tw-dl download https://t.me/mychannel/42 --overwrite
+tgx download https://t.me/mychannel/42 --overwrite
 ```
 
 Resume an interrupted download:
 
 ```bash
-tw-dl download https://t.me/mychannel/42 --resume
+tgx download https://t.me/mychannel/42 --resume
 ```
 
 Preview what would happen without downloading:
 
 ```bash
-tw-dl download https://t.me/mychannel/42 --dry-run
-tw-dl download --file links.txt --dry-run --jobs 4
+tgx download https://t.me/mychannel/42 --dry-run
+tgx download --file links.txt --dry-run --jobs 4
 ```
 
 Replay only failed links from a previous manifest:
 
 ```bash
-tw-dl download --retry-from ./links.checkpoint.jsonl --resume --jobs 4 --parallel-chunks 4
+tgx download --retry-from ./links.checkpoint.jsonl --resume --jobs 4 --parallel-chunks 4
 ```
 
 Use a dedicated checkpoint file for a private-link batch:
 
 ```bash
-tw-dl download \
+tgx download \
   --file private-links.txt \
   --checkpoint ./private-links.checkpoint.jsonl \
   --resume \
@@ -584,7 +605,7 @@ tw-dl download \
 Use parallel chunk downloading for large files:
 
 ```bash
-tw-dl download https://t.me/mychannel/42 --parallel-chunks 4
+tgx download https://t.me/mychannel/42 --parallel-chunks 4
 ```
 
 Example `links.txt`:
@@ -614,53 +635,53 @@ Example `links.jsonl`:
 Use a custom session:
 
 ```bash
-tw-dl --session-path ~/.config/tw-dl/work.session download https://t.me/channel/123
+tgx --session-path ~/.config/tgx/work.session download https://t.me/channel/123
 ```
 
 Recover from a stale session lock:
 
 ```bash
-tw-dl --force-unlock whoami
-tw-dl --stale-lock-age-secs 300 doctor
+tgx --force-unlock whoami
+tgx --stale-lock-age-secs 300 doctor
 ```
 
 Inspect a message without downloading:
 
 ```bash
-tw-dl inspect https://t.me/mychannel/42
-tw-dl inspect --peer mychannel --msg 42
+tgx inspect https://t.me/mychannel/42
+tgx inspect --peer mychannel --msg 42
 ```
 
 Run diagnostics:
 
 ```bash
-tw-dl doctor
+tgx doctor
 ```
 
 Skip confirmation prompts in automation:
 
 ```bash
-tw-dl --yes init --force
-tw-dl --yes logout
+tgx --yes init --force
+tgx --yes logout
 ```
 
 List accessible chats:
 
 ```bash
-tw-dl list-chats
+tgx list-chats
 ```
 
 Resolve a link or peer input:
 
 ```bash
-tw-dl resolve https://t.me/mychannel/42
-tw-dl resolve @mychannel
-tw-dl resolve 1234567890
+tgx resolve https://t.me/mychannel/42
+tgx resolve @mychannel
+tgx resolve 1234567890
 ```
 
 ## Supported Media
 
-`tw-dl` downloads media Telegram exposes as downloadable documents or photos, including common:
+`tgx` downloads media Telegram exposes as downloadable documents or photos, including common:
 
 - videos
 - audio files
@@ -715,7 +736,7 @@ Stable JSON envelope:
 - `command`: logical command or event producer such as `download` or `inspect`
 - `data`: command-specific payload
 
-For scripting, `tw-dl` now returns different non-zero exit codes for common failure classes:
+For scripting, `tgx` now returns different non-zero exit codes for common failure classes:
 
 - `1`: general runtime failure
 - `2`: usage/input error
@@ -763,8 +784,8 @@ Session files are stored as SQLite databases.
 
 Default session locations:
 
-- Linux/macOS: `~/.config/tw-dl/session`
-- Windows: `%APPDATA%\tw-dl\session`
+- Linux/macOS: `~/.config/tgx/session`
+- Windows: `%APPDATA%\tgx\session`
 
 Security notes:
 
@@ -777,7 +798,7 @@ To sign out, delete the session file and log in again later if needed.
 You can also run:
 
 ```bash
-tw-dl logout
+tgx logout
 ```
 
 ## Finding Telegram Message Links
@@ -806,12 +827,12 @@ https://t.me/c/1234567890/123
 
 Create a `.env` file or export the variable in your shell.
 
-### `Not logged in. Run tw-dl login first.`
+### `Not logged in. Run tgx login first.`
 
 Run:
 
 ```bash
-tw-dl login
+tgx login
 ```
 
 ### `SESSION_REVOKED` (401)
@@ -819,21 +840,21 @@ tw-dl login
 Telegram invalidated the session, for example after logging out on another
 device or after contacting support. The account authorization may still work on
 the home datacenter while the cached per-datacenter media keys are dead, so
-`tw-dl whoami` succeeds but downloads fail.
+`tgx whoami` succeeds but downloads fail.
 
 Repair the cached keys without signing in again:
 
 ```bash
-tw-dl session repair
+tgx session repair
 ```
 
 If the account session itself is no longer authorized, `session repair` tells
-you to run `tw-dl login`.
+you to run `tgx login`.
 
 ### `FILE_REFERENCE_EXPIRED` (400)
 
 Telegram's per-file references expire, which can happen during long transfers.
-`tw-dl` automatically re-fetches the message with a fresh reference and resumes
+`tgx` automatically re-fetches the message with a fresh reference and resumes
 from the `.part` file, up to 5 times per item. If it still fails, rerun the same
 command with `--resume` to continue from the partial download.
 
@@ -867,7 +888,7 @@ If you used `--file`, re-run the same command with the same checkpoint file. Com
 
 ### Session lock exists
 
-If `doctor` reports that the session lock file exists, make sure another `tw-dl` process is not still running. If it is stale, remove the `.lock` file next to the session file.
+If `doctor` reports that the session lock file exists, make sure another `tgx` process is not still running. If it is stale, remove the `.lock` file next to the session file.
 
 ## Roadmap
 

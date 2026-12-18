@@ -141,10 +141,10 @@ pub async fn run_hook(
     };
 
     process
-        .env("TW_DL_COMMAND", command)
-        .env("TW_DL_EVENT", event)
-        .env("TW_DL_SCHEMA_VERSION", JSON_SCHEMA_VERSION.to_string())
-        .env("TW_DL_EVENT_JSON", &payload_json)
+        .env("TGX_COMMAND", command)
+        .env("TGX_EVENT", event)
+        .env("TGX_SCHEMA_VERSION", JSON_SCHEMA_VERSION.to_string())
+        .env("TGX_EVENT_JSON", &payload_json)
         .stdin(Stdio::piped())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
@@ -527,7 +527,7 @@ mod tests {
     #[test]
     fn test_archive_append_jsonl_golden() {
         let path = std::env::temp_dir().join(format!(
-            "tw-dl-archive-{}-{}.jsonl",
+            "tgx-archive-{}-{}.jsonl",
             std::process::id(),
             unix_timestamp()
         ));

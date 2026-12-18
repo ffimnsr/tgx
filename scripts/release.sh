@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-readonly PACKAGE_NAME="tw-dl"
+readonly PACKAGE_NAME="tgx"
 readonly REMOTE_NAME="origin"
 
 usage() {

@@ -145,7 +145,7 @@ mod tests {
     #[tokio::test]
     async fn test_append_manifest_record_jsonl_golden() {
         let path = std::env::temp_dir().join(format!(
-            "tw-dl-manifest-{}-{}.jsonl",
+            "tgx-manifest-{}-{}.jsonl",
             std::process::id(),
             crate::output::unix_timestamp()
         ));
@@ -165,12 +165,12 @@ mod tests {
     #[tokio::test]
     async fn test_export_manifest_json_golden() {
         let input = std::env::temp_dir().join(format!(
-            "tw-dl-export-input-{}-{}.jsonl",
+            "tgx-export-input-{}-{}.jsonl",
             std::process::id(),
             crate::output::unix_timestamp()
         ));
         let output = std::env::temp_dir().join(format!(
-            "tw-dl-export-output-{}-{}.json",
+            "tgx-export-output-{}-{}.json",
             std::process::id(),
             crate::output::unix_timestamp()
         ));
@@ -203,12 +203,12 @@ mod tests {
     #[tokio::test]
     async fn test_import_manifest_from_json_array_golden() {
         let input = std::env::temp_dir().join(format!(
-            "tw-dl-import-input-{}-{}.json",
+            "tgx-import-input-{}-{}.json",
             std::process::id(),
             crate::output::unix_timestamp()
         ));
         let output = std::env::temp_dir().join(format!(
-            "tw-dl-import-output-{}-{}.jsonl",
+            "tgx-import-output-{}-{}.jsonl",
             std::process::id(),
             crate::output::unix_timestamp()
         ));

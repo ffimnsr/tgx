@@ -4,20 +4,20 @@ use clap_complete::{generate, Generator, Shell};
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use tw_dl::{auth, config, doctor, download, manifest, output, session};
+use tgx::{auth, config, doctor, download, manifest, output, session};
 
 #[derive(Parser)]
 #[command(
-    name = "tw-dl",
+    name = "tgx",
     version,
     about = "Download Telegram media via MTProto",
     long_about = "A CLI tool for downloading videos, documents and photos from Telegram \
                   channels and groups that your account has access to.\n\n\
                   Configure TELEGRAM_API_ID and TELEGRAM_API_HASH in environment variables, \
-                  a local .env file, or ~/.config/tw-dl/config.toml before use."
+                  a local .env file, or ~/.config/tgx/config.toml before use."
 )]
 struct Cli {
-    /// Path to the session file (default: ~/.config/tw-dl/session)
+    /// Path to the session file (default: ~/.config/tgx/session)
     #[arg(long, global = true, value_name = "FILE")]
     session_path: Option<PathBuf>,
 
@@ -89,7 +89,7 @@ enum CaptionSidecarArg {
 #[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum Commands {
-    /// Initialize ~/.config/tw-dl/config.toml with Telegram API credentials.
+    /// Initialize ~/.config/tgx/config.toml with Telegram API credentials.
     Init {
         /// Overwrite an existing config.toml file.
         #[arg(long)]
@@ -123,10 +123,10 @@ enum Commands {
     /// Download media from a Telegram message.
     ///
     /// Examples:
-    ///   tw-dl download https://t.me/mychannel/42
-    ///   tw-dl download https://t.me/c/1234567890/10
-    ///   tw-dl download --peer mychannel --msg 42 --out ./videos
-    ///   tw-dl download --file links.txt --out ./videos
+    ///   tgx download https://t.me/mychannel/42
+    ///   tgx download https://t.me/c/1234567890/10
+    ///   tgx download --peer mychannel --msg 42 --out ./videos
+    ///   tgx download --file links.txt --out ./videos
     Download {
         /// Telegram message link (https://t.me/... or https://t.me/c/...)
         #[arg(conflicts_with_all = ["peer", "msg", "file"])]
@@ -225,11 +225,11 @@ enum Commands {
         #[arg(long, value_name = "FILE", conflicts_with_all = ["link", "peer", "msg", "file"])]
         retry_from: Option<PathBuf>,
 
-        /// Run this shell command after each successful item, with JSON in `TW_DL_EVENT_JSON` and stdin.
+        /// Run this shell command after each successful item, with JSON in `TGX_EVENT_JSON` and stdin.
         #[arg(long, value_name = "COMMAND")]
         success_hook: Option<String>,
 
-        /// Run this shell command after each failed item, with JSON in `TW_DL_EVENT_JSON` and stdin.
+        /// Run this shell command after each failed item, with JSON in `TGX_EVENT_JSON` and stdin.
         #[arg(long, value_name = "COMMAND")]
         failure_hook: Option<String>,
 
@@ -616,11 +616,9 @@ fn load_api_id(config_path: &std::path::Path) -> Result<i32> {
     }
 
     let config = config::load_config(config_path)?;
-    config
-        .map(|cfg| cfg.telegram_api_id)
-        .context(
-            "TELEGRAM_API_ID is not set and no telegram_api_id was found in ~/.config/tw-dl/config.toml",
-        )
+    config.map(|cfg| cfg.telegram_api_id).context(
+        "TELEGRAM_API_ID is not set and no telegram_api_id was found in ~/.config/tgx/config.toml",
+    )
 }
 
 fn load_api_hash(config_path: &std::path::Path) -> Result<String> {
@@ -632,7 +630,7 @@ fn load_api_hash(config_path: &std::path::Path) -> Result<String> {
     config
         .map(|cfg| cfg.telegram_api_hash)
         .context(
-            "TELEGRAM_API_HASH is not set and no telegram_api_hash was found in ~/.config/tw-dl/config.toml",
+            "TELEGRAM_API_HASH is not set and no telegram_api_hash was found in ~/.config/tgx/config.toml",
         )
 }
 
@@ -688,7 +686,7 @@ fn classify_exit_code(error: &anyhow::Error) -> u8 {
         || normalized.contains("phone code invalid")
         || normalized.contains("phone code expired")
         || normalized.contains("two-factor authentication failed")
-        || normalized.contains("already in use by another tw-dl process")
+        || normalized.contains("already in use by another tgx process")
     {
         return 3;
     }

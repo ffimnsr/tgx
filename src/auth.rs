@@ -110,7 +110,7 @@ pub async fn cmd_login(
     let client = build_client(api_id, &session_path, session_options).await?;
 
     if client.is_authorized().await? {
-        println!("Already logged in. Use `tw-dl whoami` to see current user.");
+        println!("Already logged in. Use `tgx whoami` to see current user.");
         report_discarded_dc_auth_keys(&client).await;
         return Ok(());
     }
@@ -169,7 +169,7 @@ pub async fn cmd_whoami(
     let client = build_client(api_id, &session_path, session_options).await?;
 
     if !client.is_authorized().await? {
-        anyhow::bail!("Not logged in. Run `tw-dl login` first.");
+        anyhow::bail!("Not logged in. Run `tgx login` first.");
     }
 
     let me = client
@@ -204,7 +204,7 @@ pub async fn cmd_session_repair(
 ) -> Result<()> {
     if !session_path.exists() {
         anyhow::bail!(
-            "No session found at '{}'. Run `tw-dl login` first.",
+            "No session found at '{}'. Run `tgx login` first.",
             session_path.display()
         );
     }
@@ -213,7 +213,7 @@ pub async fn cmd_session_repair(
 
     if !client.is_authorized().await? {
         anyhow::bail!(
-            "Session at '{}' is not authorized. Run `tw-dl login` first.",
+            "Session at '{}' is not authorized. Run `tgx login` first.",
             session_path.display()
         );
     }
@@ -357,7 +357,7 @@ impl SessionLock {
             .open(&lock_path)
             .with_context(|| {
                 format!(
-                    "Session '{}' is already in use by another tw-dl process. Wait for it to finish, allow stale-lock expiry, or re-run with `--force-unlock` for lock file '{}'.",
+                    "Session '{}' is already in use by another tgx process. Wait for it to finish, allow stale-lock expiry, or re-run with `--force-unlock` for lock file '{}'.",
                     session_path.display(),
                     lock_path.display()
                 )
@@ -452,7 +452,7 @@ mod tests {
     #[tokio::test]
     async fn test_reconnect_reuses_session_lock() {
         let dir = std::env::temp_dir().join(format!(
-            "tw-dl-reconnect-{}-{}",
+            "tgx-reconnect-{}-{}",
             std::process::id(),
             unix_timestamp()
         ));

@@ -84,7 +84,7 @@ pub(crate) fn is_retryable_error(message: &str) -> bool {
 }
 
 /// Actionable hint attached to session-level failures.
-pub(crate) const SESSION_REPAIR_HINT: &str = "Telegram revoked this session's media authorization; run `tw-dl session repair` to refresh its cached datacenter keys";
+pub(crate) const SESSION_REPAIR_HINT: &str = "Telegram revoked this session's media authorization; run `tgx session repair` to refresh its cached datacenter keys";
 
 /// Whether the error means the Telegram session itself is no longer usable
 /// (revoked/expired authorization, or an unregistered auth key).
