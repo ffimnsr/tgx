@@ -4,9 +4,7 @@ use grammers_client::peer::Peer;
 use grammers_client::tl;
 use grammers_session::types::PeerRef;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
 
 use super::client::{run_request, DownloadCaches, MessageCacheKey, ResilientClient};
 use super::retry::{prepare_retry, retryable_delay};
@@ -64,18 +62,6 @@ pub(crate) fn resolve_peer_msg(args: &MessageSelectorArgs) -> Result<(PeerSpec, 
         ParsedLink::Username { username, msg_id } => Ok((PeerSpec::Username(username), msg_id)),
         ParsedLink::Channel { channel_id, msg_id } => Ok((PeerSpec::ChannelId(channel_id), msg_id)),
     }
-}
-
-#[allow(dead_code)]
-pub(crate) async fn fetch_message_with_retry(
-    client: &ResilientClient,
-    selector: &MessageSelectorArgs,
-    retry: RetryConfig,
-    timeouts: TimeoutConfig,
-    caches: &DownloadCaches,
-) -> Result<Message> {
-    let (peer_spec, msg_id) = resolve_peer_msg(selector)?;
-    retry_fetch_message(client, &peer_spec, msg_id, retry, timeouts, caches).await
 }
 
 pub(crate) async fn fetch_messages_with_retry(
@@ -618,66 +604,6 @@ pub(crate) async fn populate_dialog_caches(
         }
     }
     caches.dialog_cache_loaded.store(true, Ordering::SeqCst);
-    Ok(())
-}
-
-/// Prefetch messages for a batch of entries into the cache so that subsequent
-/// per-entry fetches are served from memory. Errors are silently swallowed so
-/// that a failed prefetch never prevents the actual download from running.
-#[allow(dead_code)]
-pub(crate) async fn prefetch_messages_for_entries(
-    client: &Arc<ResilientClient>,
-    entries: &[super::batch::BatchEntry],
-    timeouts: TimeoutConfig,
-    caches: &DownloadCaches,
-) -> Result<()> {
-    let mut grouped: HashMap<PeerSpec, Vec<i32>> = HashMap::new();
-    for entry in entries {
-        let selector = MessageSelectorArgs {
-            link: Some(entry.link.clone()),
-            peer: None,
-            msg_id: None,
-            include_comments: false,
-            no_album: false,
-        };
-        if let Ok((peer_spec, msg_id)) = resolve_peer_msg(&selector) {
-            grouped.entry(peer_spec).or_default().push(msg_id);
-        }
-    }
-
-    for (peer_spec, msg_ids) in grouped {
-        let peer_ref = match resolve_peer_ref(client, &peer_spec, timeouts, caches).await {
-            Ok(peer_ref) => peer_ref,
-            Err(_) => continue,
-        };
-        let unique_ids: HashSet<i32> = msg_ids.into_iter().collect();
-        let ids: Vec<i32> = unique_ids.into_iter().collect();
-        for chunk in ids.chunks(100) {
-            client.wait_for_pacing().await;
-            let current_client = client.client().await;
-            let messages = match run_request(
-                timeouts.request_timeout,
-                "Prefetch message request timed out",
-                current_client.get_messages_by_id(peer_ref, chunk),
-            )
-            .await
-            {
-                Ok(Ok(messages)) => messages,
-                Err(_) => continue,
-                Ok(Err(_)) => continue,
-            };
-            for message in messages.into_iter().flatten() {
-                caches.messages.write().await.insert(
-                    MessageCacheKey {
-                        peer_spec: peer_spec.clone(),
-                        msg_id: message.id(),
-                    },
-                    message,
-                );
-            }
-        }
-    }
-
     Ok(())
 }
 

@@ -84,13 +84,6 @@ impl ResilientClient {
             *guard = None;
         }
     }
-
-    /// Check whether the current session is authorized with Telegram.
-    #[allow(dead_code)]
-    pub(crate) async fn is_authorized(&self) -> Result<bool> {
-        let current_client = self.inner.lock().await.client();
-        current_client.is_authorized().await.map_err(Into::into)
-    }
 }
 
 pub(crate) async fn run_request<T, F>(

@@ -1136,7 +1136,7 @@ fn make_progress_bar(
             ProgressStyle::with_template(
                 "{spinner:.green} {prefix}[{elapsed_precise}] [{wide_bar:.cyan/blue}] {bytes}/{total_bytes} @ {bytes_per_sec} ({eta}) {msg}",
             )
-            .unwrap()
+            .unwrap_or_else(|_| ProgressStyle::default_bar())
             .progress_chars("#>-"),
         );
         pb.set_prefix(format!("[{}] ", msg_id));
@@ -1149,7 +1149,7 @@ fn make_progress_bar(
             ProgressStyle::with_template(
                 "{spinner:.green} {prefix}[{elapsed_precise}] {bytes} downloaded @ {bytes_per_sec} {msg}",
             )
-            .unwrap(),
+            .unwrap_or_else(|_| ProgressStyle::default_spinner()),
         );
         pb.set_prefix(format!("[{}] ", msg_id));
         pb.inc(initial_bytes);

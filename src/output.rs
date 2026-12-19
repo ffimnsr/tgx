@@ -198,7 +198,7 @@ fn write_human_download(data: &Value) -> Result<()> {
                         .get("error")
                         .and_then(Value::as_str)
                         .unwrap_or("unknown error");
-                    println!("failed {} {} ({})", path, source, err);
+                    eprintln!("failed {} {} ({})", path, source, err);
                 } else {
                     println!("{} {} {}", item_status, path, source);
                 }
@@ -224,7 +224,7 @@ fn write_human_download(data: &Value) -> Result<()> {
                     .and_then(Value::as_str)
                     .unwrap_or("-");
                 let err = data.get("error").and_then(Value::as_str).unwrap_or("-");
-                println!("failed {} {} ({})", path, source, err);
+                eprintln!("failed {} {} ({})", path, source, err);
             }
             "completed" => {
                 println!(
@@ -308,16 +308,15 @@ fn write_human_inspect(data: &Value) -> Result<()> {
             if let Some(text) = msg.get("text").and_then(Value::as_str) {
                 let trimmed = text.trim();
                 if !trimmed.is_empty() {
-                    let first_line = trimmed.lines().next().unwrap_or("");
-                    let truncated = if first_line.chars().count() > 80 {
-                        format!("{}...", first_line.chars().take(80).collect::<String>())
-                    } else {
-                        first_line.to_string()
-                    };
-                    println!("    Text: {}", truncated);
+                    println!("    Text: {}", preview_text(trimmed, 80));
                 }
             }
         }
+        return Ok(());
+    }
+
+    if data.as_object().is_some_and(|map| map.is_empty()) {
+        println!("No messages found.");
         return Ok(());
     }
 
@@ -337,31 +336,146 @@ fn write_human_inspect(data: &Value) -> Result<()> {
 }
 
 fn write_human_list_chats(data: &Value) -> Result<()> {
-    if let Some(chats) = data.get("chats").and_then(Value::as_array) {
-        for chat in chats {
-            println!(
-                "{}\t{}\t{}",
-                chat.get("id").and_then(Value::as_i64).unwrap_or_default(),
-                chat.get("kind").and_then(Value::as_str).unwrap_or("-"),
-                chat.get("name").and_then(Value::as_str).unwrap_or("-")
-            );
+    match data.get("chats").and_then(Value::as_array) {
+        Some(chats) if !chats.is_empty() => {
+            println!("ID\tKIND\tNAME");
+            for chat in chats {
+                println!(
+                    "{}\t{}\t{}",
+                    chat.get("id").and_then(Value::as_i64).unwrap_or_default(),
+                    chat.get("kind").and_then(Value::as_str).unwrap_or("-"),
+                    chat.get("name").and_then(Value::as_str).unwrap_or("-")
+                );
+            }
         }
+        _ => println!("No chats found."),
     }
     Ok(())
 }
 
 fn write_human_resolve(data: &Value) -> Result<()> {
-    println!("{}", serde_json::to_string_pretty(data)?);
+    for line in format_human_resolve(data) {
+        println!("{}", line);
+    }
     Ok(())
 }
 
+fn format_human_resolve(data: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(input) = data.get("input").and_then(Value::as_str) {
+        let input_type = data
+            .get("input_type")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        lines.push(format!("input: {} ({})", input, input_type));
+    }
+
+    let peer = data
+        .get("peer")
+        .filter(|value| value.is_object())
+        .or_else(|| {
+            data.get("message")
+                .and_then(|message| message.get("peer"))
+                .filter(|value| value.is_object())
+        });
+    if let Some(peer) = peer {
+        lines.push(format!("peer: {}", format_peer_summary(peer)));
+    }
+
+    if let Some(message) = data.get("message").filter(|value| value.is_object()) {
+        let id = message.get("id").and_then(Value::as_i64).unwrap_or(0);
+        lines.push(format!("message: #{}", id));
+        if let Some(link) = message
+            .get("canonical_source_link")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+        {
+            lines.push(format!("  link: {}", link));
+        }
+        if let Some(date) = message.get("date").and_then(Value::as_str) {
+            lines.push(format!("  date: {}", date));
+        }
+        if let Some(text) = message.get("text").and_then(Value::as_str) {
+            let text = text.trim();
+            if !text.is_empty() {
+                lines.push(format!("  text: {}", preview_text(text, 120)));
+            }
+        }
+        if let Some(media) = message.get("media").filter(|value| !value.is_null()) {
+            lines.push(format!("  media: {}", format_media_line(media)));
+        }
+    }
+
+    lines
+}
+
+fn format_peer_summary(peer: &Value) -> String {
+    let kind = peer.get("type").and_then(Value::as_str).unwrap_or("peer");
+    let name = peer.get("name").and_then(Value::as_str).unwrap_or("-");
+    let id = peer.get("id").and_then(Value::as_i64).unwrap_or_default();
+    let username = peer
+        .get("username")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty());
+    let mut summary = format!("{} {} (id: {})", kind, name, id);
+    if let Some(username) = username {
+        summary.push_str(&format!(" @{}", username));
+    }
+    summary
+}
+
+fn preview_text(text: &str, max_chars: usize) -> String {
+    let first_line = text.lines().next().unwrap_or_default();
+    if first_line.chars().count() > max_chars {
+        format!(
+            "{}...",
+            first_line.chars().take(max_chars).collect::<String>()
+        )
+    } else {
+        first_line.to_string()
+    }
+}
+
 fn write_human_whoami(data: &Value) -> Result<()> {
-    println!(
-        "{} {}",
-        data.get("username").and_then(Value::as_str).unwrap_or("-"),
-        data.get("phone").and_then(Value::as_str).unwrap_or("-")
-    );
+    for line in format_human_whoami(data) {
+        println!("{}", line);
+    }
     Ok(())
+}
+
+fn format_human_whoami(data: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    let first_name = data
+        .get("first_name")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let last_name = data
+        .get("last_name")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let full_name = format!("{} {}", first_name, last_name);
+    let full_name = full_name.trim();
+    if !full_name.is_empty() {
+        lines.push(format!("name: {}", full_name));
+    }
+    if let Some(username) = data
+        .get("username")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+    {
+        lines.push(format!("username: @{}", username));
+    }
+    if let Some(id) = data.get("id").and_then(Value::as_i64) {
+        lines.push(format!("id: {}", id));
+    }
+    if let Some(phone) = data
+        .get("phone")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+    {
+        lines.push(format!("phone: {}", phone));
+    }
+    lines
 }
 
 fn write_human_session_repair(data: &Value) -> Result<()> {
@@ -381,13 +495,125 @@ fn write_human_session_repair(data: &Value) -> Result<()> {
 }
 
 fn write_human_doctor(data: &Value) -> Result<()> {
-    println!(
-        "healthy: {}",
-        data.get("healthy")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-    );
+    for line in format_human_doctor(data) {
+        println!("{}", line);
+    }
     Ok(())
+}
+
+fn format_human_doctor(data: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    let healthy = data
+        .get("healthy")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    lines.push(format!("healthy: {}", healthy));
+
+    if let Some(config) = data.get("config") {
+        let path = config.get("path").and_then(Value::as_str).unwrap_or("-");
+        let present = config
+            .get("present")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let loadable = config
+            .get("loadable")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let status = if !present {
+            "missing"
+        } else if !loadable {
+            "invalid"
+        } else {
+            "ok"
+        };
+        let mut line = format!("config: {} ({})", status, path);
+        if let Some(error) = config.get("error").and_then(Value::as_str) {
+            line.push_str(&format!(" - {}", error));
+        }
+        lines.push(line);
+    }
+
+    if let Some(credentials) = data.get("credentials") {
+        let api_id = credentials
+            .get("api_id_present")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let api_hash = credentials
+            .get("api_hash_present")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let api_id_source = data
+            .pointer("/environment/telegram_api_id_source")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        let api_hash_source = data
+            .pointer("/environment/telegram_api_hash_source")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        lines.push(format!(
+            "credentials: api_id={} ({}), api_hash={} ({})",
+            presence_label(api_id),
+            api_id_source,
+            presence_label(api_hash),
+            api_hash_source
+        ));
+    }
+
+    if let Some(session) = data.get("session") {
+        let path = session.get("path").and_then(Value::as_str).unwrap_or("-");
+        let exists = session
+            .get("exists")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let lock_exists = session
+            .get("lock_exists")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let parent_exists = session
+            .get("parent_exists")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        lines.push(format!(
+            "session: {} (exists={}, lock={}, parent={})",
+            path,
+            exists,
+            if lock_exists { "present" } else { "clear" },
+            if parent_exists { "ok" } else { "missing" }
+        ));
+    }
+
+    if let Some(authorization) = data.get("authorization") {
+        let checked = authorization
+            .get("checked")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let authorized = authorization
+            .get("authorized")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let status = if !checked {
+            "unchecked"
+        } else if authorized {
+            "authorized"
+        } else {
+            "not authorized"
+        };
+        let mut line = format!("authorization: {}", status);
+        if let Some(error) = authorization.get("error").and_then(Value::as_str) {
+            line.push_str(&format!(" - {}", error));
+        }
+        lines.push(line);
+    }
+
+    lines
+}
+
+fn presence_label(value: bool) -> &'static str {
+    if value {
+        "present"
+    } else {
+        "missing"
+    }
 }
 
 fn write_human_manifest(command: &str, data: &Value) -> Result<()> {
@@ -549,5 +775,129 @@ mod tests {
         assert_eq!(written, expected);
 
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn test_format_human_doctor_reports_checks() {
+        let value = json!({
+            "healthy": false,
+            "config": {
+                "present": true,
+                "loadable": true,
+                "path": "/tmp/config.toml"
+            },
+            "environment": {
+                "telegram_api_id_source": "env",
+                "telegram_api_hash_source": "config"
+            },
+            "credentials": {
+                "api_id_present": true,
+                "api_hash_present": false
+            },
+            "session": {
+                "path": "/tmp/session.session",
+                "exists": true,
+                "lock_exists": true,
+                "parent_exists": true
+            },
+            "authorization": {
+                "checked": true,
+                "authorized": false,
+                "error": "session revoked"
+            }
+        });
+
+        let lines = format_human_doctor(&value);
+        assert_eq!(lines[0], "healthy: false");
+        assert!(lines.contains(&"config: ok (/tmp/config.toml)".to_string()));
+        assert!(lines
+            .contains(&"credentials: api_id=present (env), api_hash=missing (config)".to_string()));
+        assert!(lines.iter().any(|line| line
+            .contains("session: /tmp/session.session (exists=true, lock=present, parent=ok)")));
+        assert!(lines.contains(&"authorization: not authorized - session revoked".to_string()));
+    }
+
+    #[test]
+    fn test_format_human_doctor_reports_unchecked_authorization() {
+        let lines = format_human_doctor(&json!({
+            "healthy": false,
+            "authorization": {
+                "checked": false,
+                "authorized": null,
+                "error": "Session lock exists"
+            }
+        }));
+
+        assert!(lines.contains(&"authorization: unchecked - Session lock exists".to_string()));
+    }
+
+    #[test]
+    fn test_format_human_resolve_renders_username() {
+        let lines = format_human_resolve(&json!({
+            "input": "@mychannel",
+            "input_type": "username",
+            "peer": {
+                "type": "channel",
+                "id": 123456,
+                "name": "My Channel",
+                "username": "mychannel"
+            }
+        }));
+
+        assert_eq!(lines[0], "input: @mychannel (username)");
+        assert_eq!(lines[1], "peer: channel My Channel (id: 123456) @mychannel");
+    }
+
+    #[test]
+    fn test_format_human_resolve_renders_message_link() {
+        let lines = format_human_resolve(&json!({
+            "input": "https://t.me/mychannel/42",
+            "input_type": "message_link",
+            "message": {
+                "id": 42,
+                "canonical_source_link": "https://t.me/mychannel/42",
+                "date": "2026-01-01T00:00:00+00:00",
+                "text": "hello\nignored",
+                "media": null,
+                "peer": {
+                    "type": "channel",
+                    "id": 123456,
+                    "name": "My Channel",
+                    "username": "mychannel"
+                }
+            }
+        }));
+
+        assert!(lines.contains(&"peer: channel My Channel (id: 123456) @mychannel".to_string()));
+        assert!(lines.contains(&"message: #42".to_string()));
+        assert!(lines.contains(&"  text: hello".to_string()));
+        assert!(!lines.iter().any(|line| line.contains("ignored")));
+    }
+
+    #[test]
+    fn test_format_human_whoami_renders_fields() {
+        let lines = format_human_whoami(&json!({
+            "id": 123,
+            "username": "alice",
+            "first_name": "Alice",
+            "last_name": "Example",
+            "phone": "+123"
+        }));
+
+        assert_eq!(
+            lines,
+            vec![
+                "name: Alice Example",
+                "username: @alice",
+                "id: 123",
+                "phone: +123"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_preview_text_truncates_by_chars() {
+        assert_eq!(preview_text("hello\nworld", 80), "hello");
+        assert_eq!(preview_text("abcdef", 3), "abc...");
     }
 }

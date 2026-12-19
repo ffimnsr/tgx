@@ -86,7 +86,6 @@ enum CaptionSidecarArg {
     Json,
 }
 
-#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum Commands {
     /// Initialize ~/.config/tgx/config.toml with Telegram API credentials.
@@ -127,172 +126,7 @@ enum Commands {
     ///   tgx download https://t.me/c/1234567890/10
     ///   tgx download --peer mychannel --msg 42 --out ./videos
     ///   tgx download --file links.txt --out ./videos
-    Download {
-        /// Telegram message link (https://t.me/... or https://t.me/c/...)
-        #[arg(conflicts_with_all = ["peer", "msg", "file"])]
-        link: Option<String>,
-
-        /// Peer username or numeric channel id (alternative to a link)
-        #[arg(
-            long,
-            value_name = "USERNAME_OR_ID",
-            requires = "msg",
-            conflicts_with = "file"
-        )]
-        peer: Option<String>,
-
-        /// Message id (used together with --peer)
-        #[arg(long, value_name = "ID", requires = "peer", conflicts_with = "file")]
-        msg: Option<i32>,
-
-        /// Also download media from replies/comments in the message thread.
-        #[arg(long)]
-        include_comments: bool,
-
-        /// Disable automatic expansion of grouped messages (albums).
-        #[arg(long)]
-        no_album: bool,
-
-        /// File containing batch input. Use "-" to read from stdin.
-        #[arg(long, short = 'f', value_name = "FILE", conflicts_with_all = ["link", "peer", "msg"])]
-        file: Option<PathBuf>,
-
-        /// Output directory (default: ./downloads)
-        #[arg(long, short = 'o', value_name = "DIR", default_value = "downloads")]
-        out: PathBuf,
-
-        /// Skip downloads when the destination file already exists.
-        #[arg(long, conflicts_with_all = ["overwrite", "resume"])]
-        skip_existing: bool,
-
-        /// Overwrite the destination file or partial download if present.
-        #[arg(long, conflicts_with_all = ["skip_existing", "resume"])]
-        overwrite: bool,
-
-        /// Resume from an existing .part file when present.
-        #[arg(long, conflicts_with_all = ["skip_existing", "overwrite"])]
-        resume: bool,
-
-        /// Number of retry attempts for transient network failures.
-        #[arg(long, default_value_t = 3)]
-        retries: u32,
-
-        /// Initial retry delay in milliseconds.
-        #[arg(long, default_value_t = 1_000)]
-        retry_delay_ms: u64,
-
-        /// Maximum retry delay in milliseconds.
-        #[arg(long, default_value_t = 30_000)]
-        max_retry_delay_ms: u64,
-
-        /// Concurrent jobs for batch downloads.
-        #[arg(long, default_value_t = 1)]
-        jobs: usize,
-
-        /// Batch input format for --file or stdin.
-        #[arg(long, value_enum, default_value_t = BatchInputFormatArg::Auto)]
-        input_format: BatchInputFormatArg,
-
-        /// Continue processing remaining items (or batch items) after a failure.
-        #[arg(long, conflicts_with = "fail_fast")]
-        continue_on_error: bool,
-
-        /// Stop scheduling new batch items after the first failure.
-        #[arg(long, conflicts_with = "continue_on_error")]
-        fail_fast: bool,
-
-        /// Stop scheduling new batch items after this many failures.
-        #[arg(long, value_name = "N")]
-        max_failures: Option<usize>,
-
-        /// Start processing at this 1-based input line number.
-        #[arg(long, value_name = "N")]
-        from_line: Option<usize>,
-
-        /// Stop processing after this 1-based input line number.
-        #[arg(long, value_name = "N")]
-        to_line: Option<usize>,
-
-        /// Path to the batch checkpoint manifest (JSONL). Defaults next to --file or ./stdin.checkpoint.jsonl for stdin.
-        #[arg(long, value_name = "FILE")]
-        checkpoint: Option<PathBuf>,
-
-        /// Preview what would be downloaded without writing files.
-        #[arg(long)]
-        dry_run: bool,
-
-        /// Replay only failed links from a previous checkpoint/manifest JSONL file.
-        #[arg(long, value_name = "FILE", conflicts_with_all = ["link", "peer", "msg", "file"])]
-        retry_from: Option<PathBuf>,
-
-        /// Run this shell command after each successful item, with JSON in `TGX_EVENT_JSON` and stdin.
-        #[arg(long, value_name = "COMMAND")]
-        success_hook: Option<String>,
-
-        /// Run this shell command after each failed item, with JSON in `TGX_EVENT_JSON` and stdin.
-        #[arg(long, value_name = "COMMAND")]
-        failure_hook: Option<String>,
-
-        /// Append processed item metadata to this JSONL archive file.
-        #[arg(long, value_name = "FILE")]
-        archive: Option<PathBuf>,
-
-        /// Media selection strategy for supported messages and grouped media.
-        #[arg(long, value_enum, default_value_t = MediaVariantArg::Auto)]
-        media_variant: MediaVariantArg,
-
-        /// File naming template, for example "{chat}_{msg_id}_{filename}".
-        #[arg(long, value_name = "TEMPLATE")]
-        name_template: Option<String>,
-
-        /// Organize downloads into subdirectories by chat, date, or media type.
-        #[arg(long, value_enum, default_value_t = OutputLayoutArg::Flat)]
-        output_layout: OutputLayoutArg,
-
-        /// Suffix the filename when the destination already exists.
-        #[arg(long, conflicts_with_all = ["skip_existing", "overwrite", "resume"])]
-        suffix_existing: bool,
-
-        /// Write a JSON metadata sidecar next to each downloaded item.
-        #[arg(long)]
-        metadata_sidecar: bool,
-
-        /// Write the message caption as a sidecar file.
-        #[arg(long, value_enum, value_name = "FORMAT")]
-        caption_sidecar: Option<CaptionSidecarArg>,
-
-        /// Compute a SHA-256 hash for each completed download.
-        #[arg(long)]
-        hash: bool,
-
-        /// Redownload from scratch if the final file size does not match the expected Telegram size.
-        #[arg(long)]
-        redownload_on_mismatch: bool,
-
-        /// Print only the output path(s) for successful or planned items.
-        #[arg(long)]
-        print_path_only: bool,
-
-        /// Number of parallel chunk workers for large-file downloads.
-        #[arg(long, default_value_t = 1)]
-        parallel_chunks: usize,
-
-        /// Keep partial .part files on timeout or download failure.
-        #[arg(long)]
-        keep_partial: bool,
-
-        /// Timeout for individual network operations in milliseconds.
-        #[arg(long)]
-        request_timeout_ms: Option<u64>,
-
-        /// Timeout for a single item download/inspect in milliseconds.
-        #[arg(long)]
-        item_timeout_ms: Option<u64>,
-
-        /// Timeout for the entire batch run in milliseconds.
-        #[arg(long)]
-        batch_timeout_ms: Option<u64>,
-    },
+    Download(Box<DownloadCommandArgs>),
 
     /// Inspect a Telegram message and print its metadata as JSON.
     Inspect {
@@ -328,6 +162,174 @@ enum Commands {
         #[command(subcommand)]
         command: ManifestCommands,
     },
+}
+
+#[derive(clap::Args)]
+struct DownloadCommandArgs {
+    /// Telegram message link (https://t.me/... or https://t.me/c/...)
+    #[arg(conflicts_with_all = ["peer", "msg", "file"])]
+    link: Option<String>,
+
+    /// Peer username or numeric channel id (alternative to a link)
+    #[arg(
+        long,
+        value_name = "USERNAME_OR_ID",
+        requires = "msg",
+        conflicts_with = "file"
+    )]
+    peer: Option<String>,
+
+    /// Message id (used together with --peer)
+    #[arg(long, value_name = "ID", requires = "peer", conflicts_with = "file")]
+    msg: Option<i32>,
+
+    /// Also download media from replies/comments in the message thread.
+    #[arg(long)]
+    include_comments: bool,
+
+    /// Disable automatic expansion of grouped messages (albums).
+    #[arg(long)]
+    no_album: bool,
+
+    /// File containing batch input. Use "-" to read from stdin.
+    #[arg(long, short = 'f', value_name = "FILE", conflicts_with_all = ["link", "peer", "msg"])]
+    file: Option<PathBuf>,
+
+    /// Output directory (default: ./downloads)
+    #[arg(long, short = 'o', value_name = "DIR", default_value = "downloads")]
+    out: PathBuf,
+
+    /// Skip downloads when the destination file already exists.
+    #[arg(long, conflicts_with_all = ["overwrite", "resume"])]
+    skip_existing: bool,
+
+    /// Overwrite the destination file or partial download if present.
+    #[arg(long, conflicts_with_all = ["skip_existing", "resume"])]
+    overwrite: bool,
+
+    /// Resume from an existing .part file when present.
+    #[arg(long, conflicts_with_all = ["skip_existing", "overwrite"])]
+    resume: bool,
+
+    /// Number of retry attempts for transient network failures.
+    #[arg(long, default_value_t = 3)]
+    retries: u32,
+
+    /// Initial retry delay in milliseconds.
+    #[arg(long, default_value_t = 1_000)]
+    retry_delay_ms: u64,
+
+    /// Maximum retry delay in milliseconds.
+    #[arg(long, default_value_t = 30_000)]
+    max_retry_delay_ms: u64,
+
+    /// Concurrent jobs for batch downloads.
+    #[arg(long, default_value_t = 1)]
+    jobs: usize,
+
+    /// Batch input format for --file or stdin.
+    #[arg(long, value_enum, default_value_t = BatchInputFormatArg::Auto)]
+    input_format: BatchInputFormatArg,
+
+    /// Continue processing remaining items (or batch items) after a failure.
+    #[arg(long, conflicts_with = "fail_fast")]
+    continue_on_error: bool,
+
+    /// Stop scheduling new batch items after the first failure.
+    #[arg(long, conflicts_with = "continue_on_error")]
+    fail_fast: bool,
+
+    /// Stop scheduling new batch items after this many failures.
+    #[arg(long, value_name = "N")]
+    max_failures: Option<usize>,
+
+    /// Start processing at this 1-based input line number.
+    #[arg(long, value_name = "N")]
+    from_line: Option<usize>,
+
+    /// Stop processing after this 1-based input line number.
+    #[arg(long, value_name = "N")]
+    to_line: Option<usize>,
+
+    /// Path to the batch checkpoint manifest (JSONL). Defaults next to --file or ./stdin.checkpoint.jsonl for stdin.
+    #[arg(long, value_name = "FILE")]
+    checkpoint: Option<PathBuf>,
+
+    /// Preview what would be downloaded without writing files.
+    #[arg(long)]
+    dry_run: bool,
+
+    /// Replay only failed links from a previous checkpoint/manifest JSONL file.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["link", "peer", "msg", "file"])]
+    retry_from: Option<PathBuf>,
+
+    /// Run this shell command after each successful item, with JSON in `TGX_EVENT_JSON` and stdin.
+    #[arg(long, value_name = "COMMAND")]
+    success_hook: Option<String>,
+
+    /// Run this shell command after each failed item, with JSON in `TGX_EVENT_JSON` and stdin.
+    #[arg(long, value_name = "COMMAND")]
+    failure_hook: Option<String>,
+
+    /// Append processed item metadata to this JSONL archive file.
+    #[arg(long, value_name = "FILE")]
+    archive: Option<PathBuf>,
+
+    /// Media selection strategy for supported messages and grouped media.
+    #[arg(long, value_enum, default_value_t = MediaVariantArg::Auto)]
+    media_variant: MediaVariantArg,
+
+    /// File naming template, for example "{chat}_{msg_id}_{filename}".
+    #[arg(long, value_name = "TEMPLATE")]
+    name_template: Option<String>,
+
+    /// Organize downloads into subdirectories by chat, date, or media type.
+    #[arg(long, value_enum, default_value_t = OutputLayoutArg::Flat)]
+    output_layout: OutputLayoutArg,
+
+    /// Suffix the filename when the destination already exists.
+    #[arg(long, conflicts_with_all = ["skip_existing", "overwrite", "resume"])]
+    suffix_existing: bool,
+
+    /// Write a JSON metadata sidecar next to each downloaded item.
+    #[arg(long)]
+    metadata_sidecar: bool,
+
+    /// Write the message caption as a sidecar file.
+    #[arg(long, value_enum, value_name = "FORMAT")]
+    caption_sidecar: Option<CaptionSidecarArg>,
+
+    /// Compute a SHA-256 hash for each completed download.
+    #[arg(long)]
+    hash: bool,
+
+    /// Redownload from scratch if the final file size does not match the expected Telegram size.
+    #[arg(long)]
+    redownload_on_mismatch: bool,
+
+    /// Print only the output path(s) for successful or planned items.
+    #[arg(long)]
+    print_path_only: bool,
+
+    /// Number of parallel chunk workers for large-file downloads.
+    #[arg(long, default_value_t = 1)]
+    parallel_chunks: usize,
+
+    /// Keep partial .part files on timeout or download failure.
+    #[arg(long)]
+    keep_partial: bool,
+
+    /// Timeout for individual network operations in milliseconds.
+    #[arg(long)]
+    request_timeout_ms: Option<u64>,
+
+    /// Timeout for a single item download/inspect in milliseconds.
+    #[arg(long)]
+    item_timeout_ms: Option<u64>,
+
+    /// Timeout for the entire batch run in milliseconds.
+    #[arg(long)]
+    batch_timeout_ms: Option<u64>,
 }
 
 #[derive(Subcommand)]
@@ -427,48 +429,49 @@ async fn run(cli: Cli) -> Result<()> {
             let api_id = load_api_id(&config_path)?;
             download::cmd_resolve(api_id, session_path, target, session_options).await?;
         }
-        Commands::Download {
-            link,
-            peer,
-            msg,
-            include_comments,
-            no_album,
-            file,
-            out,
-            skip_existing,
-            overwrite,
-            resume,
-            retries,
-            retry_delay_ms,
-            max_retry_delay_ms,
-            jobs,
-            input_format,
-            continue_on_error,
-            fail_fast,
-            max_failures,
-            from_line,
-            to_line,
-            checkpoint,
-            dry_run,
-            retry_from,
-            success_hook,
-            failure_hook,
-            archive,
-            media_variant,
-            name_template,
-            output_layout,
-            suffix_existing,
-            metadata_sidecar,
-            caption_sidecar,
-            hash,
-            redownload_on_mismatch,
-            print_path_only,
-            parallel_chunks,
-            keep_partial,
-            request_timeout_ms,
-            item_timeout_ms,
-            batch_timeout_ms,
-        } => {
+        Commands::Download(args) => {
+            let DownloadCommandArgs {
+                link,
+                peer,
+                msg,
+                include_comments,
+                no_album,
+                file,
+                out,
+                skip_existing,
+                overwrite,
+                resume,
+                retries,
+                retry_delay_ms,
+                max_retry_delay_ms,
+                jobs,
+                input_format,
+                continue_on_error,
+                fail_fast,
+                max_failures,
+                from_line,
+                to_line,
+                checkpoint,
+                dry_run,
+                retry_from,
+                success_hook,
+                failure_hook,
+                archive,
+                media_variant,
+                name_template,
+                output_layout,
+                suffix_existing,
+                metadata_sidecar,
+                caption_sidecar,
+                hash,
+                redownload_on_mismatch,
+                print_path_only,
+                parallel_chunks,
+                keep_partial,
+                request_timeout_ms,
+                item_timeout_ms,
+                batch_timeout_ms,
+            } = *args;
             let api_id = load_api_id(&config_path)?;
             download::cmd_download(
                 api_id,
