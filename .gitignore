@@ -35,3 +35,6 @@ downloads/
 /*.md
 !README.md
 !ISSUES.md
+
+
+/examples/
