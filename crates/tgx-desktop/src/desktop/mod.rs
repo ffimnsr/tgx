@@ -775,7 +775,7 @@ impl Desktop {
             .main
             .chat_list
             .peer(chat.unwrap_or(PeerId(0)))
-            .is_some_and(|peer| peer.kind == PeerKind::Group);
+            .is_some_and(|peer| matches!(peer.kind, PeerKind::Group | PeerKind::Supergroup));
         if chat_changed {
             let items = app.main.message_items();
             let heights: Vec<f32> = items

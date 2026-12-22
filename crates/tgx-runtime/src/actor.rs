@@ -135,7 +135,6 @@ enum RequestKind {
     StopAccount,
     LogoutAccount,
     Reconnect,
-    Media,
 }
 
 enum ActorReply {

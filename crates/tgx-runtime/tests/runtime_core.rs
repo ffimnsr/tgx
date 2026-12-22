@@ -7,7 +7,7 @@ use tgx_core::api::{
     ApiError, Command, ConnectionState, Event, HistoryDirection, RequestId,
     COMMAND_CHANNEL_CAPACITY, EVENT_CHANNEL_CAPACITY,
 };
-use tgx_core::model::{AccountId, FolderId, MessageId, PeerId, SendState};
+use tgx_core::model::{AccountId, FolderId, MessageId, NewsPosition, PeerId, SendState};
 use tgx_core::session::SessionOptions;
 use tgx_runtime::backend::{BackendUpdate, DialogPage, HistoryPage, UpdateCursor, UpdateEnvelope};
 use tgx_runtime::{spawn_runtime, FakeBackend, RuntimeConfig};
@@ -697,5 +697,70 @@ async fn typing_expires_and_presence_scoped_to_active_peer() {
             _ => {}
         }
     }
+    handle.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn mark_read_failure_does_not_surface_error_event() {
+    let fake = FakeBackend::new("1");
+    fake.push_dialogs(Ok(DialogPage {
+        dialogs: vec![dialog(10, 5, 20)],
+        peers: vec![peer(10, "A")],
+        next_cursor: None,
+        has_more: false,
+    }));
+    fake.push_mark_read(Err(ApiError::Network("read failed".to_string())));
+    let mut cfg = config("1");
+    cfg.read_receipt_debounce = Duration::from_secs(1);
+    let handle = spawn_runtime(fake, None, cfg);
+    handle
+        .send(Command::LoadDialogs { folder_id: None })
+        .await
+        .unwrap();
+    recv_matching(&handle, |event| {
+        matches!(event, Event::DialogsLoaded { .. })
+    })
+    .await;
+    handle
+        .send(Command::MarkRead {
+            peer_id: PeerId(10),
+            up_to_message_id: MessageId(20),
+        })
+        .await
+        .unwrap();
+    recv_matching(&handle, |event| {
+        matches!(event, Event::UnreadChanged { .. })
+    })
+    .await;
+    tokio::time::advance(Duration::from_secs(2)).await;
+    let unexpected = tokio::time::timeout(Duration::from_millis(50), handle.recv_event()).await;
+    assert!(
+        unexpected.is_err(),
+        "mark-read failure surfaced as event: {unexpected:?}"
+    );
+    handle.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn news_read_failure_does_not_fail_the_feed() {
+    let fake = FakeBackend::new("1");
+    fake.push_news_read(Err(ApiError::Network("read failed".to_string())));
+    let handle = spawn_runtime(fake, None, config("1"));
+    handle
+        .send(Command::ReadNewsFeed {
+            position: NewsPosition {
+                date: 100,
+                peer_id: PeerId(10),
+                message_id: MessageId(5),
+            },
+        })
+        .await
+        .unwrap();
+    handle.barrier().await.unwrap();
+    let unexpected = tokio::time::timeout(Duration::from_millis(50), handle.recv_event()).await;
+    assert!(
+        unexpected.is_err(),
+        "news read failure surfaced as event: {unexpected:?}"
+    );
     handle.shutdown().await.unwrap();
 }

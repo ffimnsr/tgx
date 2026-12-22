@@ -181,13 +181,16 @@ fn subtype_for_peer(peer: &PeerInfo) -> Option<i64> {
             ChannelKind::Broadcast => 8,
             ChannelKind::Megagroup => 4,
             ChannelKind::Gigagroup => 12,
+            ChannelKind::Community => 16,
         }),
     }
 }
 
 fn channel_kind_from_subtype(subtype: Option<i64>) -> Option<ChannelKind> {
     let subtype = subtype?;
-    if subtype & 12 == 12 {
+    if subtype & 16 != 0 {
+        Some(ChannelKind::Community)
+    } else if subtype & 12 == 12 {
         Some(ChannelKind::Gigagroup)
     } else if subtype & 8 != 0 {
         Some(ChannelKind::Broadcast)
@@ -199,14 +202,17 @@ fn channel_kind_from_subtype(subtype: Option<i64>) -> Option<ChannelKind> {
 }
 
 impl Session for PersistentSession {
-    fn home_dc_id(&self) -> i32 {
-        self.cache
+    type Error = std::convert::Infallible;
+
+    fn home_dc_id(&self) -> Result<i32, Self::Error> {
+        Ok(self
+            .cache
             .lock()
             .map(|cache| cache.home_dc)
-            .unwrap_or(DEFAULT_DC)
+            .unwrap_or(DEFAULT_DC))
     }
 
-    fn set_home_dc_id(&self, dc_id: i32) -> BoxFuture<'_, ()> {
+    fn set_home_dc_id(&self, dc_id: i32) -> BoxFuture<'_, Result<(), Self::Error>> {
         if let Ok(mut cache) = self.cache.lock() {
             cache.home_dc = dc_id;
         }
@@ -216,19 +222,20 @@ impl Session for PersistentSession {
                 let _ =
                     connection.execute("INSERT INTO dc_home (dc_id) VALUES (?1)", params![dc_id]);
             }
+            Ok(())
         })
     }
 
-    fn dc_option(&self, dc_id: i32) -> Option<DcOption> {
+    fn dc_option(&self, dc_id: i32) -> Result<Option<DcOption>, Self::Error> {
         if let Ok(cache) = self.cache.lock() {
             if let Some(option) = cache.dc_options.get(&dc_id) {
-                return Some(option.clone());
+                return Ok(Some(option.clone()));
             }
         }
-        known_dc_option(dc_id)
+        Ok(known_dc_option(dc_id))
     }
 
-    fn set_dc_option(&self, dc_option: &DcOption) -> BoxFuture<'_, ()> {
+    fn set_dc_option(&self, dc_option: &DcOption) -> BoxFuture<'_, Result<(), Self::Error>> {
         if let Ok(mut cache) = self.cache.lock() {
             cache.dc_options.insert(dc_option.id, dc_option.clone());
         }
@@ -245,13 +252,17 @@ impl Session for PersistentSession {
                     ],
                 );
             }
+            Ok(())
         })
     }
 
-    fn peer(&self, peer: PeerId) -> BoxFuture<'_, Option<PeerInfo>> {
+    fn peer(&self, peer: PeerId) -> BoxFuture<'_, Result<Option<PeerInfo>, Self::Error>> {
         Box::pin(async move {
-            let connection = self.connection.lock().ok()?;
-            let row = if peer.kind() == PeerKind::UserSelf {
+            let Ok(connection) = self.connection.lock() else {
+                return Ok(None);
+            };
+            let is_self = peer == PeerId::self_user();
+            let row = if is_self {
                 connection
                     .query_row(
                         "SELECT peer_id, hash, subtype FROM peer_info WHERE subtype & 1 != 0 LIMIT 1",
@@ -265,12 +276,16 @@ impl Session for PersistentSession {
                         },
                     )
                     .optional()
-                    .ok()?
+                    .ok()
+                    .flatten()
             } else {
+                let Some(peer_id) = peer.bot_api_dialog_id() else {
+                    return Ok(None);
+                };
                 connection
                     .query_row(
                         "SELECT peer_id, hash, subtype FROM peer_info WHERE peer_id = ?1 LIMIT 1",
-                        params![peer.bot_api_dialog_id()],
+                        params![peer_id],
                         |row| {
                             Ok((
                                 row.get::<_, i64>(0)?,
@@ -280,52 +295,59 @@ impl Session for PersistentSession {
                         },
                     )
                     .optional()
-                    .ok()?
+                    .ok()
+                    .flatten()
             };
-            let (stored_id, hash, subtype) = row?;
+            let Some((stored_id, hash, subtype)) = row else {
+                return Ok(None);
+            };
             let auth = hash.map(PeerAuth::from_hash);
             let info = match peer.kind() {
-                PeerKind::User | PeerKind::UserSelf => PeerInfo::User {
-                    id: if peer.kind() == PeerKind::UserSelf {
+                PeerKind::User => PeerInfo::User {
+                    id: if is_self {
                         stored_id
                     } else {
-                        peer.bare_id()
+                        peer.bare_id().unwrap_or(stored_id)
                     },
                     auth,
                     bot: subtype.map(|subtype| subtype & 2 != 0),
                     is_self: subtype.map(|subtype| subtype & 1 != 0),
                 },
-                PeerKind::Chat => PeerInfo::Chat { id: peer.bare_id() },
+                PeerKind::Chat => PeerInfo::Chat {
+                    id: peer.bare_id().unwrap_or_default(),
+                },
                 PeerKind::Channel => PeerInfo::Channel {
-                    id: peer.bare_id(),
+                    id: peer.bare_id().unwrap_or_default(),
                     auth,
                     kind: channel_kind_from_subtype(subtype),
                 },
             };
-            Some(info)
+            Ok(Some(info))
         })
     }
 
-    fn cache_peer(&self, peer: &PeerInfo) -> BoxFuture<'_, ()> {
-        let peer = peer.clone();
+    fn cache_peer(&self, peer: PeerInfo) -> BoxFuture<'_, Result<(), Self::Error>> {
         Box::pin(async move {
             let Ok(connection) = self.connection.lock() else {
-                return;
+                return Ok(());
             };
-            let peer_id = peer.id().bot_api_dialog_id();
+            let Some(peer_id) = peer.id().bot_api_dialog_id() else {
+                return Ok(());
+            };
             let hash = peer.auth().map(|auth| auth.hash());
             let subtype = subtype_for_peer(&peer);
             let _ = connection.execute(
                 "INSERT OR REPLACE INTO peer_info (peer_id, hash, subtype) VALUES (?1, ?2, ?3)",
                 params![peer_id, hash, subtype],
             );
+            Ok(())
         })
     }
 
-    fn updates_state(&self) -> BoxFuture<'_, UpdatesState> {
+    fn updates_state(&self) -> BoxFuture<'_, Result<UpdatesState, Self::Error>> {
         Box::pin(async move {
             let Ok(connection) = self.connection.lock() else {
-                return UpdatesState::default();
+                return Ok(UpdatesState::default());
             };
             let mut state = connection
                 .query_row(
@@ -356,17 +378,17 @@ impl Session for PersistentSession {
                     state.channels = rows.filter_map(Result::ok).collect();
                 }
             }
-            state
+            Ok(state)
         })
     }
 
-    fn set_update_state(&self, update: UpdateState) -> BoxFuture<'_, ()> {
+    fn set_update_state(&self, update: UpdateState) -> BoxFuture<'_, Result<(), Self::Error>> {
         Box::pin(async move {
             let Ok(mut connection) = self.connection.lock() else {
-                return;
+                return Ok(());
             };
             let Ok(transaction) = connection.transaction() else {
-                return;
+                return Ok(());
             };
             let result = match update {
                 UpdateState::All(state) => {
@@ -435,6 +457,7 @@ impl Session for PersistentSession {
             if result.is_ok() {
                 let _ = transaction.commit();
             }
+            Ok(())
         })
     }
 }

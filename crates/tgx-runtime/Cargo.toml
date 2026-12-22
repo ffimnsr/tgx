@@ -9,8 +9,8 @@ license = "MIT"
 [dependencies]
 tgx-core = { path = "../tgx-core" }
 tgx-store = { path = "../tgx-store" }
-grammers-client = "0.9"
-grammers-session = { version = "0.9", default-features = false }
+grammers-client = "0.12"
+grammers-session = { version = "0.12", default-features = false }
 tokio = { version = "1.52.0", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

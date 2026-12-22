@@ -7,6 +7,15 @@ use tgx_core::model::{MessageId, NewsFeedPage, NewsFeedType, NewsPosition, NewsP
 use crate::main_state::MainState;
 use crate::message_list::{rich_text, RichText};
 
+/// Return true when a News feed error means the account cannot use News.
+pub fn news_error_is_unavailable(error: &tgx_core::api::ApiError) -> bool {
+    let message = error.to_string().to_ascii_lowercase();
+    message.contains("access_denied")
+        || message.contains("access denied")
+        || message.contains("premium_account_required")
+        || message.contains("news is not available")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewsPostEntry {
     pub post: NewsPost,
@@ -87,6 +96,7 @@ pub struct NewsState {
     pub read_requested: Option<NewsPosition>,
     pub read_marked: Option<NewsPosition>,
     pub unavailable: bool,
+    pub load_failed: bool,
 }
 
 impl Default for NewsState {
@@ -101,6 +111,7 @@ impl Default for NewsState {
             read_requested: None,
             read_marked: None,
             unavailable: false,
+            load_failed: false,
         }
     }
 }
@@ -109,6 +120,7 @@ impl NewsState {
     pub fn open(&mut self) {
         self.open = true;
         self.unavailable = false;
+        self.load_failed = false;
     }
 
     pub fn close(&mut self) {
@@ -144,12 +156,18 @@ impl NewsState {
 
     pub fn apply_page(&mut self, page: &NewsFeedPage) {
         self.unavailable = false;
+        self.load_failed = false;
         self.pane_mut(page.feed_type).apply_page(page);
     }
 
     pub fn mark_failed(&mut self) {
         self.for_you.mark_failed();
         self.added.mark_failed();
+        self.load_failed = true;
+    }
+
+    pub fn mark_unavailable(&mut self) {
+        self.mark_failed();
         self.unavailable = true;
     }
 
@@ -273,6 +291,7 @@ impl MainState {
             None
         };
         self.news.unavailable = false;
+        self.news.load_failed = false;
         let query = (tab == NewsFeedType::ForYou)
             .then(|| {
                 let query = self.news.query.trim();
@@ -361,5 +380,27 @@ mod tests {
         state.apply_page(&first);
         assert_eq!(state.added.posts.len(), 2);
         assert_eq!(state.added.posts[0].key(), (PeerId(10), MessageId(5)));
+    }
+
+    #[test]
+    fn unavailable_errors_are_distinct_from_transient_failures() {
+        use tgx_core::api::ApiError;
+
+        assert!(news_error_is_unavailable(&ApiError::Permission(
+            "ACCESS_DENIED".to_string()
+        )));
+        assert!(news_error_is_unavailable(&ApiError::Permission(
+            "PREMIUM_ACCOUNT_REQUIRED".to_string()
+        )));
+        assert!(!news_error_is_unavailable(&ApiError::Network(
+            "timed out".to_string()
+        )));
+
+        let mut state = NewsState::default();
+        state.mark_failed();
+        assert!(state.load_failed);
+        assert!(!state.unavailable);
+        state.mark_unavailable();
+        assert!(state.unavailable);
     }
 }

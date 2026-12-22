@@ -115,6 +115,12 @@ pub fn news_view<'a>(
                 .size(13)
                 .color(secondary),
         );
+    } else if pane.posts.is_empty() && news.load_failed {
+        content = content.push(
+            text(app.label(MessageKey::MainErrorTitle))
+                .size(13)
+                .color(style::color(palette.colors.status_error)),
+        );
     } else if pane.posts.is_empty() {
         content = content.push(
             text(app.label(MessageKey::NewsEmpty))

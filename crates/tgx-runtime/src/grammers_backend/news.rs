@@ -1,15 +1,11 @@
-//! Telegram News feed raw TL adapter.
-//!
-//! The pinned grammers schema predates the `feed.*` API, so the small set of
-//! request/response constructors used by News is defined here and parsed into
-//! the protocol-independent `tgx_core` model.
+//! Telegram News feed adapter built on the generated layer-237 `feed.*` TL types.
 
 use std::cmp::Ordering;
 
 use grammers_client::media::Media as GrammersMedia;
 use grammers_client::peer::{Peer as GrammersPeer, User as GrammersUser};
-use grammers_client::tl::{self, deserialize::Cursor, Deserializable, RemoteCall, Serializable};
-use grammers_session::types::PeerId as SessionPeerId;
+use grammers_client::tl;
+use grammers_client::Client;
 
 use tgx_core::api::ApiError;
 use tgx_core::model::{
@@ -19,261 +15,7 @@ use tgx_core::model::{
 use super::*;
 use crate::convert::{convert_entity, convert_media, convert_peer};
 
-const FEED_POSITION_ID: u32 = 0x5059_dc73;
-const FEED_SETTINGS_ID: u32 = 0x7212_51fe;
-const FEED_MESSAGES_ID: u32 = 0xb570_4d14;
-const FEED_MESSAGES_NOT_MODIFIED_ID: u32 = 0xc7a1_96e2;
-const FOR_YOU_FEED_ID: u32 = 0xbea1_6ebd;
-const FEED_ITEM_MESSAGE_ID: u32 = 0x7e73_b3a5;
-const FEED_ITEM_MESSAGE_GROUP_ID: u32 = 0x652f_4c71;
-const FEED_ITEM_INTEREST_CATEGORIES_ID: u32 = 0x6be7_187b;
-const GET_FEED_ID: u32 = 0x9be2_8f71;
-const GET_FOR_YOU_ID: u32 = 0x33b8_e5eb;
-const READ_FEED_ID: u32 = 0xb436_c1ff;
-
 const NEWS_PAGE_LIMIT_MAX: u32 = 200;
-
-struct GetFeedRequest {
-    offset: Option<NewsPosition>,
-    limit: u32,
-}
-
-impl Serializable for GetFeedRequest {
-    fn serialize(&self, buf: &mut impl Extend<u8>) {
-        let flags = if self.offset.is_some() { 1u32 } else { 0 };
-        GET_FEED_ID.serialize(buf);
-        flags.serialize(buf);
-        0i32.serialize(buf);
-        if let Some(position) = &self.offset {
-            serialize_news_position(position, buf);
-        }
-        0i32.serialize(buf);
-        (self.limit.min(NEWS_PAGE_LIMIT_MAX) as i32).serialize(buf);
-        0i64.serialize(buf);
-    }
-}
-
-impl RemoteCall for GetFeedRequest {
-    type Return = RawFeedMessages;
-}
-
-struct GetForYouRequest {
-    query: Option<String>,
-    refresh: bool,
-    limit: u32,
-}
-
-impl Serializable for GetForYouRequest {
-    fn serialize(&self, buf: &mut impl Extend<u8>) {
-        let flags =
-            (if self.query.is_some() { 1u32 } else { 0 }) | (if self.refresh { 2u32 } else { 0 });
-        GET_FOR_YOU_ID.serialize(buf);
-        flags.serialize(buf);
-        if let Some(query) = &self.query {
-            query.serialize(buf);
-        }
-        (self.limit.min(NEWS_PAGE_LIMIT_MAX) as i32).serialize(buf);
-    }
-}
-
-impl RemoteCall for GetForYouRequest {
-    type Return = RawForYouFeed;
-}
-
-struct ReadFeedRequest {
-    position: NewsPosition,
-}
-
-impl Serializable for ReadFeedRequest {
-    fn serialize(&self, buf: &mut impl Extend<u8>) {
-        READ_FEED_ID.serialize(buf);
-        0i32.serialize(buf);
-        serialize_news_position(&self.position, buf);
-    }
-}
-
-struct IgnoredResponse;
-
-impl Deserializable for IgnoredResponse {
-    fn deserialize(_buf: &mut Cursor<'_>) -> tl::deserialize::Result<Self> {
-        Ok(Self)
-    }
-}
-
-impl RemoteCall for ReadFeedRequest {
-    type Return = IgnoredResponse;
-}
-
-fn serialize_news_position(position: &NewsPosition, buf: &mut impl Extend<u8>) {
-    FEED_POSITION_ID.serialize(buf);
-    (position.date as i32).serialize(buf);
-    tl::enums::Peer::Channel(tl::types::PeerChannel {
-        channel_id: position.peer_id.0,
-    })
-    .serialize(buf);
-    position.message_id.0.serialize(buf);
-}
-
-struct RawFeedMessages {
-    messages: Vec<tl::enums::Message>,
-    chats: Vec<tl::enums::Chat>,
-    users: Vec<tl::enums::User>,
-    min_position: Option<NewsPosition>,
-    read_max_position: Option<NewsPosition>,
-    not_modified: bool,
-}
-
-impl Deserializable for RawFeedMessages {
-    fn deserialize(buf: &mut Cursor<'_>) -> tl::deserialize::Result<Self> {
-        match read_u32(buf)? {
-            FEED_MESSAGES_ID => {
-                let flags = read_u32(buf)?;
-                skip_feed_settings(buf)?;
-                let _max_position = if flags & (1 << 0) != 0 {
-                    Some(read_news_position(buf)?)
-                } else {
-                    None
-                };
-                let min_position = if flags & (1 << 1) != 0 {
-                    Some(read_news_position(buf)?)
-                } else {
-                    None
-                };
-                let read_max_position = if flags & (1 << 2) != 0 {
-                    Some(read_news_position(buf)?)
-                } else {
-                    None
-                };
-                let messages = tl::Deserializable::deserialize(buf)?;
-                let chats = tl::Deserializable::deserialize(buf)?;
-                let users = tl::Deserializable::deserialize(buf)?;
-                Ok(Self {
-                    messages,
-                    chats,
-                    users,
-                    min_position,
-                    read_max_position,
-                    not_modified: false,
-                })
-            }
-            FEED_MESSAGES_NOT_MODIFIED_ID => {
-                skip_feed_settings(buf)?;
-                Ok(Self {
-                    messages: Vec::new(),
-                    chats: Vec::new(),
-                    users: Vec::new(),
-                    min_position: None,
-                    read_max_position: None,
-                    not_modified: true,
-                })
-            }
-            id => Err(tl::deserialize::Error::UnexpectedConstructor { id }),
-        }
-    }
-}
-
-struct RawForYouFeed {
-    messages: Vec<tl::enums::Message>,
-    chats: Vec<tl::enums::Chat>,
-    users: Vec<tl::enums::User>,
-    recommendation_id: Option<i64>,
-}
-
-impl Deserializable for RawForYouFeed {
-    fn deserialize(buf: &mut Cursor<'_>) -> tl::deserialize::Result<Self> {
-        let constructor = read_u32(buf)?;
-        if constructor != FOR_YOU_FEED_ID {
-            return Err(tl::deserialize::Error::UnexpectedConstructor { id: constructor });
-        }
-        let flags = read_u32(buf)?;
-        let items: Vec<RawFeedItem> = tl::Deserializable::deserialize(buf)?;
-        let chats = tl::Deserializable::deserialize(buf)?;
-        let users = tl::Deserializable::deserialize(buf)?;
-        let recommendation_id = if flags & (1 << 0) != 0 {
-            Some(read_i64(buf)?)
-        } else {
-            None
-        };
-        let mut messages = Vec::new();
-        for item in items {
-            match item {
-                RawFeedItem::Message(message) => messages.push(*message),
-                RawFeedItem::MessageGroup(group) => messages.extend(group),
-                RawFeedItem::InterestCategories => {}
-            }
-        }
-        Ok(Self {
-            messages,
-            chats,
-            users,
-            recommendation_id,
-        })
-    }
-}
-
-enum RawFeedItem {
-    Message(Box<tl::enums::Message>),
-    MessageGroup(Vec<tl::enums::Message>),
-    InterestCategories,
-}
-
-impl Deserializable for RawFeedItem {
-    fn deserialize(buf: &mut Cursor<'_>) -> tl::deserialize::Result<Self> {
-        match read_u32(buf)? {
-            FEED_ITEM_MESSAGE_ID => Ok(Self::Message(Box::new(tl::Deserializable::deserialize(
-                buf,
-            )?))),
-            FEED_ITEM_MESSAGE_GROUP_ID => {
-                Ok(Self::MessageGroup(tl::Deserializable::deserialize(buf)?))
-            }
-            FEED_ITEM_INTEREST_CATEGORIES_ID => Ok(Self::InterestCategories),
-            id => Err(tl::deserialize::Error::UnexpectedConstructor { id }),
-        }
-    }
-}
-
-fn read_u32(buf: &mut Cursor<'_>) -> tl::deserialize::Result<u32> {
-    let mut bytes = [0u8; 4];
-    buf.read_exact(&mut bytes)?;
-    Ok(u32::from_le_bytes(bytes))
-}
-
-fn read_i64(buf: &mut Cursor<'_>) -> tl::deserialize::Result<i64> {
-    let mut bytes = [0u8; 8];
-    buf.read_exact(&mut bytes)?;
-    Ok(i64::from_le_bytes(bytes))
-}
-
-fn read_news_position(buf: &mut Cursor<'_>) -> tl::deserialize::Result<NewsPosition> {
-    let constructor = read_u32(buf)?;
-    if constructor != FEED_POSITION_ID {
-        return Err(tl::deserialize::Error::UnexpectedConstructor { id: constructor });
-    }
-    let date: i32 = tl::Deserializable::deserialize(buf)?;
-    let peer: tl::enums::Peer = tl::Deserializable::deserialize(buf)?;
-    let message_id: i32 = tl::Deserializable::deserialize(buf)?;
-    Ok(NewsPosition {
-        date: i64::from(date),
-        peer_id: PeerId(SessionPeerId::from(peer).bare_id()),
-        message_id: MessageId(message_id),
-    })
-}
-
-fn skip_feed_settings(buf: &mut Cursor<'_>) -> tl::deserialize::Result<()> {
-    let constructor = read_u32(buf)?;
-    if constructor != FEED_SETTINGS_ID {
-        return Err(tl::deserialize::Error::UnexpectedConstructor { id: constructor });
-    }
-    let flags = read_u32(buf)?;
-    let _filter_ids: Vec<i32> = tl::Deserializable::deserialize(buf)?;
-    if flags & (1 << 2) != 0 {
-        let _translate_to: String = tl::Deserializable::deserialize(buf)?;
-    }
-    if flags & (1 << 3) != 0 {
-        let _do_not_translate: Vec<String> = tl::Deserializable::deserialize(buf)?;
-    }
-    Ok(())
-}
 
 impl GrammersBackend {
     pub(super) async fn fetch_news_feed(
@@ -285,10 +27,20 @@ impl GrammersBackend {
         limit: u32,
     ) -> Result<NewsFeedPage, ApiError> {
         let client = self.client().await?;
-        let limit = limit.clamp(1, NEWS_PAGE_LIMIT_MAX);
+        let limit = limit.clamp(1, NEWS_PAGE_LIMIT_MAX) as i32;
         match feed_type {
             NewsFeedType::Added => {
-                let request = GetFeedRequest { offset, limit };
+                let request = tl::functions::feed::GetFeed {
+                    offset_to_max_read: false,
+                    filter_id: 0,
+                    settings: None,
+                    offset_position: offset.clone().map(feed_position),
+                    add_offset: 0,
+                    limit,
+                    max_position: None,
+                    min_position: None,
+                    hash: 0,
+                };
                 let response = tgx_core::timeout::run_request(
                     REQUEST_TIMEOUT,
                     "News feed request timed out",
@@ -297,16 +49,16 @@ impl GrammersBackend {
                 .await
                 .map_err(anyhow_error)?
                 .map_err(invocation_error)?;
-                let replace = request.offset.is_none();
+                let replace = offset.is_none();
                 convert_feed_messages(&client, response, replace)
             }
             NewsFeedType::ForYou => {
                 let query = query
                     .map(|query| query.trim().to_string())
                     .filter(|query| !query.is_empty());
-                let request = GetForYouRequest {
-                    query,
+                let request = tl::functions::feed::GetForYou {
                     refresh,
+                    query,
                     limit,
                 };
                 let response = tgx_core::timeout::run_request(
@@ -324,7 +76,10 @@ impl GrammersBackend {
 
     pub(super) async fn mark_news_read(&self, position: NewsPosition) -> Result<(), ApiError> {
         let client = self.client().await?;
-        let request = ReadFeedRequest { position };
+        let request = tl::functions::feed::ReadFeed {
+            filter_id: 0,
+            max_position: feed_position(position),
+        };
         let _ = tgx_core::timeout::run_request(
             REQUEST_TIMEOUT,
             "News read request timed out",
@@ -337,20 +92,58 @@ impl GrammersBackend {
     }
 }
 
+fn feed_position(position: NewsPosition) -> tl::enums::FeedPosition {
+    tl::enums::FeedPosition::Position(tl::types::FeedPosition {
+        date: position.date as i32,
+        peer: tl::enums::Peer::Channel(tl::types::PeerChannel {
+            channel_id: position.peer_id.0,
+        }),
+        id: position.message_id.0,
+    })
+}
+
+fn news_position(position: &tl::enums::FeedPosition) -> NewsPosition {
+    let tl::enums::FeedPosition::Position(position) = position;
+    NewsPosition {
+        date: i64::from(position.date),
+        peer_id: PeerId(
+            SessionPeerId::from(&position.peer)
+                .bare_id()
+                .unwrap_or_default(),
+        ),
+        message_id: MessageId(position.id),
+    }
+}
+
 fn convert_feed_messages(
     client: &Client,
-    response: RawFeedMessages,
+    response: tl::enums::feed::FeedMessages,
     replace: bool,
 ) -> Result<NewsFeedPage, ApiError> {
+    let tl::enums::feed::FeedMessages::Messages(response) = response else {
+        return Ok(NewsFeedPage {
+            feed_type: NewsFeedType::Added,
+            posts: Vec::new(),
+            next_position: None,
+            read_max_position: None,
+            has_more: false,
+            replace,
+            recommendation_id: None,
+        });
+    };
     let peers = convert_peers(client, &response.chats, &response.users);
     let posts: Vec<NewsPost> = response
         .messages
         .iter()
         .filter_map(|raw| convert_post(raw, &peers))
         .collect();
-    let has_more = !response.not_modified && !posts.is_empty();
+    let has_more = !posts.is_empty();
     let next_position = if has_more {
-        response.min_position.or_else(|| oldest_position(&posts))
+        response
+            .min_position
+            .as_ref()
+            .map(news_position)
+            .or_else(|| oldest_position(&posts))
     } else {
         None
     };
@@ -358,17 +151,28 @@ fn convert_feed_messages(
         feed_type: NewsFeedType::Added,
         posts,
         next_position,
-        read_max_position: response.read_max_position,
+        read_max_position: response.read_max_position.as_ref().map(news_position),
         has_more,
         replace,
         recommendation_id: None,
     })
 }
 
-fn convert_for_you(client: &Client, response: RawForYouFeed) -> Result<NewsFeedPage, ApiError> {
+fn convert_for_you(
+    client: &Client,
+    response: tl::enums::feed::ForYouFeed,
+) -> Result<NewsFeedPage, ApiError> {
+    let tl::enums::feed::ForYouFeed::Feed(response) = response;
     let peers = convert_peers(client, &response.chats, &response.users);
-    let posts: Vec<NewsPost> = response
-        .messages
+    let mut messages = Vec::new();
+    for item in response.items {
+        match item {
+            tl::enums::FeedItem::Message(item) => messages.push(item.message),
+            tl::enums::FeedItem::MessageGroup(group) => messages.extend(group.messages),
+            tl::enums::FeedItem::InterestCategories => {}
+        }
+    }
+    let posts: Vec<NewsPost> = messages
         .iter()
         .filter_map(|raw| convert_post(raw, &peers))
         .collect();
@@ -407,7 +211,11 @@ fn convert_post(raw: &tl::enums::Message, peers: &HashMap<PeerId, Peer>) -> Opti
     let tl::enums::Message::Message(raw_message) = raw else {
         return None;
     };
-    let peer_id = PeerId(SessionPeerId::from(&raw_message.peer_id).bare_id());
+    let peer_id = PeerId(
+        SessionPeerId::from(&raw_message.peer_id)
+            .bare_id()
+            .unwrap_or_default(),
+    );
     let message = convert_raw_message(raw_message)?;
     let peer = peers.get(&peer_id).cloned().unwrap_or_else(|| Peer {
         id: peer_id,
@@ -421,11 +229,15 @@ fn convert_post(raw: &tl::enums::Message, peers: &HashMap<PeerId, Peer>) -> Opti
 }
 
 fn convert_raw_message(message: &tl::types::Message) -> Option<Message> {
-    let peer_id = PeerId(SessionPeerId::from(&message.peer_id).bare_id());
+    let peer_id = PeerId(
+        SessionPeerId::from(&message.peer_id)
+            .bare_id()
+            .unwrap_or_default(),
+    );
     let sender_id = message
         .from_id
         .as_ref()
-        .map(|peer| PeerId(SessionPeerId::from(peer).bare_id()));
+        .map(|peer| PeerId(SessionPeerId::from(peer).bare_id().unwrap_or_default()));
     let media = message
         .media
         .clone()
@@ -485,77 +297,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn get_feed_request_serializes_constructor_and_offset() {
+    fn feed_position_roundtrips_news_position() {
         let position = NewsPosition {
             date: 123,
             peer_id: PeerId(456),
             message_id: MessageId(7),
         };
-        let bytes = GetFeedRequest {
-            offset: Some(position),
-            limit: 30,
-        }
-        .to_bytes();
-        assert_eq!(&bytes[0..4], &GET_FEED_ID.to_le_bytes());
-        assert_eq!(&bytes[4..8], &1u32.to_le_bytes());
-        assert_eq!(&bytes[8..12], &0i32.to_le_bytes());
-        assert_eq!(&bytes[12..16], &FEED_POSITION_ID.to_le_bytes());
+        let encoded = feed_position(position.clone());
+        let tl::enums::FeedPosition::Position(raw) = &encoded;
+        assert_eq!(raw.date, 123);
+        assert_eq!(raw.id, 7);
+        assert_eq!(news_position(&encoded), position);
     }
 
     #[test]
-    fn for_you_request_encodes_query_and_refresh_flags() {
-        let bytes = GetForYouRequest {
-            query: Some("rust".into()),
-            refresh: true,
-            limit: 30,
-        }
-        .to_bytes();
-        assert_eq!(&bytes[0..4], &GET_FOR_YOU_ID.to_le_bytes());
-        assert_eq!(&bytes[4..8], &3u32.to_le_bytes());
-        assert_eq!(bytes[8], 4);
-        assert_eq!(&bytes[9..13], b"rust");
-        assert_eq!(&bytes[16..20], &30i32.to_le_bytes());
-    }
-
-    #[test]
-    fn parses_feed_messages_response_and_read_position() {
-        let mut bytes = Vec::new();
-        FEED_MESSAGES_ID.serialize(&mut bytes);
-        (1u32 << 2).serialize(&mut bytes);
-        FEED_SETTINGS_ID.serialize(&mut bytes);
-        0u32.serialize(&mut bytes);
-        Vec::<i32>::new().serialize(&mut bytes);
-        FEED_POSITION_ID.serialize(&mut bytes);
-        123i32.serialize(&mut bytes);
-        tl::enums::Peer::Channel(tl::types::PeerChannel { channel_id: 456 }).serialize(&mut bytes);
-        9i32.serialize(&mut bytes);
-        for _ in 0..3 {
-            0x1cb5_c415u32.serialize(&mut bytes);
-            0u32.serialize(&mut bytes);
-        }
-
-        let parsed = RawFeedMessages::from_bytes(&bytes).unwrap();
-        assert!(!parsed.not_modified);
-        assert!(parsed.messages.is_empty());
-        assert_eq!(
-            parsed.read_max_position,
-            Some(NewsPosition {
-                date: 123,
-                peer_id: PeerId(456),
-                message_id: MessageId(9),
-            })
-        );
-    }
-
-    #[test]
-    fn parses_not_modified_feed_response() {
-        let mut bytes = Vec::new();
-        FEED_MESSAGES_NOT_MODIFIED_ID.serialize(&mut bytes);
-        FEED_SETTINGS_ID.serialize(&mut bytes);
-        0u32.serialize(&mut bytes);
-        Vec::<i32>::new().serialize(&mut bytes);
-        let parsed = RawFeedMessages::from_bytes(&bytes).unwrap();
-        assert!(parsed.not_modified);
-        assert!(parsed.read_max_position.is_none());
+    fn news_positions_follow_feed_order() {
+        let older = NewsPosition {
+            date: 100,
+            peer_id: PeerId(10),
+            message_id: MessageId(5),
+        };
+        let newer = NewsPosition {
+            date: 200,
+            peer_id: PeerId(10),
+            message_id: MessageId(1),
+        };
+        assert!(newer.is_newer_than(&older));
     }
 }

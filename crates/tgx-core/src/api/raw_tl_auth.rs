@@ -41,9 +41,9 @@ pub fn format_qr_login_url(token: &[u8]) -> String {
 }
 
 /// Request or poll a Telegram QR login token, handling cross-DC migration and 2FA.
-pub async fn export_login_token(
+pub async fn export_login_token<S: Session>(
     client: &Client,
-    session: &dyn Session,
+    session: &S,
     sender: &SenderPoolHandle,
     api_id: i32,
     api_hash: &str,
@@ -74,9 +74,9 @@ pub async fn export_login_token(
     handle_login_token_response(client, session, sender, response, timeout).await
 }
 
-async fn handle_login_token_response(
+async fn handle_login_token_response<S: Session>(
     client: &Client,
-    session: &dyn Session,
+    session: &S,
     sender: &SenderPoolHandle,
     response: tl::enums::auth::LoginToken,
     timeout: Option<Duration>,
@@ -143,11 +143,13 @@ fn extract_authorized_account(
     }
 }
 
-async fn switch_home_dc(session: &dyn Session, sender: &SenderPoolHandle, dc_id: i32) {
-    let old_dc = session.home_dc_id();
+async fn switch_home_dc<S: Session>(session: &S, sender: &SenderPoolHandle, dc_id: i32) {
+    let Ok(old_dc) = session.home_dc_id() else {
+        return;
+    };
     if old_dc != dc_id {
         sender.disconnect_from_dc(old_dc);
-        session.set_home_dc_id(dc_id).await;
+        let _ = session.set_home_dc_id(dc_id).await;
     }
 }
 
@@ -262,11 +264,11 @@ mod tests {
         let session = Arc::new(MemorySession::default());
         let pool = SenderPool::new(Arc::clone(&session), 1);
         let sender = pool.handle.thin.clone();
-        assert_eq!(session.home_dc_id(), 2);
+        assert_eq!(session.home_dc_id().unwrap(), 2);
 
         switch_home_dc(session.as_ref(), &sender, 4).await;
-        assert_eq!(session.home_dc_id(), 4);
+        assert_eq!(session.home_dc_id().unwrap(), 4);
         switch_home_dc(session.as_ref(), &sender, 4).await;
-        assert_eq!(session.home_dc_id(), 4);
+        assert_eq!(session.home_dc_id().unwrap(), 4);
     }
 }

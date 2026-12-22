@@ -10,7 +10,7 @@ pub(crate) fn describe_message(message: &Message) -> Value {
         "id": message.id(),
         "peer_id": message.peer_id().bot_api_dialog_id(),
         "canonical_source_link": canonical_source_link(message),
-        "date": message.date().to_rfc3339(),
+        "date": message.date().to_string(),
         "text": message.text(),
         "has_media": message.media().is_some(),
         "grouped_id": message.grouped_id(),
@@ -80,6 +80,7 @@ pub(crate) fn peer_kind_name(peer: &Peer) -> &'static str {
         Peer::User(_) => "user",
         Peer::Group(_) => "group",
         Peer::Channel(_) => "channel",
+        Peer::Community(_) => "community",
     }
 }
 
@@ -91,7 +92,7 @@ pub(crate) fn describe_media(media: &Media) -> Value {
             "filename": doc.name(),
             "mime_type": doc.mime_type(),
             "size": doc.size(),
-            "creation_date": doc.creation_date().map(|date| date.to_rfc3339()),
+            "creation_date": doc.creation_date().map(|date| date.to_string()),
         }),
         Media::Photo(photo) => json!({
             "type": "photo",
@@ -114,7 +115,11 @@ pub(crate) fn canonical_source_link(message: &Message) -> Option<String> {
         }
     }
 
-    let dialog_id = message.peer_id().bot_api_dialog_id().to_string();
+    let dialog_id = message
+        .peer_id()
+        .bot_api_dialog_id()
+        .unwrap_or_default()
+        .to_string();
     dialog_id
         .strip_prefix("-100")
         .map(|channel_id| format!("https://t.me/c/{}/{}", channel_id, message.id()))

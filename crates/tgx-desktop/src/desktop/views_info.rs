@@ -71,7 +71,7 @@ pub fn info_panel<'a>(
             ChatStatus::Offline => "last seen recently".to_string(),
             ChatStatus::Unknown => match peer.map(|p| p.kind) {
                 Some(PeerKind::Channel) => "Channel".to_string(),
-                Some(PeerKind::Group) => "Group".to_string(),
+                Some(PeerKind::Group | PeerKind::Supergroup) => "Group".to_string(),
                 _ => "last seen recently".to_string(),
             },
         };

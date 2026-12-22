@@ -553,7 +553,7 @@ async fn write_metadata_sidecar(
         "grouped_id": message.grouped_id(),
         "chat": message.peer().map(describe_peer),
         "sender": message.sender().map(describe_peer),
-        "date": message.date().to_rfc3339(),
+        "date": message.date().to_string(),
         "caption": message.text(),
         "mime_type": target.mime_type,
         "media_type": target.media_type,

@@ -284,7 +284,7 @@ impl RuntimeBackend for GrammersBackend {
         &self,
         _folder_id: Option<FolderId>,
         _cursor: Option<String>,
-        limit: u32,
+        _limit: u32,
     ) -> BoxFuture<Result<DialogPage, ApiError>> {
         let backend = self.clone();
         Box::pin(async move {
@@ -294,11 +294,7 @@ impl RuntimeBackend for GrammersBackend {
             let mut peers = Vec::new();
             let mut avatar_jobs = Vec::new();
             let avatar_dir = avatar_cache_dir();
-            let limit = limit.max(1) as usize;
             while let Some(dialog) = iter.next().await.map_err(invocation_error)? {
-                if dialogs.len() >= limit {
-                    break;
-                }
                 let mut model_peer = convert_peer(dialog.peer());
                 let peer_id = model_peer.id;
                 backend.cache_peer_ref(peer_id, dialog.peer_ref());
@@ -307,7 +303,7 @@ impl RuntimeBackend for GrammersBackend {
                 if let Some(cached) = cached_avatar_path(&avatar_dir, peer_id, photo_id) {
                     model_peer.avatar_ref = Some(cached);
                 } else if let Some(pid) = photo_id {
-                    if let Some(chat_photo) = dialog.peer().photo(false).await {
+                    if let Ok(Some(chat_photo)) = dialog.peer().photo(false).await {
                         avatar_jobs.push(AvatarDownloadJob {
                             peer: model_peer.clone(),
                             photo: chat_photo,

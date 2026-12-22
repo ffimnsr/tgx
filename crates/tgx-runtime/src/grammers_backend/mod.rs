@@ -3,10 +3,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use grammers_client::client::{LoginToken, PasswordToken, UpdatesConfiguration};
+use grammers_client::client::{LoginToken, PasswordToken};
 use grammers_client::media::{InputMedia, PhotoSize};
 use grammers_client::message::InputMessage;
 use grammers_client::peer::Peer as GrammersPeer;
+use grammers_client::sender::UpdatesConfiguration;
 use grammers_client::Client;
 use grammers_session::types::{PeerId as SessionPeerId, PeerRef};
 use tokio::sync::mpsc;
@@ -147,13 +148,20 @@ impl GrammersBackend {
     async fn spawn_update_stream(
         &self,
         client: Client,
-        updates: mpsc::UnboundedReceiver<grammers_session::updates::UpdatesLike>,
+        updates: mpsc::Receiver<grammers_session::updates::UpdatesLike>,
     ) {
         let tx = self.inner.updates_tx.clone();
         tokio::spawn(async move {
-            let mut stream = client
+            let mut stream = match client
                 .stream_updates(updates, UpdatesConfiguration::default())
-                .await;
+                .await
+            {
+                Ok(stream) => stream,
+                Err(error) => {
+                    tracing::warn!(error = %error, "failed to start update stream");
+                    return;
+                }
+            };
             loop {
                 match stream.next().await {
                     Ok(update) => {
@@ -195,7 +203,7 @@ impl GrammersBackend {
                         let is_transport_drop = matches!(
                             error,
                             grammers_client::InvocationError::Io(_)
-                                | grammers_client::InvocationError::Dropped
+                                | grammers_client::InvocationError::Dropped(_)
                         );
                         if !is_transport_drop {
                             tracing::warn!(

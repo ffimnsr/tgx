@@ -135,7 +135,11 @@ fn render_name_template(
         .replace("{chat}", &peer_label(message))
         .replace(
             "{chat_id}",
-            &message.peer_id().bot_api_dialog_id().to_string(),
+            &message
+                .peer_id()
+                .bot_api_dialog_id()
+                .unwrap_or_default()
+                .to_string(),
         )
         .replace("{msg_id}", &message.id().to_string())
         .replace("{filename}", base_filename)
@@ -159,7 +163,7 @@ fn choose_filename_for_source(source: &DownloadSource, message: &Message) -> Str
         DownloadSource::Document(doc) => choose_filename_document(doc, message),
         DownloadSource::Photo(_) => format!(
             "photo_{}_{}.jpg",
-            message.peer_id().bot_api_dialog_id(),
+            message.peer_id().bot_api_dialog_id().unwrap_or_default(),
             message.id()
         ),
     }
@@ -175,7 +179,7 @@ fn choose_filename_document(doc: &Document, message: &Message) -> String {
     let ext = mime_to_ext(doc.mime_type().unwrap_or(""));
     format!(
         "file_{}_{}{}",
-        message.peer_id().bot_api_dialog_id(),
+        message.peer_id().bot_api_dialog_id().unwrap_or_default(),
         message.id(),
         ext
     )
@@ -190,11 +194,17 @@ fn peer_label(message: &Message) -> String {
                 .peer()
                 .and_then(|peer| peer.name().map(sanitize_filename))
         })
-        .unwrap_or_else(|| message.peer_id().bot_api_dialog_id().to_string())
+        .unwrap_or_else(|| {
+            message
+                .peer_id()
+                .bot_api_dialog_id()
+                .unwrap_or_default()
+                .to_string()
+        })
 }
 
 fn message_date_slug(message: &Message) -> String {
-    message.date().format("%Y-%m-%d").to_string()
+    message.date().strftime("%Y-%m-%d").to_string()
 }
 
 // ── collision detection ────────────────────────────────────────────────────────

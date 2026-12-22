@@ -95,7 +95,7 @@ impl GrammersBackend {
         } else if let Some(pid) = photo_id {
             let target = avatar_file_path(&avatar_dir, peer.id, pid);
             let grammers_peer = GrammersPeer::User(me);
-            if let Some(chat_photo) = grammers_peer.photo(false).await {
+            if let Ok(Some(chat_photo)) = grammers_peer.photo(false).await {
                 spawn_avatar_downloads(
                     client,
                     self.inner.updates_tx.clone(),

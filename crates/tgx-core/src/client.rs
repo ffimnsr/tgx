@@ -10,7 +10,7 @@ use crate::session_store::PersistentSession;
 use grammers_client::sender::SenderPoolHandle;
 use grammers_session::updates::UpdatesLike;
 use grammers_session::Session;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::Receiver;
 
 /// Cloneable cancellation token used by long-running client operations.
 #[derive(Clone)]
@@ -82,7 +82,7 @@ impl ResilientClient {
     }
 
     /// Take the current sender-pool update receiver, if not already taken.
-    pub async fn take_updates(&self) -> Option<UnboundedReceiver<UpdatesLike>> {
+    pub async fn take_updates(&self) -> Option<Receiver<UpdatesLike>> {
         self.inner.lock().await.take_updates()
     }
 
@@ -92,7 +92,7 @@ impl ResilientClient {
         peer_id: grammers_session::types::PeerId,
     ) -> Option<grammers_session::types::PeerRef> {
         let guard = self.inner.lock().await;
-        guard.session().peer_ref(peer_id).await
+        guard.session().peer_ref(peer_id).await.ok().flatten()
     }
 
     pub async fn reconnect(&self) -> Result<()> {

@@ -86,11 +86,18 @@ impl RuntimeState {
     }
 
     pub fn sorted_dialogs(&self, folder_id: Option<FolderId>) -> Vec<Dialog> {
+        let folder = folder_id.and_then(|id| self.folders.iter().find(|folder| folder.id == id));
         let mut dialogs: Vec<Dialog> = self
             .dialogs
             .values()
             .filter(|dialog| match folder_id {
-                Some(id) => self.dialog_matches_folder(dialog, id),
+                Some(_) => folder.is_some_and(|folder| {
+                    tgx_core::model::dialog_matches_folder(
+                        dialog,
+                        self.peers.get(&dialog.peer_id),
+                        folder,
+                    )
+                }),
                 None => true,
             })
             .cloned()
@@ -102,37 +109,6 @@ impl RuntimeState {
                 .then_with(|| a.peer_id.cmp(&b.peer_id))
         });
         dialogs
-    }
-
-    fn dialog_matches_folder(&self, dialog: &Dialog, folder_id: FolderId) -> bool {
-        let Some(folder) = self.folders.iter().find(|folder| folder.id == folder_id) else {
-            return false;
-        };
-        let peer = dialog.peer_id.0.to_string();
-        let mut has_peer_include = false;
-        let mut included = false;
-        let mut excluded = false;
-        for rule in &folder.rules {
-            if rule.kind != "peer" {
-                continue;
-            }
-            if rule.include {
-                has_peer_include = true;
-                if rule.value == peer {
-                    included = true;
-                }
-            } else if rule.value == peer {
-                excluded = true;
-            }
-        }
-        if excluded {
-            return false;
-        }
-        if has_peer_include {
-            included
-        } else {
-            true
-        }
     }
 
     /// Merge messages idempotently and return only newly inserted or changed rows.

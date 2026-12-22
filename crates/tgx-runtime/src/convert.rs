@@ -3,7 +3,7 @@
 use grammers_client::media::Media as GrammersMedia;
 use grammers_client::peer::{Peer as GrammersPeer, User as GrammersUser};
 use grammers_client::update::Update as GrammersUpdate;
-use grammers_session::types::{PeerId as SessionPeerId, PeerKind as SessionPeerKind};
+use grammers_session::types::PeerId as SessionPeerId;
 
 use tgx_core::model::{
     AccountId, Dialog, FolderId, Media, MediaId, MediaKind, Message, MessageEntity, MessageId,
@@ -13,11 +13,7 @@ use tgx_core::model::{
 use crate::backend::BackendUpdate;
 
 pub(crate) fn session_peer_bare(id: SessionPeerId) -> i64 {
-    if id.kind() == SessionPeerKind::UserSelf {
-        id.bot_api_dialog_id()
-    } else {
-        id.bare_id()
-    }
+    id.bare_id().unwrap_or_default()
 }
 
 pub(crate) fn convert_user(user: &GrammersUser) -> Peer {
@@ -45,10 +41,23 @@ pub(crate) fn account_id_from_user(user: &GrammersUser) -> AccountId {
 
 pub(crate) fn convert_peer(peer: &GrammersPeer) -> Peer {
     let id = peer.id();
-    let kind = match id.kind() {
-        SessionPeerKind::User | SessionPeerKind::UserSelf => PeerKind::User,
-        SessionPeerKind::Chat => PeerKind::Group,
-        SessionPeerKind::Channel => PeerKind::Channel,
+    let kind = match peer {
+        GrammersPeer::User(user) => {
+            if user.is_bot() {
+                PeerKind::Bot
+            } else {
+                PeerKind::User
+            }
+        }
+        GrammersPeer::Group(group) => {
+            if group.is_megagroup() {
+                PeerKind::Supergroup
+            } else {
+                PeerKind::Group
+            }
+        }
+        GrammersPeer::Channel(_) => PeerKind::Channel,
+        _ => PeerKind::Unknown,
     };
     let phone = match peer {
         GrammersPeer::User(user) => user.phone().map(str::to_string),
@@ -92,6 +101,7 @@ pub(crate) fn convert_dialog(dialog: &grammers_client::peer::Dialog) -> Dialog {
                 raw.top_message,
                 None,
             ),
+            grammers_client::tl::enums::Dialog::Community(raw) => (None, raw.pinned, 0, 0, 0, None),
         };
     let last_message_id = last_message.as_ref().map(|message| message.id);
     let last_message_date = last_message.as_ref().map(|message| message.date);
@@ -150,8 +160,8 @@ pub(crate) fn convert_message(message: &grammers_client::message::Message) -> Me
         id: MessageId(message.id()),
         peer_id,
         sender_id,
-        date: message.date().timestamp(),
-        edit_date: message.edit_date().map(|date| date.timestamp()),
+        date: message.date().as_second(),
+        edit_date: message.edit_date().map(|date| date.as_second()),
         text: message.text().to_string(),
         entities,
         media,

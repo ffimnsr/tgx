@@ -32,6 +32,7 @@ impl GrammersBackend {
             id: Some(ids),
             text: None,
             to_lang,
+            tone: None,
         };
         let response = tgx_core::timeout::run_request(
             REQUEST_TIMEOUT,
@@ -274,6 +275,8 @@ impl GrammersBackend {
                 quote_offset: None,
                 monoforum_peer_id: None,
                 todo_item_id: None,
+                poll_option: None,
+                quote_rich: None,
             })
         });
         let random_id = tgx_core::session::unix_timestamp() as i64
@@ -431,6 +434,12 @@ impl PageBuilder {
             }
             B::Header(value) => self.push_heading(2, rich_text(&value.text)),
             B::Subheader(value) => self.push_heading(3, rich_text(&value.text)),
+            B::Heading1(value) => self.push_heading(1, rich_text(&value.text)),
+            B::Heading2(value) => self.push_heading(2, rich_text(&value.text)),
+            B::Heading3(value) => self.push_heading(3, rich_text(&value.text)),
+            B::Heading4(value) => self.push_heading(4, rich_text(&value.text)),
+            B::Heading5(value) => self.push_heading(5, rich_text(&value.text)),
+            B::Heading6(value) => self.push_heading(6, rich_text(&value.text)),
             B::Kicker(value) => {
                 let text = rich_text(&value.text);
                 if !text.is_empty() {
@@ -464,7 +473,8 @@ impl PageBuilder {
                     .iter()
                     .map(|item| match item {
                         tl::enums::PageListOrderedItem::Text(item) => {
-                            format!("{}. {}", item.num, rich_text(&item.text))
+                            let num = item.num.clone().unwrap_or_default();
+                            format!("{}. {}", num, rich_text(&item.text))
                         }
                         tl::enums::PageListOrderedItem::Blocks(item) => {
                             let body = item
@@ -474,7 +484,8 @@ impl PageBuilder {
                                 .filter(|text| !text.is_empty())
                                 .collect::<Vec<_>>()
                                 .join(" ");
-                            format!("{}. {body}", item.num)
+                            let num = item.num.clone().unwrap_or_default();
+                            format!("{}. {body}", num)
                         }
                     })
                     .filter(|item| item.len() > 2)
@@ -611,6 +622,21 @@ impl PageBuilder {
                 url: None,
                 caption: caption_text(&value.caption),
             }),
+            B::Math(value) => self.push_paragraph(value.source.clone()),
+            B::Thinking(value) => self.push_paragraph(rich_text(&value.text)),
+            B::BlockquoteBlocks(value) => {
+                self.push_blocks(&value.blocks);
+                let caption = rich_text(&value.caption);
+                if !caption.is_empty() {
+                    self.push_paragraph(caption);
+                }
+            }
+            B::ButtonRow(_) | B::InputPageBlockMap(_) => {}
+            B::Document(value) => self.blocks.push(InstantViewBlock::Media {
+                media_kind: "document".into(),
+                url: None,
+                caption: caption_text(&value.caption),
+            }),
         }
     }
 
@@ -695,6 +721,22 @@ fn rich_text(value: &tl::enums::RichText) -> String {
         R::TextPhone(value) => rich_text(&value.text),
         R::TextImage(_) => "[image]".to_string(),
         R::TextAnchor(value) => rich_text(&value.text),
+        R::TextMath(value) => value.source.clone(),
+        R::TextCustomEmoji(value) => value.alt.clone(),
+        R::TextSpoiler(value) => rich_text(&value.text),
+        R::TextMention(value) => rich_text(&value.text),
+        R::TextHashtag(value) => rich_text(&value.text),
+        R::TextBotCommand(value) => rich_text(&value.text),
+        R::TextCashtag(value) => rich_text(&value.text),
+        R::TextAutoUrl(value) => rich_text(&value.text),
+        R::TextAutoEmail(value) => rich_text(&value.text),
+        R::TextAutoPhone(value) => rich_text(&value.text),
+        R::TextBankCard(value) => rich_text(&value.text),
+        R::TextMentionName(_) => String::new(),
+        R::TextDate(value) => rich_text(&value.text),
+        R::TextDiff(value) => rich_text(&value.text),
+        R::TextButton(value) => rich_text(&value.text),
+        R::TextTonAddress(value) => rich_text(&value.text),
     }
 }
 

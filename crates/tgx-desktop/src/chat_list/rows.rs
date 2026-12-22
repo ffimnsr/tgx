@@ -1,7 +1,8 @@
 //! Chat list row view models and folder tabs.
 
 use tgx_core::api::Command;
-use tgx_core::model::{Dialog, Folder, FolderId, MessageId, Peer, PeerId};
+pub use tgx_core::model::dialog_matches_folder;
+use tgx_core::model::{Dialog, FolderId, MessageId, Peer, PeerId};
 use tgx_core::session::unix_timestamp;
 
 use crate::i18n::MessageKey;
@@ -92,34 +93,6 @@ pub fn row_for(
         pinned: dialog.pinned,
         muted,
         typing,
-    }
-}
-
-pub fn dialog_matches_folder(dialog: &Dialog, folder: &Folder) -> bool {
-    let peer = dialog.peer_id.0.to_string();
-    let mut has_peer_include = false;
-    let mut included = false;
-    let mut excluded = false;
-    for rule in &folder.rules {
-        if rule.kind != "peer" {
-            continue;
-        }
-        if rule.include {
-            has_peer_include = true;
-            if rule.value == peer {
-                included = true;
-            }
-        } else if rule.value == peer {
-            excluded = true;
-        }
-    }
-    if excluded {
-        return false;
-    }
-    if has_peer_include {
-        included
-    } else {
-        true
     }
 }
 

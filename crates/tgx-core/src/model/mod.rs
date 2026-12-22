@@ -14,7 +14,7 @@ pub use bots::{
     BotCallbackAnswer, BotCommand, InlineBotResult, InlineBotResults, KeyboardButton, ReplyMarkup,
 };
 pub use dialog::Dialog;
-pub use folder::{Folder, FolderRule};
+pub use folder::{dialog_matches_folder, Folder, FolderRule};
 pub use ids::{AccountId, FolderId, LocalMessageId, MediaId, MessageId, PeerId, RequestId};
 pub use media::{Media, MediaKind};
 pub use message::{Message, MessageEntity, SendState};

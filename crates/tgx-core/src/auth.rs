@@ -6,7 +6,7 @@ use grammers_session::Session;
 use std::ops::Deref;
 use std::path::Path;
 use std::sync::Arc;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::Receiver;
 
 pub use crate::session::SessionOptions;
 use crate::session::{ensure_parent_dir, SessionLock};
@@ -71,22 +71,24 @@ async fn build_client_with_lock(
 /// the keys cached for other DCs are dead while the home DC may still work. Media
 /// requests then fail with `SESSION_REVOKED`. Clearing the cached keys makes
 /// grammers export a fresh authorization the next time that DC is used.
-pub async fn discard_stale_dc_auth_keys(session: &dyn Session) -> usize {
-    let home_dc = session.home_dc_id();
+pub async fn discard_stale_dc_auth_keys<S: Session>(session: &S) -> usize {
+    let Ok(home_dc) = session.home_dc_id() else {
+        return 0;
+    };
     let mut cleared = 0;
 
     for dc_id in 1..=5 {
         if dc_id == home_dc {
             continue;
         }
-        let Some(mut option) = session.dc_option(dc_id) else {
+        let Ok(Some(mut option)) = session.dc_option(dc_id) else {
             continue;
         };
         if option.auth_key.is_none() {
             continue;
         }
         option.auth_key = None;
-        session.set_dc_option(&option).await;
+        let _ = session.set_dc_option(&option).await;
         cleared += 1;
     }
 
@@ -98,7 +100,7 @@ pub struct AppClient {
     session: Arc<PersistentSession>,
     sender: SenderPoolHandle,
     session_lock: Option<SessionLock>,
-    updates: Option<UnboundedReceiver<UpdatesLike>>,
+    updates: Option<Receiver<UpdatesLike>>,
 }
 
 impl AppClient {
@@ -115,7 +117,7 @@ impl AppClient {
     }
 
     /// Take the sender-pool update receiver once; the update stream consumes it.
-    pub fn take_updates(&mut self) -> Option<UnboundedReceiver<UpdatesLike>> {
+    pub fn take_updates(&mut self) -> Option<Receiver<UpdatesLike>> {
         self.updates.take()
     }
 
@@ -167,22 +169,22 @@ mod tests {
     #[tokio::test]
     async fn test_discard_stale_dc_auth_keys_keeps_home_dc() {
         let session = MemorySession::default();
-        session.set_home_dc_id(5).await;
-        session.set_dc_option(&dc_option(4)).await;
-        session.set_dc_option(&dc_option(5)).await;
+        session.set_home_dc_id(5).await.unwrap();
+        session.set_dc_option(&dc_option(4)).await.unwrap();
+        session.set_dc_option(&dc_option(5)).await.unwrap();
 
         let cleared = discard_stale_dc_auth_keys(&session).await;
 
         assert_eq!(cleared, 1);
-        assert!(session.dc_option(4).unwrap().auth_key.is_none());
-        assert!(session.dc_option(5).unwrap().auth_key.is_some());
+        assert!(session.dc_option(4).unwrap().unwrap().auth_key.is_none());
+        assert!(session.dc_option(5).unwrap().unwrap().auth_key.is_some());
     }
 
     #[tokio::test]
     async fn test_discard_stale_dc_auth_keys_is_idempotent() {
         let session = MemorySession::default();
-        session.set_home_dc_id(5).await;
-        session.set_dc_option(&dc_option(4)).await;
+        session.set_home_dc_id(5).await.unwrap();
+        session.set_dc_option(&dc_option(4)).await.unwrap();
 
         assert_eq!(discard_stale_dc_auth_keys(&session).await, 1);
         assert_eq!(discard_stale_dc_auth_keys(&session).await, 0);

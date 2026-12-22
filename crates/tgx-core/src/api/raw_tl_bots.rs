@@ -19,7 +19,7 @@ use crate::timeout::run_request;
 pub fn convert_reply_markup(markup: &tl::enums::ReplyMarkup) -> ReplyMarkup {
     match markup {
         tl::enums::ReplyMarkup::ReplyInlineMarkup(inline) => ReplyMarkup::Inline {
-            rows: convert_rows(&inline.rows),
+            rows: convert_inline_rows(&inline.rows),
         },
         tl::enums::ReplyMarkup::ReplyKeyboardMarkup(kb) => ReplyMarkup::Keyboard {
             rows: convert_rows(&kb.rows),
@@ -36,54 +36,86 @@ pub fn convert_reply_markup(markup: &tl::enums::ReplyMarkup) -> ReplyMarkup {
 
 fn convert_rows(rows: &[tl::enums::KeyboardButtonRow]) -> Vec<Vec<KeyboardButton>> {
     rows.iter()
-        .map(|tl::enums::KeyboardButtonRow::Row(row)| {
-            row.buttons
+        .filter_map(|tl::enums::KeyboardButtonRow::Row(row)| {
+            let buttons = row
+                .buttons
                 .iter()
                 .filter_map(convert_button)
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            (!buttons.is_empty()).then_some(buttons)
         })
-        .filter(|row| !row.is_empty())
         .collect()
 }
 
 fn convert_button(button: &tl::enums::KeyboardButton) -> Option<KeyboardButton> {
-    use tl::enums::KeyboardButton as Kb;
-    match button {
-        Kb::Button(b) => Some(KeyboardButton::Text {
-            text: b.text.clone(),
+    let tl::enums::KeyboardButton::Button(button) = button;
+    let text = button.text.clone();
+    match &button.r#type {
+        tl::enums::ButtonType::SimpleWebView(view) => Some(KeyboardButton::Url {
+            text,
+            url: view.url.clone(),
         }),
-        Kb::Callback(b) => Some(KeyboardButton::Callback {
-            text: b.text.clone(),
-            data: b.data.clone(),
+        tl::enums::ButtonType::Default
+        | tl::enums::ButtonType::RequestPhone
+        | tl::enums::ButtonType::RequestGeoLocation
+        | tl::enums::ButtonType::RequestPoll(_)
+        | tl::enums::ButtonType::RequestPeer(_)
+        | tl::enums::ButtonType::InputButtonTypeRequestPeer(_) => {
+            Some(KeyboardButton::Text { text })
+        }
+    }
+}
+
+fn convert_inline_rows(rows: &[tl::enums::KeyboardInlineButtonRow]) -> Vec<Vec<KeyboardButton>> {
+    rows.iter()
+        .filter_map(|tl::enums::KeyboardInlineButtonRow::Row(row)| {
+            let buttons = row
+                .buttons
+                .iter()
+                .filter_map(convert_inline_button)
+                .collect::<Vec<_>>();
+            (!buttons.is_empty()).then_some(buttons)
+        })
+        .collect()
+}
+
+fn convert_inline_button(button: &tl::enums::KeyboardInlineButton) -> Option<KeyboardButton> {
+    let tl::enums::KeyboardInlineButton::Button(button) = button;
+    let text = button.text.clone();
+    match &button.r#type {
+        tl::enums::InlineButtonType::Url(url) => Some(KeyboardButton::Url {
+            text,
+            url: url.url.clone(),
         }),
-        Kb::Url(b) => Some(KeyboardButton::Url {
-            text: b.text.clone(),
-            url: b.url.clone(),
+        tl::enums::InlineButtonType::UrlAuth(auth) => Some(KeyboardButton::Url {
+            text,
+            url: auth.url.clone(),
         }),
-        Kb::SwitchInline(b) => Some(KeyboardButton::SwitchInline {
-            text: b.text.clone(),
-            query: b.query.clone(),
-            same_peer: b.same_peer,
+        tl::enums::InlineButtonType::WebView(view) => Some(KeyboardButton::Url {
+            text,
+            url: view.url.clone(),
         }),
-        Kb::UrlAuth(b) => Some(KeyboardButton::Url {
-            text: b.text.clone(),
-            url: b.url.clone(),
+        tl::enums::InlineButtonType::Callback(callback) => Some(KeyboardButton::Callback {
+            text,
+            data: callback.data.clone(),
         }),
-        Kb::RequestPhone(b) => Some(KeyboardButton::Text {
-            text: b.text.clone(),
+        tl::enums::InlineButtonType::SwitchInline(switch) => Some(KeyboardButton::SwitchInline {
+            text,
+            query: switch.query.clone(),
+            same_peer: switch.same_peer,
         }),
-        Kb::RequestGeoLocation(b) => Some(KeyboardButton::Text {
-            text: b.text.clone(),
-        }),
-        Kb::WebView(b) => Some(KeyboardButton::Url {
-            text: b.text.clone(),
-            url: b.url.clone(),
-        }),
-        Kb::SimpleWebView(b) => Some(KeyboardButton::Url {
-            text: b.text.clone(),
-            url: b.url.clone(),
-        }),
-        _ => None,
+        tl::enums::InlineButtonType::InputInlineButtonTypeUrlAuth(auth) => {
+            Some(KeyboardButton::Url {
+                text,
+                url: auth.url.clone(),
+            })
+        }
+        tl::enums::InlineButtonType::UserProfile(_)
+        | tl::enums::InlineButtonType::InputInlineButtonTypeUserProfile(_)
+        | tl::enums::InlineButtonType::Copy(_)
+        | tl::enums::InlineButtonType::Game
+        | tl::enums::InlineButtonType::Buy
+        | tl::enums::InlineButtonType::Disabled => None,
     }
 }
 
@@ -170,7 +202,7 @@ pub async fn get_inline_bot_results(
 
     let input_user = match resolved {
         Peer::User(user) => {
-            let Some(peer_ref) = Peer::User(user).to_ref().await else {
+            let Some(peer_ref) = Peer::User(user).to_ref().await.ok().flatten() else {
                 return Err(anyhow!("Could not obtain PeerRef for @{clean}"));
             };
             match tl::enums::InputPeer::from(peer_ref) {
@@ -268,6 +300,8 @@ pub async fn send_inline_bot_result(
             quote_offset: None,
             monoforum_peer_id: None,
             todo_item_id: None,
+            poll_option: None,
+            quote_rich: None,
         })
     });
     run_request(
@@ -331,19 +365,28 @@ mod tests {
     #[test]
     fn converts_inline_and_reply_keyboard_markups() {
         let inline = tl::enums::ReplyMarkup::ReplyInlineMarkup(tl::types::ReplyInlineMarkup {
-            rows: vec![tl::enums::KeyboardButtonRow::Row(
-                tl::types::KeyboardButtonRow {
+            force_reply: false,
+            rows: vec![tl::enums::KeyboardInlineButtonRow::Row(
+                tl::types::KeyboardInlineButtonRow {
                     buttons: vec![
-                        tl::enums::KeyboardButton::Callback(tl::types::KeyboardButtonCallback {
-                            requires_password: false,
+                        tl::enums::KeyboardInlineButton::Button(tl::types::KeyboardInlineButton {
                             style: None,
                             text: "Approve".into(),
-                            data: b"ok:1".to_vec(),
+                            r#type: tl::enums::InlineButtonType::Callback(
+                                tl::types::InlineButtonTypeCallback {
+                                    requires_password: false,
+                                    data: b"ok:1".to_vec(),
+                                },
+                            ),
                         }),
-                        tl::enums::KeyboardButton::Url(tl::types::KeyboardButtonUrl {
+                        tl::enums::KeyboardInlineButton::Button(tl::types::KeyboardInlineButton {
                             style: None,
                             text: "Docs".into(),
-                            url: "https://example.com".into(),
+                            r#type: tl::enums::InlineButtonType::Url(
+                                tl::types::InlineButtonTypeUrl {
+                                    url: "https://example.com".into(),
+                                },
+                            ),
                         }),
                     ],
                 },

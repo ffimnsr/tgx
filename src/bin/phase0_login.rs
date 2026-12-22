@@ -70,7 +70,7 @@ async fn report_session(client: &AppClient, session_path: &Path) -> Result<()> {
         .context("fetching current user failed")?;
     println!(
         "authorized: id={} username={}",
-        me.id().bot_api_dialog_id(),
+        me.id().bot_api_dialog_id().unwrap_or_default(),
         me.username().unwrap_or("none")
     );
     println!("session: {}", session_path.display());
@@ -140,7 +140,7 @@ async fn run() -> Result<()> {
 
     println!(
         "signed in: id={} username={}",
-        user.id().bot_api_dialog_id(),
+        user.id().bot_api_dialog_id().unwrap_or_default(),
         user.username().unwrap_or("none")
     );
 

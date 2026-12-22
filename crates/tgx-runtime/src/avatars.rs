@@ -32,6 +32,7 @@ pub(crate) fn peer_photo_id(peer: &GrammersPeer) -> Option<i64> {
         GrammersPeer::User(user) => user.photo().map(|p| p.photo_id),
         GrammersPeer::Group(group) => group.photo().map(|p| p.photo_id),
         GrammersPeer::Channel(channel) => channel.photo().map(|p| p.photo_id),
+        GrammersPeer::Community(community) => community.photo().map(|p| p.photo_id),
     }
 }
 

@@ -461,8 +461,12 @@ impl MainState {
             Event::NewsReadMarked { position, .. } => {
                 self.news.apply_read_marked(position);
             }
-            Event::NewsFeedFailed { .. } => {
-                self.news.mark_failed();
+            Event::NewsFeedFailed { error, .. } => {
+                if crate::news::news_error_is_unavailable(error) {
+                    self.news.mark_unavailable();
+                } else {
+                    self.news.mark_failed();
+                }
             }
             Event::DialogsLoaded { dialogs, peers, .. } => {
                 self.chat_list.apply_dialogs(dialogs.clone(), peers.clone());

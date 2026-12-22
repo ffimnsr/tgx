@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use grammers_client::peer::Peer;
 use grammers_client::tl;
 use grammers_client::Client;
-use grammers_session::types::PeerRef;
+use grammers_session::types::{PeerKind, PeerRef};
 use std::time::Duration;
 
 use crate::model::{Folder, FolderId, FolderRule};
@@ -87,7 +87,7 @@ pub async fn get_discussion_peer_ref(
 
     for chat in discussion.chats {
         let peer = Peer::from_raw(client, chat);
-        if let Some(reply_peer_ref) = peer.to_ref().await {
+        if let Ok(Some(reply_peer_ref)) = peer.to_ref().await {
             if reply_peer_ref.id != peer_ref.id {
                 return Ok(reply_peer_ref);
             }
@@ -286,16 +286,29 @@ pub async fn read_history(
     max_id: i32,
     timeout: Option<Duration>,
 ) -> Result<()> {
-    run_request(
-        timeout,
-        "Mark-read request timed out",
-        client.invoke(&tl::functions::messages::ReadHistory {
-            peer: peer_ref.into(),
-            max_id,
-        }),
-    )
-    .await
-    .context("Failed to mark history read")??;
+    if peer_ref.id.kind() == PeerKind::Channel {
+        run_request(
+            timeout,
+            "Mark-read request timed out",
+            client.invoke(&tl::functions::channels::ReadHistory {
+                channel: peer_ref.into(),
+                max_id,
+            }),
+        )
+        .await
+        .context("Failed to mark history read")??;
+    } else {
+        run_request(
+            timeout,
+            "Mark-read request timed out",
+            client.invoke(&tl::functions::messages::ReadHistory {
+                peer: peer_ref.into(),
+                max_id,
+            }),
+        )
+        .await
+        .context("Failed to mark history read")??;
+    }
     Ok(())
 }
 

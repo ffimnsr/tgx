@@ -34,6 +34,9 @@ pub fn folder_rail<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Messa
     let scrollable_folders = scrollable(folders)
         .height(Fill)
         .width(Fill)
+        .direction(scrollable::Direction::Vertical(
+            scrollable::Scrollbar::new().width(0).scroller_width(0),
+        ))
         .style(move |_, status| style::thin_scrollable(&palette, status));
 
     let settings_btn = button(

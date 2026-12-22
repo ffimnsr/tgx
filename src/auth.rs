@@ -199,6 +199,6 @@ fn display_name(user: &grammers_client::peer::User) -> String {
         (true, true) => user
             .username()
             .map(|u| format!("@{}", u))
-            .unwrap_or_else(|| format!("id:{}", user.id().bot_api_dialog_id())),
+            .unwrap_or_else(|| format!("id:{}", user.id().bot_api_dialog_id().unwrap_or_default())),
     }
 }

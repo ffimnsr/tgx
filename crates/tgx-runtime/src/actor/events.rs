@@ -47,8 +47,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     .await;
                 }
                 Err(error) => {
-                    self.handle_request_error(RequestId(0), RequestKind::Media, error)
-                        .await;
+                    tracing::warn!(error = %error, "mark-read flush failed");
                 }
             },
             Completion::Reconnect { request_id, result } => {
@@ -716,8 +715,11 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 }
                 self.emit_error(Some(request_id), error).await;
             }
-            RequestKind::LoadNewsFeed | RequestKind::ReadNewsFeed => {
+            RequestKind::LoadNewsFeed => {
                 self.emit(Event::NewsFeedFailed { request_id, error }).await;
+            }
+            RequestKind::ReadNewsFeed => {
+                tracing::warn!(error = %error, "news read frontier update failed");
             }
             RequestKind::TranslateMessages => {
                 if let Some(peer_id) = self.translation_peers.remove(&request_id) {

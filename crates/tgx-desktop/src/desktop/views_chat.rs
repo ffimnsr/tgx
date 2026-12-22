@@ -230,7 +230,7 @@ fn chat_header<'a>(
             .and_then(|p| p.username.as_deref().map(|u| format!("@{u}")))
             .unwrap_or_else(|| match peer.map(|p| p.kind) {
                 Some(PeerKind::Channel) => "Channel".to_string(),
-                Some(PeerKind::Group) => "Group".to_string(),
+                Some(PeerKind::Group | PeerKind::Supergroup) => "Group".to_string(),
                 _ => "last seen recently".to_string(),
             }),
     };
@@ -407,7 +407,7 @@ fn message_item<'a>(
                 .chat_pane
                 .peer_id
                 .and_then(|id| app.main.chat_list.peer(id))
-                .is_some_and(|peer| peer.kind == PeerKind::Group);
+                .is_some_and(|peer| matches!(peer.kind, PeerKind::Group | PeerKind::Supergroup));
             bubble_row(state, bubble, app, palette, show_sender)
         }
         Some(MessageListItem::Album { bubbles, .. }) => {
@@ -416,7 +416,7 @@ fn message_item<'a>(
                 .chat_pane
                 .peer_id
                 .and_then(|id| app.main.chat_list.peer(id))
-                .is_some_and(|peer| peer.kind == PeerKind::Group);
+                .is_some_and(|peer| matches!(peer.kind, PeerKind::Group | PeerKind::Supergroup));
             album_row(bubbles, app, palette, show_sender)
         }
         None => space().into(),

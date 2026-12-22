@@ -159,7 +159,9 @@ impl ChatListState {
             let matching: Vec<&Dialog> = self
                 .dialogs
                 .values()
-                .filter(|dialog| dialog_matches_folder(dialog, folder))
+                .filter(|dialog| {
+                    dialog_matches_folder(dialog, self.peers.get(&dialog.peer_id), folder)
+                })
                 .collect();
             tabs.push(FolderTab {
                 folder_id: Some(folder.id),
@@ -540,7 +542,7 @@ impl ChatListState {
         self.folders
             .iter()
             .find(|folder| folder.id == folder_id)
-            .map(|folder| dialog_matches_folder(dialog, folder))
+            .map(|folder| dialog_matches_folder(dialog, self.peers.get(&dialog.peer_id), folder))
             .unwrap_or(false)
     }
 
@@ -750,6 +752,50 @@ mod tests {
         assert!(!list.set_active_folder(Some(FolderId(2))));
         assert!(list.set_active_folder(None));
         assert_eq!(list.row_count(), 2);
+    }
+
+    #[test]
+    fn folder_type_rules_match_groups_and_broadcasts() {
+        let mut list = ChatListState::new();
+        let mut group_peer = peer(10, "Group");
+        group_peer.kind = PeerKind::Supergroup;
+        let mut channel_peer = peer(11, "Channel");
+        channel_peer.kind = PeerKind::Channel;
+        list.apply_dialogs(
+            vec![dialog(10, 3, 100), dialog(11, 5, 90)],
+            vec![group_peer, channel_peer],
+        );
+        let groups = Folder {
+            id: FolderId(2),
+            title: "Groups".to_string(),
+            emoticon: None,
+            order: 0,
+            rules: vec![FolderRule {
+                kind: "groups".to_string(),
+                value: "true".to_string(),
+                include: true,
+            }],
+        };
+        let broadcasts = Folder {
+            id: FolderId(3),
+            title: "Channels".to_string(),
+            emoticon: None,
+            order: 1,
+            rules: vec![FolderRule {
+                kind: "broadcasts".to_string(),
+                value: "true".to_string(),
+                include: true,
+            }],
+        };
+        list.apply_folders(vec![groups, broadcasts]);
+        let tabs = list.folder_tabs();
+        assert_eq!(tabs[1].chat_count, 1);
+        assert_eq!(tabs[1].unread_count, 3);
+        assert_eq!(tabs[2].chat_count, 1);
+        assert_eq!(tabs[2].unread_count, 5);
+
+        assert!(list.set_active_folder(Some(FolderId(3))));
+        assert_eq!(list.peer_ids(), &[PeerId(11)]);
     }
 
     #[test]

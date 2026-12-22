@@ -321,7 +321,7 @@ pub async fn cmd_list_chats(
         let last_message = dialog.last_message.as_ref().map(|message| {
             json!({
                 "id": message.id(),
-                "date": message.date().to_rfc3339(),
+                "date": message.date().to_string(),
                 "text": message.text(),
                 "has_media": message.media().is_some(),
             })

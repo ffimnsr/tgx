@@ -349,7 +349,7 @@ pub(crate) async fn refetch_message(
     timeouts: TimeoutConfig,
 ) -> Result<Message> {
     let msg_id = message.id();
-    let peer_ref = message.peer_ref().await.with_context(|| {
+    let peer_ref = message.peer_ref().await.ok().flatten().with_context(|| {
         format!(
             "Cannot refresh message #{}: peer reference is unavailable",
             msg_id
@@ -466,7 +466,7 @@ pub(crate) async fn resolve_peer_ref(
             .await
             .with_context(|| format!("Failed to resolve username '{}'", username))??
             .with_context(|| format!("Username '{}' not found", username))?;
-            let peer_ref = peer.to_ref().await.with_context(|| {
+            let peer_ref = peer.to_ref().await.ok().flatten().with_context(|| {
                 format!("Could not obtain a usable reference for '@{}'", username)
             })?;
             caches
@@ -478,12 +478,12 @@ pub(crate) async fn resolve_peer_ref(
                 .id_peer_refs
                 .write()
                 .await
-                .insert(peer.id().bare_id(), peer_ref);
+                .insert(peer.id().bare_id().unwrap_or_default(), peer_ref);
             caches
                 .id_peers
                 .write()
                 .await
-                .insert(peer.id().bare_id(), peer);
+                .insert(peer.id().bare_id().unwrap_or_default(), peer);
             Ok(peer_ref)
         }
         PeerSpec::ChannelId(channel_id) => {
@@ -502,7 +502,7 @@ pub(crate) async fn resolve_peer_from_ref(
         .id_peers
         .read()
         .await
-        .get(&peer_ref.id.bare_id())
+        .get(&peer_ref.id.bare_id().unwrap_or_default())
         .cloned()
     {
         return Ok(peer);
@@ -513,13 +513,19 @@ pub(crate) async fn resolve_peer_from_ref(
         .id_peers
         .read()
         .await
-        .get(&peer_ref.id.bare_id())
+        .get(&peer_ref.id.bare_id().unwrap_or_default())
         .cloned()
     {
         return Ok(peer);
     }
 
-    find_peer_by_id(client, peer_ref.id.bare_id(), timeouts, caches).await
+    find_peer_by_id(
+        client,
+        peer_ref.id.bare_id().unwrap_or_default(),
+        timeouts,
+        caches,
+    )
+    .await
 }
 
 pub(crate) async fn populate_dialog_caches(
@@ -544,7 +550,7 @@ pub(crate) async fn populate_dialog_caches(
         let Some(dialog) = next_dialog? else {
             break;
         };
-        let bare_id = dialog.peer_id().bare_id();
+        let bare_id = dialog.peer_id().bare_id().unwrap_or_default();
         let peer_ref = dialog.peer_ref();
         let peer = dialog.peer().clone();
         caches.id_peer_refs.write().await.insert(bare_id, peer_ref);
