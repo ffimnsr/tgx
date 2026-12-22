@@ -34,13 +34,13 @@ use iced::widget::scrollable::AbsoluteOffset;
 use iced::{Subscription, Task, Theme};
 
 use tgx_core::api::Command;
-use tgx_core::model::{AccountId, MessageId, PeerId};
+use tgx_core::model::{AccountId, MessageId, PeerId, PeerKind};
 use tgx_core::session::{resolve_config_path, resolve_session_path};
 use tgx_store::paths::{database_path, media_cache_dir};
 
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::message_list::{
-    append_items, MessageListItem, VirtualList, DEFAULT_MESSAGE_ESTIMATE, DEFAULT_MESSAGE_OVERSCAN,
+    append_items, estimated_item_height, MessageListItem, VirtualList, DEFAULT_MESSAGE_ESTIMATE,
 };
 use tgx_desktop::theme::SystemTheme;
 use tgx_desktop::{App, KeyAction, Screen};
@@ -48,9 +48,9 @@ use tgx_desktop::{App, KeyAction, Screen};
 use view::view;
 
 const TICK_INTERVAL: Duration = Duration::from_millis(50);
-const MESSAGE_ROW_HEIGHT: f32 = DEFAULT_MESSAGE_ESTIMATE;
 const MIN_WINDOW_WIDTH: u32 = 480;
 const MIN_WINDOW_HEIGHT: u32 = 360;
+const MESSAGE_OVERSCAN: usize = 2;
 
 pub const INITIAL_WINDOW_HEIGHT: u32 = 720;
 
@@ -131,11 +131,11 @@ impl Desktop {
         let state = Self {
             app: None,
             paths: paths.clone(),
-            message_scroll: VirtualList::fixed(
+            message_scroll: VirtualList::estimated(
                 0,
-                MESSAGE_ROW_HEIGHT,
+                DEFAULT_MESSAGE_ESTIMATE,
                 520.0,
-                DEFAULT_MESSAGE_OVERSCAN,
+                MESSAGE_OVERSCAN,
             ),
             message_items: Vec::new(),
             last_render_revision: 0,
@@ -684,15 +684,23 @@ impl Desktop {
             self.message_scroll.set_viewport_height(viewport);
             return;
         }
+        let show_sender = app
+            .main
+            .chat_list
+            .peer(chat.unwrap_or(PeerId(0)))
+            .is_some_and(|peer| peer.kind == PeerKind::Group);
         if chat_changed {
             let items = app.main.message_items();
-            let count = items.len();
+            let heights: Vec<f32> = items
+                .iter()
+                .map(|item| estimated_item_height(item, show_sender))
+                .collect();
             self.last_chat = chat;
-            self.message_scroll = VirtualList::fixed(
-                count,
-                MESSAGE_ROW_HEIGHT,
+            self.message_scroll = VirtualList::with_heights(
+                heights,
+                DEFAULT_MESSAGE_ESTIMATE,
                 viewport,
-                DEFAULT_MESSAGE_OVERSCAN,
+                MESSAGE_OVERSCAN,
             );
             self.message_scroll.scroll_to_bottom();
             self.last_first_message = first_message_id(&items);
@@ -703,6 +711,7 @@ impl Desktop {
             self.last_peers_revision = peers_revision;
             return;
         }
+        let old_item_count = self.message_items.len();
         if render_changed
             && !peers_changed
             && self.last_non_append_revision == non_append_revision
@@ -714,14 +723,26 @@ impl Desktop {
                 self.cached_message_count,
             )
         {
-            let count = self.message_items.len();
-            if count > self.message_scroll.item_count() {
-                self.message_scroll.set_item_count(count);
-                if app.main.chat_pane.at_bottom {
-                    self.message_scroll.scroll_to_bottom();
-                }
-            } else if count < self.message_scroll.item_count() {
-                self.message_scroll.set_item_count(count);
+            if old_item_count > 0 {
+                let index = old_item_count - 1;
+                let height = estimated_item_height(&self.message_items[index], show_sender);
+                self.message_scroll.update_height(index, height);
+            }
+            let new_heights: Vec<f32> = self.message_items[old_item_count..]
+                .iter()
+                .map(|item| estimated_item_height(item, show_sender))
+                .collect();
+            self.message_scroll.push_heights(&new_heights);
+            if self.message_scroll.item_count() != self.message_items.len() {
+                let heights: Vec<f32> = self
+                    .message_items
+                    .iter()
+                    .map(|item| estimated_item_height(item, show_sender))
+                    .collect();
+                self.message_scroll.set_heights(heights);
+            }
+            if app.main.chat_pane.at_bottom {
+                self.message_scroll.scroll_to_bottom();
             }
             self.cached_message_count = message_count;
             self.last_render_revision = render_revision;
@@ -733,31 +754,39 @@ impl Desktop {
         }
         let items = app.main.message_items();
         let count = items.len();
-        if count > self.message_scroll.item_count() {
-            let old_count = self.message_scroll.item_count();
-            let prepended = self.last_first_message.and_then(|id| {
+        let old_count = self.message_scroll.item_count();
+        let old_anchor = self.message_scroll.anchor();
+        let old_offset = self.message_scroll.scroll_offset();
+        let prepended = if count > old_count {
+            self.last_first_message.and_then(|id| {
                 items
                     .iter()
                     .position(|item| item.message_ids().contains(&id))
                     .filter(|index| *index > 0)
-            });
-            if let Some(index) = prepended {
-                let inserted = count.saturating_sub(old_count).min(index);
-                self.message_scroll.prepend(inserted);
-                if self.message_scroll.item_count() != count {
-                    self.message_scroll.set_item_count(count);
-                }
-            } else {
-                self.message_scroll.set_item_count(count);
-                if app.main.chat_pane.at_bottom {
-                    self.message_scroll.scroll_to_bottom();
-                }
-            }
-        } else if count < self.message_scroll.item_count() {
-            self.message_scroll.set_item_count(count);
+            })
+        } else {
+            None
+        };
+        let heights: Vec<f32> = items
+            .iter()
+            .map(|item| estimated_item_height(item, show_sender))
+            .collect();
+        let mut scroll = VirtualList::with_heights(
+            heights,
+            DEFAULT_MESSAGE_ESTIMATE,
+            viewport,
+            MESSAGE_OVERSCAN,
+        );
+        if let Some(shift) = prepended {
+            let anchor_index = (old_anchor.index + shift).min(count);
+            scroll.set_scroll_offset(scroll.offset_for(anchor_index) + old_anchor.offset);
+        } else if count > old_count && app.main.chat_pane.at_bottom {
+            scroll.scroll_to_bottom();
+        } else {
+            scroll.set_scroll_offset(old_offset);
         }
         self.last_first_message = first_message_id(&items);
-        self.message_scroll.set_viewport_height(viewport);
+        self.message_scroll = scroll;
         self.message_items = items;
         self.cached_message_count = message_count;
         self.last_render_revision = render_revision;
@@ -807,9 +836,19 @@ impl Desktop {
 }
 
 fn first_message_id(items: &[MessageListItem]) -> Option<MessageId> {
-    items
-        .iter()
-        .find_map(|item| item.message_ids().first().copied())
+    for item in items {
+        match item {
+            MessageListItem::DateSeparator { .. } => {}
+            MessageListItem::Service { message_id, .. } => return Some(*message_id),
+            MessageListItem::Message(bubble) => return Some(bubble.message_id),
+            MessageListItem::Album { bubbles, .. } => {
+                if let Some(bubble) = bubbles.first() {
+                    return Some(bubble.message_id);
+                }
+            }
+        }
+    }
+    None
 }
 
 pub(crate) fn next_theme(current: &str) -> &'static str {

@@ -85,6 +85,42 @@ impl RichText {
             .iter()
             .all(|span| span.style == TextStyle::default() && span.target.is_none())
     }
+
+    pub fn char_count(&self) -> usize {
+        self.spans
+            .iter()
+            .map(|span| span.text.chars().count())
+            .sum()
+    }
+
+    pub fn has_newline(&self) -> bool {
+        self.spans.iter().any(|span| span.text.contains('\n'))
+    }
+
+    /// Estimate wrapped line count without allocating plain text. ASCII counts
+    /// as one unit and wider characters as two units.
+    pub fn estimated_lines(&self, max_units: usize) -> usize {
+        let max_units = max_units.max(1);
+        let mut lines = 1usize;
+        let mut units = 0usize;
+        for span in &self.spans {
+            for ch in span.text.chars() {
+                if ch == '\n' {
+                    lines += 1;
+                    units = 0;
+                    continue;
+                }
+                let width = if ch.is_ascii() { 1 } else { 2 };
+                if units + width > max_units {
+                    lines += 1;
+                    units = width;
+                } else {
+                    units += width;
+                }
+            }
+        }
+        lines
+    }
 }
 
 /// Render text plus Telegram-style entities into styled spans. Offsets and

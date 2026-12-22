@@ -481,7 +481,7 @@ fn album_row<'a>(
     let mut inner = Column::new().spacing(6.0);
     if !outbound && show_sender {
         inner = inner.push(
-            text(first.header.sender_name.clone())
+            text(first.header.sender_name.as_str())
                 .size(13)
                 .font(style::font_semibold())
                 .color(style::color(first.header.avatar_color)),
@@ -524,7 +524,7 @@ fn bubble_row<'a>(
 
     if !outbound && show_sender {
         col = col.push(
-            text(bubble.header.sender_name.clone())
+            text(bubble.header.sender_name.as_str())
                 .size(13)
                 .font(style::font_semibold())
                 .color(style::color(bubble.header.avatar_color)),
@@ -719,7 +719,7 @@ fn bubble_footer<'a>(
     if bubble.header.edited {
         meta = meta.push(text("edited").size(10).color(meta_color));
     }
-    meta = meta.push(text(bubble.header.time.clone()).size(11).color(meta_color));
+    meta = meta.push(text(bubble.header.time.as_str()).size(11).color(meta_color));
 
     if outbound {
         match bubble.send_state {

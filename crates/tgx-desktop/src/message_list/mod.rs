@@ -34,8 +34,8 @@ pub use perf::{measure_fixture, MessageListPerfFixture, PERF_MESSAGE_COUNT};
 pub use read::{ReadScheduler, READ_RECEIPT_DEBOUNCE};
 pub use rich_text::{render, LinkTarget, RichLink, RichSpan, RichText, TextStyle};
 pub use rows::{
-    append_items, build_items, format_date, ForwardHeader, MessageBubble, MessageHeader,
-    MessageListItem, ReplyHeader,
+    append_items, build_items, estimated_item_height, format_date, ForwardHeader, MessageBubble,
+    MessageHeader, MessageListItem, ReplyHeader,
 };
 pub use virtualize::{
     ScrollAnchor, VirtualList, DEFAULT_MESSAGE_ESTIMATE, DEFAULT_MESSAGE_HEIGHT,

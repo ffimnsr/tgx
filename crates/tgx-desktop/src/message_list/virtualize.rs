@@ -217,6 +217,33 @@ impl VirtualList {
         self.scroll_offset = self.scroll_offset.min(self.max_scroll_offset());
     }
 
+    /// Append explicit row heights while extending the prefix incrementally.
+    pub fn push_heights(&mut self, heights: &[f32]) {
+        if heights.is_empty() {
+            return;
+        }
+        if let Some(height) = self.fixed_height.take() {
+            self.heights = vec![height; self.item_count];
+            self.rebuild_prefix();
+        }
+        if self.heights.len() < self.item_count {
+            self.heights.resize(self.item_count, self.estimated_height);
+        } else if self.heights.len() > self.item_count {
+            self.heights.truncate(self.item_count);
+        }
+        if self.prefix.len() != self.item_count + 1 {
+            self.rebuild_prefix();
+        }
+        for height in heights {
+            let height = valid_height(*height, self.estimated_height);
+            self.heights.push(height);
+            let previous = self.prefix.last().copied().unwrap_or(0.0);
+            self.prefix.push(previous + height);
+            self.item_count += 1;
+        }
+        self.scroll_offset = self.scroll_offset.min(self.max_scroll_offset());
+    }
+
     pub fn set_fixed_height(&mut self, height: Option<f32>) {
         self.fixed_height = height.map(|value| valid_height(value, DEFAULT_MESSAGE_HEIGHT));
         if self.fixed_height.is_some() {
@@ -241,8 +268,20 @@ impl VirtualList {
         if index >= self.item_count || self.fixed_height.is_some() {
             return;
         }
-        self.heights[index] = valid_height(height, self.estimated_height);
-        self.rebuild_prefix();
+        let height = valid_height(height, self.estimated_height);
+        let previous = self.heights[index];
+        if (height - previous).abs() <= f32::EPSILON {
+            return;
+        }
+        self.heights[index] = height;
+        if self.prefix.len() == self.item_count + 1 {
+            let delta = height - previous;
+            for entry in &mut self.prefix[index + 1..] {
+                *entry += delta;
+            }
+        } else {
+            self.rebuild_prefix();
+        }
         self.scroll_offset = self.scroll_offset.min(self.max_scroll_offset());
     }
 
@@ -473,6 +512,19 @@ mod tests {
         list.append(10);
         assert_eq!(list.scroll_offset(), offset_before_append);
         assert_eq!(list.item_count(), 535);
+    }
+
+    #[test]
+    fn explicit_heights_append_incrementally_and_keep_offset() {
+        let mut list = VirtualList::estimated(2, 72.0, 100.0, 1);
+        list.set_scroll_offset(30.0);
+        list.push_heights(&[100.0, 80.0]);
+        assert_eq!(list.item_count(), 4);
+        assert_eq!(list.total_height(), 72.0 * 2.0 + 180.0);
+        assert_eq!(list.scroll_offset(), 30.0);
+        list.update_height(0, 120.0);
+        assert_eq!(list.total_height(), 120.0 + 72.0 + 180.0);
+        assert_eq!(list.offset_for(2), 192.0);
     }
 
     #[test]

@@ -1,9 +1,12 @@
 //! Embedded monochrome SVG icons tinted dynamically via `iced::widget::svg`.
 
+use std::sync::OnceLock;
+
 use iced::widget::svg;
 use iced::{Color, Length};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(usize)]
 pub enum Icon {
     Menu,
     Back,
@@ -49,6 +52,64 @@ pub enum Icon {
 }
 
 impl Icon {
+    const ALL: [Icon; 41] = [
+        Self::Menu,
+        Self::Back,
+        Self::Close,
+        Self::Search,
+        Self::FolderAll,
+        Self::Folder,
+        Self::InfoSidebar,
+        Self::Send,
+        Self::Attach,
+        Self::Pin,
+        Self::Mute,
+        Self::Check,
+        Self::DoubleCheck,
+        Self::Clock,
+        Self::Download,
+        Self::Document,
+        Self::Photo,
+        Self::Reply,
+        Self::Edit,
+        Self::Trash,
+        Self::Settings,
+        Self::User,
+        Self::Moon,
+        Self::Sun,
+        Self::Bell,
+        Self::Lock,
+        Self::Palette,
+        Self::Database,
+        Self::Globe,
+        Self::Network,
+        Self::Info,
+        Self::Logout,
+        Self::ChevronDown,
+        Self::ChevronUp,
+        Self::ChevronRight,
+        Self::ChevronLeft,
+        Self::ArrowDown,
+        Self::Refresh,
+        Self::PaperPlane,
+        Self::ZoomIn,
+        Self::ZoomOut,
+    ];
+
+    fn svg_handle(self) -> svg::Handle {
+        static HANDLES: OnceLock<Vec<svg::Handle>> = OnceLock::new();
+        let handles = HANDLES.get_or_init(|| {
+            Self::ALL
+                .iter()
+                .map(|icon| svg::Handle::from_memory(icon.svg_str().as_bytes()))
+                .collect()
+        });
+        handles
+            .get(self as usize)
+            .cloned()
+            .unwrap_or_else(|| svg::Handle::from_memory(self.svg_str().as_bytes()))
+    }
+
     fn svg_str(self) -> &'static str {
         match self {
             Self::Menu => {
@@ -178,10 +239,23 @@ impl Icon {
     }
 }
 
-pub fn icon(kind: Icon, size: f32, tint: Color) -> svg::Svg<'static> {
-    let handle = svg::Handle::from_memory(kind.svg_str().as_bytes());
-    svg(handle)
+pub fn icon<'a>(kind: Icon, size: f32, tint: Color) -> svg::Svg<'a> {
+    let widget: svg::Svg<'a> = svg::Svg::new(kind.svg_handle());
+    widget
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
         .style(move |_, _| svg::Style { color: Some(tint) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_variants_align_with_cached_handle_indices() {
+        for (index, icon) in Icon::ALL.iter().enumerate() {
+            assert_eq!(*icon as usize, index);
+            assert_eq!(icon.svg_handle(), icon.svg_handle());
+        }
+    }
 }

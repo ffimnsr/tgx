@@ -1,6 +1,9 @@
 //! Maps headless design tokens to authentic Telegram Desktop (`tdesktop`)
 //! `iced` colors, typography helpers, and widget styles.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
 use iced::border::Radius;
 use iced::font::Weight;
 use iced::theme::Palette;
@@ -266,6 +269,24 @@ pub fn avatar_circle(bg_hex: u32, size: f32) -> container::Style {
 
 /// Circular peer avatar: renders cached photo with GPU border-radius clipping
 /// when present on disk, falling back cleanly to deterministic initials.
+fn avatar_handle(path: &str) -> Option<image::Handle> {
+    static CACHE: OnceLock<Mutex<HashMap<String, image::Handle>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(entries) = cache.lock() {
+        if let Some(handle) = entries.get(path) {
+            return Some(handle.clone());
+        }
+    }
+    if path.is_empty() || !std::path::Path::new(path).is_file() {
+        return None;
+    }
+    let handle = image::Handle::from_path(path);
+    if let Ok(mut entries) = cache.lock() {
+        entries.insert(path.to_string(), handle.clone());
+    }
+    Some(handle)
+}
+
 pub fn avatar_widget<'a, M: 'a>(
     avatar_path: Option<&str>,
     initials: String,
@@ -273,15 +294,13 @@ pub fn avatar_widget<'a, M: 'a>(
     size: f32,
     font_size: u32,
 ) -> Element<'a, M> {
-    if let Some(path) = avatar_path {
-        if !path.is_empty() && std::path::Path::new(path).is_file() {
-            return image(image::Handle::from_path(path))
-                .width(Length::Fixed(size))
-                .height(Length::Fixed(size))
-                .content_fit(ContentFit::Cover)
-                .border_radius(size / 2.0)
-                .into();
-        }
+    if let Some(handle) = avatar_path.and_then(avatar_handle) {
+        return image(handle)
+            .width(Length::Fixed(size))
+            .height(Length::Fixed(size))
+            .content_fit(ContentFit::Cover)
+            .border_radius(size / 2.0)
+            .into();
     }
     container(
         text(initials)

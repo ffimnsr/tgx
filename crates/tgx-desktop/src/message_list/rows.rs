@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use tgx_core::model::{LocalMessageId, Message, MessageId, PeerId, SendState};
+use tgx_core::model::{LocalMessageId, MediaKind, Message, MessageId, PeerId, SendState};
 
 use crate::chat_list::{avatar_color, avatar_initials, format_time, ChatListState};
 use crate::message_list::media::MediaTracker;
@@ -192,6 +192,72 @@ pub fn build_items(
         index += 1;
     }
     items
+}
+
+/// Estimate rendered height for a virtualized message item. The estimate is
+/// used for scroll geometry before iced lays out the visible rows.
+pub fn estimated_item_height(item: &MessageListItem, show_sender: bool) -> f32 {
+    match item {
+        MessageListItem::DateSeparator { .. } => 40.0,
+        MessageListItem::Service { .. } => 34.0,
+        MessageListItem::Message(bubble) => estimated_bubble_height(bubble, show_sender),
+        MessageListItem::Album { bubbles, .. } => {
+            let rows = bubbles.len().div_ceil(2).max(1) as f32;
+            let caption_lines = bubbles
+                .iter()
+                .find(|bubble| !bubble.rich_text.is_empty() && bubble.rich_text.char_count() > 0)
+                .map(|bubble| bubble.rich_text.estimated_lines(44))
+                .unwrap_or(0);
+            let mut height = 58.0 + rows * 92.0;
+            if show_sender
+                && bubbles
+                    .first()
+                    .is_some_and(|bubble| !bubble.header.outbound)
+            {
+                height += 21.0;
+            }
+            if caption_lines > 0 {
+                height += 8.0 + caption_lines as f32 * 20.0;
+            }
+            height
+        }
+    }
+}
+
+fn estimated_bubble_height(bubble: &MessageBubble, show_sender: bool) -> f32 {
+    let compact = bubble.rich_text.is_plain()
+        && bubble.media.is_none()
+        && bubble.reply.is_none()
+        && bubble.forward.is_none()
+        && bubble.send_error.is_none()
+        && bubble.rich_text.char_count() <= 40
+        && !bubble.rich_text.has_newline();
+    let sender_extra = if show_sender && !bubble.header.outbound {
+        21.0
+    } else {
+        0.0
+    };
+    if compact {
+        return 38.0 + sender_extra;
+    }
+    let lines = bubble.rich_text.estimated_lines(48).min(80);
+    let mut height = 36.0 + lines as f32 * 20.0 + sender_extra;
+    if bubble.reply.is_some() {
+        height += 44.0;
+    }
+    if bubble.forward.is_some() {
+        height += 18.0;
+    }
+    if let Some(media) = &bubble.media {
+        height += match media.kind {
+            MediaKind::Audio | MediaKind::Voice => 62.0,
+            _ => 188.0,
+        };
+    }
+    if bubble.send_error.is_some() {
+        height += 18.0;
+    }
+    height.max(52.0)
 }
 
 /// Append newly arrived tail messages to an existing item list in O(delta),
@@ -606,6 +672,44 @@ mod tests {
         assert_eq!(album.1[0].album_len, 2);
         assert_eq!(album.1[1].album_index, 1);
         assert!(album.1.iter().all(|bubble| bubble.has_media()));
+    }
+
+    #[test]
+    fn estimated_heights_track_long_text_and_sender_rows() {
+        let peers = peer_list();
+        let tracker = MediaTracker::new();
+        let errors = HashMap::new();
+        let short = build_items(&[message(1, 100, "short")], &peers, None, &tracker, &errors);
+        let long_text = "long message body ".repeat(80);
+        let long = build_items(
+            &[message(2, 100, &long_text)],
+            &peers,
+            None,
+            &tracker,
+            &errors,
+        );
+        let short_bubble = short
+            .iter()
+            .find_map(|item| match item {
+                MessageListItem::Message(bubble) => Some(bubble.as_ref()),
+                _ => None,
+            })
+            .unwrap();
+        let long_bubble = long
+            .iter()
+            .find_map(|item| match item {
+                MessageListItem::Message(bubble) => Some(bubble.as_ref()),
+                _ => None,
+            })
+            .unwrap();
+        assert!(
+            estimated_bubble_height(long_bubble, false)
+                > estimated_bubble_height(short_bubble, false) * 3.0
+        );
+        assert!(
+            estimated_bubble_height(short_bubble, true)
+                > estimated_bubble_height(short_bubble, false)
+        );
     }
 
     #[test]
