@@ -928,6 +928,9 @@ impl App {
                     AuthScreen::Code => {
                         model.title = MessageKey::CodeTitle;
                         model.subtitle = Some(MessageKey::CodeSentTo);
+                        if let Some(phone) = &self.auth.normalized_phone {
+                            model.error_args.push(("phone".to_string(), phone.clone()));
+                        }
                         model.labels = vec![
                             MessageKey::CodeLabel,
                             MessageKey::CodeResend,

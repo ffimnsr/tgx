@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use crate::auth::{build_client, AppClient, SessionOptions};
 use crate::pacing::Pacer;
+use crate::session_store::PersistentSession;
+use grammers_client::sender::SenderPoolHandle;
 use grammers_session::updates::UpdatesLike;
 use grammers_session::Session;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -72,6 +74,11 @@ impl ResilientClient {
 
     pub async fn client(&self) -> Client {
         self.inner.lock().await.client()
+    }
+
+    pub async fn session_and_sender(&self) -> (Arc<PersistentSession>, SenderPoolHandle) {
+        let guard = self.inner.lock().await;
+        (Arc::clone(guard.session()), guard.sender())
     }
 
     /// Take the current sender-pool update receiver, if not already taken.

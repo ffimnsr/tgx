@@ -174,8 +174,11 @@ impl RuntimeBackend for GrammersBackend {
         let backend = self.clone();
         Box::pin(async move {
             let client = backend.client().await?;
+            let (session, sender) = backend.resilient().await?.session_and_sender().await;
             let outcome = tgx_core::api::raw_tl_auth::export_login_token(
                 &client,
+                session.as_ref(),
+                &sender,
                 backend.inner.api_id,
                 &backend.inner.api_hash,
                 REQUEST_TIMEOUT,

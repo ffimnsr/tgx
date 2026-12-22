@@ -168,6 +168,11 @@ async fn code_screen_auto_submit_paste_errors_and_success() {
     app.start_phone();
     app.auth.on_code_sent("+15551234567".to_string());
     assert_eq!(app.auth.screen, AuthScreen::Code);
+    let code_view = app.view_model();
+    assert_eq!(code_view.subtitle, Some(MessageKey::CodeSentTo));
+    assert!(code_view
+        .error_args
+        .contains(&("phone".to_string(), "+15551234567".to_string())));
     assert!(app.auth.resend_available && app.auth.call_available);
 
     let command = app.handle_key(KeyAction::Character('1')).unwrap();

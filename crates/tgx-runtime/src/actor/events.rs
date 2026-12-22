@@ -599,7 +599,18 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             })
             .await;
         }
-        if is_invalid_session_error(&error.to_string()) {
+        let is_auth_request = matches!(
+            kind,
+            RequestKind::RequestLoginCode
+                | RequestKind::SubmitLoginCode
+                | RequestKind::CheckPassword
+                | RequestKind::SignUp
+                | RequestKind::RequestQrLogin
+                | RequestKind::RequestEmailCode
+                | RequestKind::SubmitEmailCode
+                | RequestKind::CancelAuth
+        );
+        if !is_auth_request && is_invalid_session_error(&error.to_string()) {
             self.state.auth_state = AuthState::LoggedOut;
             self.state.connection = ConnectionState::Disconnected;
             self.emit(Event::SessionRevoked {

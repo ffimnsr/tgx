@@ -7,7 +7,9 @@ use anyhow::{bail, Context, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use grammers_client::client::PasswordToken;
+use grammers_client::sender::SenderPoolHandle;
 use grammers_client::{tl, Client};
+use grammers_session::Session;
 
 use crate::model::AccountId;
 use crate::timeout::run_request;
@@ -41,6 +43,8 @@ pub fn format_qr_login_url(token: &[u8]) -> String {
 /// Request or poll a Telegram QR login token, handling cross-DC migration and 2FA.
 pub async fn export_login_token(
     client: &Client,
+    session: &dyn Session,
+    sender: &SenderPoolHandle,
     api_id: i32,
     api_hash: &str,
     timeout: Option<Duration>,
@@ -67,11 +71,13 @@ pub async fn export_login_token(
         Err(error) => return Err(error).context("QR login token RPC failed"),
     };
 
-    handle_login_token_response(client, response, timeout).await
+    handle_login_token_response(client, session, sender, response, timeout).await
 }
 
 async fn handle_login_token_response(
     client: &Client,
+    session: &dyn Session,
+    sender: &SenderPoolHandle,
     response: tl::enums::auth::LoginToken,
     timeout: Option<Duration>,
 ) -> Result<QrExportOutcome> {
@@ -81,11 +87,12 @@ async fn handle_login_token_response(
             expires_unix: i64::from(tok.expires),
         }),
         tl::enums::auth::LoginToken::MigrateTo(mig) => {
+            switch_home_dc(session, sender, mig.dc_id).await;
             let import = tl::functions::auth::ImportLoginToken { token: mig.token };
             let migrated = match run_request(
                 timeout,
                 "QR login DC migration timed out",
-                client.invoke_in_dc(mig.dc_id, &import),
+                client.invoke(&import),
             )
             .await
             .context("Failed to migrate QR login token")?
@@ -133,6 +140,14 @@ fn extract_authorized_account(
         tl::enums::auth::Authorization::SignUpRequired(_) => {
             bail!("SIGN_UP_REQUIRED")
         }
+    }
+}
+
+async fn switch_home_dc(session: &dyn Session, sender: &SenderPoolHandle, dc_id: i32) {
+    let old_dc = session.home_dc_id();
+    if old_dc != dc_id {
+        sender.disconnect_from_dc(old_dc);
+        session.set_home_dc_id(dc_id).await;
     }
 }
 
@@ -236,5 +251,22 @@ mod tests {
         assert!(!token_part.contains('='));
         assert!(!token_part.contains('+'));
         assert!(!token_part.contains('/'));
+    }
+
+    #[tokio::test]
+    async fn qr_migration_switches_home_dc() {
+        use grammers_client::SenderPool;
+        use grammers_session::storages::MemorySession;
+        use std::sync::Arc;
+
+        let session = Arc::new(MemorySession::default());
+        let pool = SenderPool::new(Arc::clone(&session), 1);
+        let sender = pool.handle.thin.clone();
+        assert_eq!(session.home_dc_id(), 2);
+
+        switch_home_dc(session.as_ref(), &sender, 4).await;
+        assert_eq!(session.home_dc_id(), 4);
+        switch_home_dc(session.as_ref(), &sender, 4).await;
+        assert_eq!(session.home_dc_id(), 4);
     }
 }

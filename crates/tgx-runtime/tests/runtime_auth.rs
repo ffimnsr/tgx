@@ -164,6 +164,24 @@ async fn qr_password_required_then_check_password_authorizes() {
 }
 
 #[tokio::test]
+async fn auth_request_session_error_does_not_reset_to_phone_screen() {
+    let fake = FakeBackend::new("5");
+    fake.push_qr(Err(ApiError::Auth("AUTH_KEY_UNREGISTERED".to_string())));
+    let handle = spawn_runtime(fake, None, config("5"));
+
+    handle.send(Command::RequestQrLogin).await.unwrap();
+    let failed = recv_matching(&handle, |event| matches!(event, Event::AuthFailed { .. })).await;
+    assert!(matches!(
+        failed,
+        Event::AuthFailed {
+            error: ApiError::Auth(message),
+            ..
+        } if message.contains("AUTH_KEY_UNREGISTERED")
+    ));
+    handle.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn auth_failure_cancel_signup_and_qr_unsupported() {
     let fake = FakeBackend::new("1");
     fake.push_login_code(Ok(()));

@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use grammers_client::sender::SenderPoolHandle;
 use grammers_client::{Client, SenderPool};
 use grammers_session::updates::UpdatesLike;
 use grammers_session::Session;
@@ -47,6 +48,7 @@ async fn build_client_with_lock(
         handle,
         updates,
     } = SenderPool::new(Arc::clone(&session), api_id);
+    let sender = handle.thin.clone();
     let client = Client::new(handle);
 
     // Spawn the sender-pool runner; it shuts down automatically when all Client clones are
@@ -56,6 +58,7 @@ async fn build_client_with_lock(
     Ok(AppClient {
         client,
         session,
+        sender,
         session_lock: Some(session_lock),
         updates: Some(updates),
     })
@@ -93,6 +96,7 @@ pub async fn discard_stale_dc_auth_keys(session: &dyn Session) -> usize {
 pub struct AppClient {
     client: Client,
     session: Arc<PersistentSession>,
+    sender: SenderPoolHandle,
     session_lock: Option<SessionLock>,
     updates: Option<UnboundedReceiver<UpdatesLike>>,
 }
@@ -104,6 +108,10 @@ impl AppClient {
 
     pub fn session(&self) -> &Arc<PersistentSession> {
         &self.session
+    }
+
+    pub fn sender(&self) -> SenderPoolHandle {
+        self.sender.clone()
     }
 
     /// Take the sender-pool update receiver once; the update stream consumes it.
