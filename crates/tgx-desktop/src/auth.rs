@@ -27,7 +27,9 @@ pub enum BackOutcome {
         request_id: Option<RequestId>,
         screen: AuthScreen,
     },
-    ExitAuth,
+    ExitAuth {
+        request_id: Option<RequestId>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,7 +258,12 @@ impl AuthFlow {
                     screen: AuthScreen::Phone,
                 }
             }
-            None if self.screen == AuthScreen::Phone => BackOutcome::ExitAuth,
+            None if self.screen == AuthScreen::Phone => BackOutcome::ExitAuth {
+                request_id: cancelled,
+            },
+            None if self.screen == AuthScreen::Qr => BackOutcome::ExitAuth {
+                request_id: cancelled,
+            },
             None => {
                 self.screen = AuthScreen::Phone;
                 BackOutcome::CancelledRequest {
@@ -353,7 +360,12 @@ impl AuthFlow {
         self.qr_remaining_secs = 0;
         self.qr_poll_ticks = 0;
         self.qr_deferred = false;
-        self.go_to(AuthScreen::Qr);
+        // QR is entered directly from Intro, so it is a root auth screen.
+        self.back_stack.clear();
+        self.screen = AuthScreen::Qr;
+        self.error = None;
+        self.error_detail = None;
+        self.error_args.clear();
         self.busy = true;
         Command::RequestQrLogin
     }
@@ -667,7 +679,31 @@ mod tests {
         assert!(!flow.busy);
         assert_eq!(flow.request_id, None);
         assert!(flow.code.is_empty());
-        assert_eq!(flow.back(), BackOutcome::ExitAuth);
+        assert_eq!(flow.back(), BackOutcome::ExitAuth { request_id: None });
+    }
+
+    #[test]
+    fn qr_back_is_root_and_cancels_pending_request() {
+        let mut flow = AuthFlow::new();
+        assert_eq!(flow.start_qr(), Command::RequestQrLogin);
+        assert_eq!(flow.screen, AuthScreen::Qr);
+        assert!(flow.back_stack.is_empty());
+        flow.begin_request(RequestId(9));
+        assert_eq!(
+            flow.back(),
+            BackOutcome::ExitAuth {
+                request_id: Some(RequestId(9))
+            }
+        );
+        assert!(!flow.busy);
+        assert_eq!(flow.request_id, None);
+        assert!(flow.qr_url.is_none());
+
+        assert_eq!(flow.start_qr(), Command::RequestQrLogin);
+        flow.on_qr_token("tg://login?token=AQID".to_string(), 1000, 900);
+        assert_eq!(flow.back(), BackOutcome::ExitAuth { request_id: None });
+        assert!(!flow.busy);
+        assert!(flow.back_stack.is_empty());
     }
 
     #[test]

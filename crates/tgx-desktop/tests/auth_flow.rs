@@ -411,6 +411,34 @@ async fn qr_login_and_email_verification_flows() {
 }
 
 #[test]
+fn qr_back_returns_to_intro_and_cancels_pending_request() {
+    let dir = TempDir::new().unwrap();
+    let config_path = dir.path().join("config.toml");
+    write_config_file(&config_path);
+    let mut app = App::boot(config_path, Vec::new(), false);
+    assert_eq!(app.screen, Screen::Intro);
+
+    assert_eq!(app.start_qr(), Command::RequestQrLogin);
+    assert_eq!(app.screen, Screen::Auth);
+    assert_eq!(app.auth.screen, AuthScreen::Qr);
+    app.auth.begin_request(RequestId(21));
+    assert_eq!(app.go_back(), Some(Command::CancelAuth));
+    assert_eq!(app.screen, Screen::Intro);
+    assert_eq!(app.auth.screen, AuthScreen::Phone);
+    assert!(!app.auth.busy);
+    assert_eq!(app.auth.request_id, None);
+
+    let _ = app.start_qr();
+    app.auth
+        .on_qr_token("tg://login?token=AQID".to_string(), 1000, 900);
+    assert_eq!(app.auth.start_qr(), Command::RequestQrLogin);
+    app.auth
+        .on_qr_token("tg://login?token=AQID".to_string(), 1000, 900);
+    assert_eq!(app.go_back(), None);
+    assert_eq!(app.screen, Screen::Intro);
+}
+
+#[test]
 fn back_and_cancel_clears_busy_and_tokens() {
     let dir = TempDir::new().unwrap();
     let config_path = dir.path().join("config.toml");

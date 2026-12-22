@@ -344,6 +344,7 @@ impl App {
 
     pub fn start_qr(&mut self) -> Command {
         self.intro.qr_error = None;
+        self.auth = AuthFlow::new();
         self.screen = Screen::Auth;
         self.auth.start_qr()
     }
@@ -475,10 +476,10 @@ impl App {
                     None
                 }
             }
-            BackOutcome::ExitAuth => {
+            BackOutcome::ExitAuth { request_id } => {
                 self.auth = AuthFlow::new();
                 self.screen = Screen::Intro;
-                None
+                request_id.map(|_| Command::CancelAuth)
             }
         }
     }
