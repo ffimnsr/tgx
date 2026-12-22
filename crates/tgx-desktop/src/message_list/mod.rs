@@ -34,8 +34,8 @@ pub use perf::{measure_fixture, MessageListPerfFixture, PERF_MESSAGE_COUNT};
 pub use read::{ReadScheduler, READ_RECEIPT_DEBOUNCE};
 pub use rich_text::{render, LinkTarget, RichLink, RichSpan, RichText, TextStyle};
 pub use rows::{
-    build_items, format_date, ForwardHeader, MessageBubble, MessageHeader, MessageListItem,
-    ReplyHeader,
+    append_items, build_items, format_date, ForwardHeader, MessageBubble, MessageHeader,
+    MessageListItem, ReplyHeader,
 };
 pub use virtualize::{
     ScrollAnchor, VirtualList, DEFAULT_MESSAGE_ESTIMATE, DEFAULT_MESSAGE_HEIGHT,
@@ -120,6 +120,8 @@ pub struct MessageListState {
     pub self_peer_id: Option<PeerId>,
     pub full_sorts: u32,
     pub incremental_updates: u32,
+    render_revision: u64,
+    non_append_revision: u64,
 }
 
 impl MessageListState {
@@ -135,13 +137,35 @@ impl MessageListState {
             pending_page: Some(HistoryDirection::Older),
             at_bottom: true,
             self_peer_id,
+            render_revision: 1,
+            non_append_revision: 1,
             ..Self::default()
         };
         self.read.reset(peer_id);
     }
 
+    pub fn render_revision(&self) -> u64 {
+        self.render_revision
+    }
+
+    pub fn non_append_revision(&self) -> u64 {
+        self.non_append_revision
+    }
+
+    fn touch_append(&mut self) {
+        self.render_revision = self.render_revision.wrapping_add(1);
+    }
+
+    fn touch_structural(&mut self) {
+        self.render_revision = self.render_revision.wrapping_add(1);
+        self.non_append_revision = self.non_append_revision.wrapping_add(1);
+    }
+
     pub fn set_self_peer_id(&mut self, peer_id: PeerId) {
-        self.self_peer_id = Some(peer_id);
+        if self.self_peer_id != Some(peer_id) {
+            self.self_peer_id = Some(peer_id);
+            self.touch_structural();
+        }
     }
 
     pub fn message(&self, message_id: MessageId) -> Option<&Message> {
@@ -160,16 +184,21 @@ impl MessageListState {
         if self.peer_id != Some(peer_id) {
             return;
         }
-        self.messages.clear();
-        for message in messages {
-            self.insert_sorted_internal(message);
+        let mut messages = messages;
+        if !messages
+            .windows(2)
+            .all(|pair| cmp_message(&pair[0], &pair[1]) != Ordering::Greater)
+        {
+            messages.sort_by(cmp_message);
         }
+        self.messages = messages;
         self.cached_loaded = !self.messages.is_empty();
         self.scroll.set_item_count(self.messages.len());
         self.scroll.scroll_to_bottom();
         self.at_bottom = true;
         self.full_sorts = self.full_sorts.saturating_add(1);
         self.sync_derived();
+        self.touch_structural();
     }
 
     pub fn apply_history_page(&mut self, peer_id: PeerId, messages: Vec<Message>) {
@@ -195,11 +224,14 @@ impl MessageListState {
             .unwrap_or_else(|| infer_direction(&self.messages, &messages));
         let mut added = 0;
         for message in messages {
-            if self.upsert_internal(message) {
+            let change = self.upsert_internal(message);
+            if let UpsertChange::Inserted { index } | UpsertChange::Replaced { index, .. } = change
+            {
                 added += 1;
+                let updated = &self.messages[index];
+                self.media.sync_message(updated);
             }
         }
-        self.messages.sort_by(cmp_message);
         self.scroll.set_item_count(self.messages.len());
         let prepended = if previous_len > 0 && direction == HistoryDirection::Older {
             previous_oldest
@@ -238,7 +270,9 @@ impl MessageListState {
         self.pending_page = None;
         self.at_bottom = self.scroll.is_at_bottom();
         self.full_sorts = self.full_sorts.saturating_add(1);
-        self.sync_derived();
+        self.accessibility.rebuild(&self.messages);
+        self.ensure_unread_divider();
+        self.touch_structural();
         HistoryApplyOutcome {
             peer_id,
             direction,
@@ -313,7 +347,8 @@ impl MessageListState {
 
     pub fn upsert_message(&mut self, message: Message) -> bool {
         let was_at_bottom = self.at_bottom || self.scroll.is_at_bottom();
-        let changed = self.upsert_internal(message);
+        let change = self.upsert_internal(message);
+        let changed = !matches!(change, UpsertChange::Unchanged);
         if changed {
             self.scroll.set_item_count(self.messages.len());
             if was_at_bottom {
@@ -321,7 +356,34 @@ impl MessageListState {
             }
             self.at_bottom = self.scroll.is_at_bottom();
             self.incremental_updates = self.incremental_updates.saturating_add(1);
-            self.sync_derived();
+            match change {
+                UpsertChange::Inserted { index } if index + 1 == self.messages.len() => {
+                    let inserted = &self.messages[index];
+                    self.media.sync_message(inserted);
+                    self.accessibility.push_back(inserted.id);
+                    self.ensure_unread_divider();
+                    self.touch_append();
+                }
+                UpsertChange::Replaced {
+                    index,
+                    previous_id,
+                    previous_index,
+                } => {
+                    let replaced = &self.messages[index];
+                    self.media.sync_message(replaced);
+                    if index != previous_index || replaced.id != previous_id {
+                        self.accessibility.rebuild(&self.messages);
+                    }
+                    self.ensure_unread_divider();
+                    self.touch_structural();
+                }
+                UpsertChange::Inserted { .. } | UpsertChange::Unchanged => {
+                    if changed {
+                        self.sync_derived();
+                        self.touch_structural();
+                    }
+                }
+            }
         }
         changed
     }
@@ -335,14 +397,17 @@ impl MessageListState {
             return false;
         };
         let was_at_bottom = self.at_bottom || self.scroll.is_at_bottom();
-        self.messages.remove(index);
+        let removed = self.messages.remove(index);
         self.scroll.set_item_count(self.messages.len());
         if was_at_bottom {
             self.scroll.scroll_to_bottom();
         }
+        self.media.remove(removed.id);
+        self.accessibility.remove(removed.id);
         self.at_bottom = self.scroll.is_at_bottom();
         self.send_errors.remove(local_id);
-        self.sync_derived();
+        self.ensure_unread_divider();
+        self.touch_structural();
         true
     }
 
@@ -379,15 +444,16 @@ impl MessageListState {
         if self.unread_divider == Some(message_id) {
             self.refresh_unread_divider();
         }
+        self.accessibility.remove(message_id);
         self.incremental_updates = self.incremental_updates.saturating_add(1);
-        self.sync_derived();
+        self.touch_structural();
         true
     }
 
     pub fn apply_event(&mut self, event: &Event) -> Vec<Command> {
         match event {
             Event::SelfUpdated { peer } => {
-                self.self_peer_id = Some(peer.id);
+                self.set_self_peer_id(peer.id);
                 return Vec::new();
             }
             Event::HistoryPageLoaded {
@@ -427,7 +493,7 @@ impl MessageListState {
                     message.send_state = SendState::Failed;
                     self.send_errors.insert(local_id.clone(), error.to_string());
                     self.incremental_updates = self.incremental_updates.saturating_add(1);
-                    self.sync_derived();
+                    self.touch_structural();
                 }
             }
             Event::MessageEdited { message } => {
@@ -458,24 +524,33 @@ impl MessageListState {
                 total,
                 ..
             } => {
-                if self.peer_id == Some(*peer_id) {
-                    self.media
-                        .on_progress(*peer_id, *message_id, *downloaded, *total);
+                if self.peer_id == Some(*peer_id)
+                    && self
+                        .media
+                        .on_progress(*peer_id, *message_id, *downloaded, *total)
+                {
+                    self.touch_structural();
                 }
             }
             Event::DownloadFinished { request_id, path } => {
-                let _ = self.media.on_finished(*request_id, path.clone());
+                if self.media.on_finished(*request_id, path.clone()).is_some() {
+                    self.touch_structural();
+                }
             }
             Event::ThumbnailReady {
                 message_id, path, ..
             } => {
-                self.media.on_thumbnail(*message_id, path.clone());
+                if self.media.on_thumbnail(*message_id, path.clone()) {
+                    self.touch_structural();
+                }
             }
             Event::Error {
                 request_id: Some(request_id),
                 error,
             } => {
-                let _ = self.media.on_error(*request_id, error);
+                if self.media.on_error(*request_id, error).is_some() {
+                    self.touch_structural();
+                }
             }
             Event::ReadReceiptChanged {
                 peer_id,
@@ -843,34 +918,45 @@ impl MessageListState {
         self.ensure_unread_divider();
     }
 
-    fn upsert_internal(&mut self, message: Message) -> bool {
-        let index = if let Some(local_id) = &message.local_id {
+    fn upsert_internal(&mut self, message: Message) -> UpsertChange {
+        let existing_index = if let Some(local_id) = &message.local_id {
             self.messages.iter().position(|existing| {
                 existing.local_id.as_ref() == Some(local_id)
                     || (message.id.0 > 0 && existing.id == message.id)
             })
         } else if message.id.0 > 0 {
+            let key = (message.date, message.id);
+            let index = self
+                .messages
+                .partition_point(|existing| (existing.date, existing.id) < key);
             self.messages
-                .iter()
-                .position(|existing| existing.id == message.id)
+                .get(index)
+                .filter(|existing| existing.id == message.id)
+                .map(|_| index)
         } else {
             None
         };
-        if let Some(index) = index {
-            if self.messages[index] == message {
-                return false;
+        if let Some(previous_index) = existing_index {
+            let previous_id = self.messages[previous_index].id;
+            if self.messages[previous_index] == message {
+                return UpsertChange::Unchanged;
             }
-            self.messages.remove(index);
+            self.messages.remove(previous_index);
+            let index = self
+                .messages
+                .partition_point(|existing| cmp_message(existing, &message) == Ordering::Less);
+            self.messages.insert(index, message);
+            return UpsertChange::Replaced {
+                index,
+                previous_id,
+                previous_index,
+            };
         }
-        self.insert_sorted_internal(message);
-        true
-    }
-
-    fn insert_sorted_internal(&mut self, message: Message) {
         let index = self
             .messages
             .partition_point(|existing| cmp_message(existing, &message) == Ordering::Less);
         self.messages.insert(index, message);
+        UpsertChange::Inserted { index }
     }
 
     fn remove_by_local_id(&mut self, local_id: &LocalMessageId) -> bool {
@@ -922,6 +1008,18 @@ fn message_key(message: &Message) -> MessageSortKey {
             .map(|local| local.0.clone())
             .unwrap_or_default(),
     }
+}
+
+enum UpsertChange {
+    Unchanged,
+    Replaced {
+        index: usize,
+        previous_id: MessageId,
+        previous_index: usize,
+    },
+    Inserted {
+        index: usize,
+    },
 }
 
 fn cmp_message(a: &Message, b: &Message) -> Ordering {

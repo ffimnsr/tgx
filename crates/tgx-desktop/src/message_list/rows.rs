@@ -105,12 +105,24 @@ pub fn build_items(
     send_errors: &HashMap<LocalMessageId, String>,
 ) -> Vec<MessageListItem> {
     let mut ordered: Vec<&Message> = messages.iter().collect();
-    ordered.sort_by_key(|message| (message.date, message.id));
-    let by_id: HashMap<MessageId, &Message> = ordered
+    if !messages
+        .windows(2)
+        .all(|pair| (pair[0].date, pair[0].id) <= (pair[1].date, pair[1].id))
+    {
+        ordered.sort_by_key(|message| (message.date, message.id));
+    }
+    let by_id: HashMap<MessageId, &Message> = if ordered
         .iter()
-        .filter(|message| message.id.0 > 0)
-        .map(|message| (message.id, *message))
-        .collect();
+        .any(|message| message.reply_to_message_id.is_some())
+    {
+        ordered
+            .iter()
+            .filter(|message| message.id.0 > 0)
+            .map(|message| (message.id, *message))
+            .collect()
+    } else {
+        HashMap::new()
+    };
 
     let mut items = Vec::new();
     let mut current_day: Option<i64> = None;
@@ -180,6 +192,114 @@ pub fn build_items(
         index += 1;
     }
     items
+}
+
+/// Append newly arrived tail messages to an existing item list in O(delta),
+/// preserving date separators and album grouping. Returns false when the
+/// fallback full rebuild is required (for example an unusual cross-boundary
+/// album layout).
+pub fn append_items(
+    items: &mut Vec<MessageListItem>,
+    state: &super::MessageListState,
+    peers: &ChatListState,
+    start: usize,
+) -> bool {
+    let messages = &state.messages;
+    if start >= messages.len() {
+        return true;
+    }
+    if items.is_empty() && start != 0 {
+        return false;
+    }
+    let mut by_id: HashMap<MessageId, &Message> = HashMap::new();
+    if messages[start..]
+        .iter()
+        .any(|message| message.reply_to_message_id.is_some())
+    {
+        for message in messages.iter().filter(|message| message.id.0 > 0) {
+            by_id.insert(message.id, message);
+        }
+    }
+    let context = BubbleContext {
+        peers,
+        self_peer_id: state.self_peer_id,
+        by_id: &by_id,
+        media: &state.media,
+        send_errors: &state.send_errors,
+    };
+    let mut current_day = if start > 0 {
+        Some(messages[start - 1].date.div_euclid(86_400))
+    } else {
+        None
+    };
+    for index in start..messages.len() {
+        let message = &messages[index];
+        if let Some(group_id) = message.grouped_id {
+            let continues = index > 0
+                && messages[index - 1].grouped_id == Some(group_id)
+                && messages[index - 1].service.is_none();
+            if continues {
+                if let Some(MessageListItem::Album {
+                    group_id: existing,
+                    bubbles,
+                }) = items.last_mut()
+                {
+                    if *existing != group_id {
+                        return false;
+                    }
+                    let len = bubbles.len() + 1;
+                    for bubble in bubbles.iter_mut() {
+                        bubble.album_len = len;
+                    }
+                    let offset = bubbles.len();
+                    bubbles.push(build_bubble(message, &context, offset, len));
+                    continue;
+                }
+                if matches!(
+                    items.last(),
+                    Some(MessageListItem::Message(bubble)) if bubble.album_id == Some(group_id)
+                ) {
+                    if let Some(MessageListItem::Message(existing)) = items.pop() {
+                        let mut first = *existing;
+                        first.album_index = 0;
+                        first.album_len = 2;
+                        let second = build_bubble(message, &context, 1, 2);
+                        items.push(MessageListItem::Album {
+                            group_id,
+                            bubbles: vec![first, second],
+                        });
+                        continue;
+                    }
+                }
+                return false;
+            }
+        }
+        let day = message.date.div_euclid(86_400);
+        if current_day != Some(day) {
+            items.push(MessageListItem::DateSeparator {
+                date: day * 86_400,
+                label: format_date(message.date),
+            });
+            current_day = Some(day);
+        }
+        if let Some(service) = &message.service {
+            let text = if message.text.trim().is_empty() {
+                service.clone()
+            } else {
+                message.text.clone()
+            };
+            items.push(MessageListItem::Service {
+                message_id: message.id,
+                text,
+                date: message.date,
+            });
+            continue;
+        }
+        items.push(MessageListItem::Message(Box::new(build_bubble(
+            message, &context, 0, 1,
+        ))));
+    }
+    true
 }
 
 struct BubbleContext<'a> {

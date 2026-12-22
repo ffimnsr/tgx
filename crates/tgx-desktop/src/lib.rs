@@ -17,6 +17,7 @@ pub mod composer;
 pub mod crypto;
 pub mod deep_links;
 pub mod error_boundary;
+pub mod fonts;
 pub mod i18n;
 pub mod layout;
 pub mod main_shell;

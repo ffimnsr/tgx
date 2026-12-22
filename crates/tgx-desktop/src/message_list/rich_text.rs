@@ -70,6 +70,21 @@ impl RichText {
     pub fn is_empty(&self) -> bool {
         self.spans.is_empty()
     }
+
+    /// Borrow the full text without allocating when no formatting is present.
+    pub fn single_plain_text(&self) -> Option<&str> {
+        if self.spans.len() != 1 {
+            return None;
+        }
+        let span = &self.spans[0];
+        (span.style == TextStyle::default() && span.target.is_none()).then_some(span.text.as_str())
+    }
+
+    pub fn is_plain(&self) -> bool {
+        self.spans
+            .iter()
+            .all(|span| span.style == TextStyle::default() && span.target.is_none())
+    }
 }
 
 /// Render text plus Telegram-style entities into styled spans. Offsets and
@@ -79,17 +94,31 @@ pub fn render(text: &str, entities: &[MessageEntity]) -> RichText {
     if text.is_empty() {
         return RichText::default();
     }
+    if entities.is_empty() {
+        return RichText {
+            spans: vec![RichSpan {
+                text: text.to_string(),
+                style: TextStyle::default(),
+                target: None,
+            }],
+            links: Vec::new(),
+        };
+    }
     let chars: Vec<char> = text.chars().collect();
     let mut starts = Vec::with_capacity(chars.len());
+    let mut byte_offsets = Vec::with_capacity(chars.len() + 1);
     let mut cursor = 0_u32;
-    for ch in &chars {
+    for (byte_index, ch) in text.char_indices() {
         starts.push(cursor);
+        byte_offsets.push(byte_index);
         cursor += ch.len_utf16() as u32;
     }
+    byte_offsets.push(text.len());
     let total_utf16 = cursor;
 
-    let mut per_char: Vec<(TextStyle, Option<LinkTarget>)> =
+    let mut per_char: Vec<(TextStyle, Option<usize>)> =
         vec![(TextStyle::default(), None); chars.len()];
+    let mut targets: Vec<LinkTarget> = Vec::new();
     for entity in entities {
         let start = entity.offset.min(total_utf16);
         let end = entity.offset.saturating_add(entity.length).min(total_utf16);
@@ -97,8 +126,21 @@ pub fn render(text: &str, entities: &[MessageEntity]) -> RichText {
             continue;
         }
         let kind = entity.kind.to_ascii_lowercase();
-        let slice = slice_utf16(text, start, end);
         let mut style = TextStyle::default();
+        // Exact UTF-16 range -> char index range via binary search so long
+        // messages with many entities do not scan every character per entity.
+        let mut first = starts.partition_point(|ch_start| *ch_start < start);
+        if first > 0 {
+            let previous_end = starts[first - 1] + chars[first - 1].len_utf16() as u32;
+            if previous_end > start {
+                first -= 1;
+            }
+        }
+        let last = starts.partition_point(|ch_start| *ch_start < end);
+        if first >= last {
+            continue;
+        }
+        let slice = &text[byte_offsets[first]..byte_offsets[last]];
         let mut target = None;
         match kind.as_str() {
             "bold" | "strong" => style.bold = true,
@@ -114,15 +156,15 @@ pub fn render(text: &str, entities: &[MessageEntity]) -> RichText {
             "spoiler" => style.spoiler = true,
             "mention" | "text_mention" => {
                 style.mention = true;
-                target = Some(LinkTarget::Mention(slice.clone()));
+                target = Some(LinkTarget::Mention(slice.to_string()));
             }
             "hashtag" => {
                 style.hashtag = true;
-                target = Some(LinkTarget::Hashtag(slice.clone()));
+                target = Some(LinkTarget::Hashtag(slice.to_string()));
             }
             "bot_command" | "command" => {
                 style.command = true;
-                target = Some(LinkTarget::Command(slice.clone()));
+                target = Some(LinkTarget::Command(slice.to_string()));
             }
             "url" | "text_url" | "text_link" | "link" => {
                 style.link = true;
@@ -130,58 +172,58 @@ pub fn render(text: &str, entities: &[MessageEntity]) -> RichText {
                     .url
                     .clone()
                     .filter(|url| !url.trim().is_empty())
-                    .unwrap_or(slice);
+                    .unwrap_or_else(|| slice.to_string());
                 target = Some(LinkTarget::Url(url));
             }
             _ => continue,
         }
-        for (index, ch_start) in starts.iter().enumerate() {
-            let ch_end = *ch_start + chars[index].len_utf16() as u32;
-            if *ch_start < end && ch_end > start {
-                per_char[index].0.merge(style);
-                if target.is_some() {
-                    per_char[index].1 = target.clone();
-                }
+        let target_index = target.map(|target| {
+            targets.push(target);
+            targets.len() - 1
+        });
+        for slot in &mut per_char[first..last] {
+            slot.0.merge(style);
+            if let Some(index) = target_index {
+                slot.1 = Some(index);
             }
         }
     }
 
     let mut spans: Vec<RichSpan> = Vec::new();
+    let mut span_targets: Vec<Option<usize>> = Vec::new();
     let mut links: Vec<RichLink> = Vec::new();
     let mut span_start = 0_u32;
     for (index, ch) in chars.iter().enumerate() {
-        let (style, target) = &per_char[index];
-        let text_value = ch.to_string();
-        if let Some(last) = spans.last_mut() {
-            if last.style == *style && last.target == *target {
-                last.text.push(*ch);
+        let (style, target) = per_char[index];
+        if let Some(last_index) = spans.len().checked_sub(1) {
+            if spans[last_index].style == style && span_targets[last_index] == target {
+                spans[last_index].text.push(*ch);
                 continue;
             }
-        }
-        // Close any previous span's link range before starting a new span.
-        if let Some(previous) = spans.last() {
-            if let Some(target) = &previous.target {
+            if let Some(target) = &spans[last_index].target {
                 links.push(RichLink {
                     start: span_start,
                     end: starts[index],
-                    text: previous.text.clone(),
+                    text: spans[last_index].text.clone(),
                     target: target.clone(),
                 });
             }
         }
         span_start = starts[index];
         spans.push(RichSpan {
-            text: text_value,
-            style: *style,
-            target: target.clone(),
+            text: String::new(),
+            style,
+            target: target.map(|index| targets[index].clone()),
         });
+        span_targets.push(target);
+        spans.last_mut().expect("just pushed span").text.push(*ch);
     }
-    if let Some(last) = spans.last() {
-        if let Some(target) = &last.target {
+    if let Some(last_index) = spans.len().checked_sub(1) {
+        if let Some(target) = &spans[last_index].target {
             links.push(RichLink {
                 start: span_start,
                 end: total_utf16,
-                text: last.text.clone(),
+                text: spans[last_index].text.clone(),
                 target: target.clone(),
             });
         }
@@ -204,23 +246,6 @@ impl TextStyle {
         self.command |= other.command;
         self.link |= other.link;
     }
-}
-
-fn slice_utf16(text: &str, start: u32, end: u32) -> String {
-    let mut result = String::new();
-    let mut cursor = 0_u32;
-    for ch in text.chars() {
-        let len = ch.len_utf16() as u32;
-        let ch_end = cursor + len;
-        if ch_end > start && cursor < end {
-            result.push(ch);
-        }
-        cursor = ch_end;
-        if cursor >= end {
-            break;
-        }
-    }
-    result
 }
 
 #[cfg(test)]

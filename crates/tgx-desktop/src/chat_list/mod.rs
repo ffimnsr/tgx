@@ -45,6 +45,8 @@ pub struct ChatListState {
     pub full_sorts: u32,
     /// Number of single-row incremental reorders from live events.
     pub incremental_reorders: u32,
+    /// Bumped whenever peer metadata used by chat bubbles changes.
+    peers_revision: u64,
 }
 
 impl Default for ChatListState {
@@ -69,6 +71,7 @@ impl Default for ChatListState {
             overscan: DEFAULT_OVERSCAN,
             full_sorts: 0,
             incremental_reorders: 0,
+            peers_revision: 0,
         }
     }
 }
@@ -91,6 +94,7 @@ impl ChatListState {
         for peer in peers {
             self.peers.insert(peer.id, peer);
         }
+        self.peers_revision = self.peers_revision.wrapping_add(1);
         for (peer_id, preview) in previews {
             self.previews.insert(peer_id, preview);
         }
@@ -273,6 +277,11 @@ impl ChatListState {
         for peer in peers {
             self.peers.insert(peer.id, peer);
         }
+        self.peers_revision = self.peers_revision.wrapping_add(1);
+    }
+
+    pub fn peers_revision(&self) -> u64 {
+        self.peers_revision
     }
 
     pub fn row(&self, peer_id: PeerId) -> Option<ChatRow> {
@@ -379,8 +388,12 @@ impl ChatListState {
                 messages,
             } => self.on_search_results(*request_id, query, messages),
             Event::PeerUpdated { peer } => {
-                self.peers.insert(peer.id, peer.clone());
-                true
+                let changed = self.peers.get(&peer.id) != Some(peer);
+                if changed {
+                    self.peers.insert(peer.id, peer.clone());
+                    self.peers_revision = self.peers_revision.wrapping_add(1);
+                }
+                changed
             }
             Event::DialogPreviewUpdated { peer_id, preview } => {
                 let changed = self

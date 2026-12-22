@@ -33,24 +33,28 @@ pub fn color_alpha(hex: u32, alpha: f32) -> Color {
     )
 }
 
+pub fn font_regular() -> Font {
+    tgx_desktop::fonts::ui_font()
+}
+
 pub fn font_semibold() -> Font {
     Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..tgx_desktop::fonts::ui_font()
     }
 }
 
 pub fn font_bold() -> Font {
     Font {
         weight: Weight::Bold,
-        ..Font::DEFAULT
+        ..tgx_desktop::fonts::ui_font()
     }
 }
 
 pub fn font_medium() -> Font {
     Font {
         weight: Weight::Medium,
-        ..Font::DEFAULT
+        ..tgx_desktop::fonts::ui_font()
     }
 }
 

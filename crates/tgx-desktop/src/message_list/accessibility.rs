@@ -58,6 +58,28 @@ impl HistoryAccessibility {
         }
     }
 
+    /// Append one message to the focus order for the live tail-append path.
+    pub fn push_back(&mut self, message_id: MessageId) {
+        if message_id.0 <= 0 {
+            return;
+        }
+        self.focus_order.push(message_id);
+        self.labels.push((message_id, MessageKey::MainMessageLabel));
+        if self.focused.is_none() {
+            self.focused = self.focus_order.first().copied();
+        }
+    }
+
+    pub fn remove(&mut self, message_id: MessageId) {
+        if let Some(index) = self.focus_order.iter().position(|id| *id == message_id) {
+            self.focus_order.remove(index);
+        }
+        self.labels.retain(|(id, _)| *id != message_id);
+        if self.focused == Some(message_id) {
+            self.focused = self.focus_order.first().copied();
+        }
+    }
+
     pub fn focus_first(&mut self) -> Option<MessageId> {
         self.focused = self.focus_order.first().copied();
         self.focused

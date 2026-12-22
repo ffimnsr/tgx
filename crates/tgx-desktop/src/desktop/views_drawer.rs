@@ -129,7 +129,7 @@ pub fn drawer_overlay<'a>(
                     .font(if acc.active {
                         style::font_semibold()
                     } else {
-                        iced::Font::DEFAULT
+                        style::font_regular()
                     })
                     .color(primary),
                 space().width(Fill),

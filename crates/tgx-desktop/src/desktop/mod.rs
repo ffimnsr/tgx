@@ -40,7 +40,7 @@ use tgx_store::paths::{database_path, media_cache_dir};
 
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::message_list::{
-    MessageListItem, VirtualList, DEFAULT_MESSAGE_ESTIMATE, DEFAULT_MESSAGE_OVERSCAN,
+    append_items, MessageListItem, VirtualList, DEFAULT_MESSAGE_ESTIMATE, DEFAULT_MESSAGE_OVERSCAN,
 };
 use tgx_desktop::theme::SystemTheme;
 use tgx_desktop::{App, KeyAction, Screen};
@@ -93,6 +93,10 @@ pub struct Desktop {
     paths: DesktopPaths,
     pub(crate) message_scroll: VirtualList,
     message_items: Vec<MessageListItem>,
+    last_render_revision: u64,
+    last_non_append_revision: u64,
+    last_peers_revision: u64,
+    cached_message_count: usize,
     pub(crate) applied_scroll_offset: f32,
     last_chat: Option<PeerId>,
     last_first_message: Option<MessageId>,
@@ -134,6 +138,10 @@ impl Desktop {
                 DEFAULT_MESSAGE_OVERSCAN,
             ),
             message_items: Vec::new(),
+            last_render_revision: 0,
+            last_non_append_revision: 0,
+            last_peers_revision: 0,
+            cached_message_count: 0,
             applied_scroll_offset: 0.0,
             last_chat: None,
             last_first_message: None,
@@ -663,12 +671,22 @@ impl Desktop {
         let Some(app) = self.app.as_ref() else {
             return;
         };
-        let items = app.main.message_items();
-        let count = items.len();
-        let chat = app.main.chat_pane.peer_id;
-        let first = first_message_id(&items);
         let viewport = self.message_viewport();
-        if self.last_chat != chat {
+        let chat = app.main.chat_pane.peer_id;
+        let render_revision = app.main.chat_pane.render_revision();
+        let non_append_revision = app.main.chat_pane.non_append_revision();
+        let peers_revision = app.main.chat_list.peers_revision();
+        let message_count = app.main.chat_pane.messages.len();
+        let chat_changed = self.last_chat != chat;
+        let render_changed = self.last_render_revision != render_revision;
+        let peers_changed = self.last_peers_revision != peers_revision;
+        if !chat_changed && !render_changed && !peers_changed {
+            self.message_scroll.set_viewport_height(viewport);
+            return;
+        }
+        if chat_changed {
+            let items = app.main.message_items();
+            let count = items.len();
             self.last_chat = chat;
             self.message_scroll = VirtualList::fixed(
                 count,
@@ -677,7 +695,45 @@ impl Desktop {
                 DEFAULT_MESSAGE_OVERSCAN,
             );
             self.message_scroll.scroll_to_bottom();
-        } else if count > self.message_scroll.item_count() {
+            self.last_first_message = first_message_id(&items);
+            self.message_items = items;
+            self.cached_message_count = message_count;
+            self.last_render_revision = render_revision;
+            self.last_non_append_revision = non_append_revision;
+            self.last_peers_revision = peers_revision;
+            return;
+        }
+        if render_changed
+            && !peers_changed
+            && self.last_non_append_revision == non_append_revision
+            && self.cached_message_count < message_count
+            && append_items(
+                &mut self.message_items,
+                &app.main.chat_pane,
+                &app.main.chat_list,
+                self.cached_message_count,
+            )
+        {
+            let count = self.message_items.len();
+            if count > self.message_scroll.item_count() {
+                self.message_scroll.set_item_count(count);
+                if app.main.chat_pane.at_bottom {
+                    self.message_scroll.scroll_to_bottom();
+                }
+            } else if count < self.message_scroll.item_count() {
+                self.message_scroll.set_item_count(count);
+            }
+            self.cached_message_count = message_count;
+            self.last_render_revision = render_revision;
+            self.last_non_append_revision = non_append_revision;
+            self.last_peers_revision = peers_revision;
+            self.last_first_message = first_message_id(&self.message_items);
+            self.message_scroll.set_viewport_height(viewport);
+            return;
+        }
+        let items = app.main.message_items();
+        let count = items.len();
+        if count > self.message_scroll.item_count() {
             let old_count = self.message_scroll.item_count();
             let prepended = self.last_first_message.and_then(|id| {
                 items
@@ -700,9 +756,13 @@ impl Desktop {
         } else if count < self.message_scroll.item_count() {
             self.message_scroll.set_item_count(count);
         }
-        self.last_first_message = first;
+        self.last_first_message = first_message_id(&items);
         self.message_scroll.set_viewport_height(viewport);
         self.message_items = items;
+        self.cached_message_count = message_count;
+        self.last_render_revision = render_revision;
+        self.last_non_append_revision = non_append_revision;
+        self.last_peers_revision = peers_revision;
     }
 
     fn chat_viewport(&self) -> f32 {

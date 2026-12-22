@@ -330,7 +330,7 @@ fn settings_section_body<'a>(
                                 .font(if selected {
                                     style::font_semibold()
                                 } else {
-                                    iced::Font::DEFAULT
+                                    style::font_regular()
                                 })
                                 .color(if selected { accent } else { primary }),
                         )
@@ -358,7 +358,7 @@ fn settings_section_body<'a>(
                                 .font(if selected {
                                     style::font_semibold()
                                 } else {
-                                    iced::Font::DEFAULT
+                                    style::font_regular()
                                 })
                                 .color(if selected { accent } else { primary }),
                         )
@@ -475,7 +475,7 @@ fn settings_section_body<'a>(
                         .font(if selected {
                             style::font_semibold()
                         } else {
-                            iced::Font::DEFAULT
+                            style::font_regular()
                         })
                         .color(primary),
                     space().width(Fill),
@@ -587,7 +587,7 @@ fn theme_card<'a>(
                 .font(if selected {
                     style::font_semibold()
                 } else {
-                    iced::Font::DEFAULT
+                    style::font_regular()
                 })
                 .color(if selected { accent } else { primary }),
         ]

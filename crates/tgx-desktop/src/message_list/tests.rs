@@ -503,6 +503,39 @@ fn ten_thousand_message_performance_fixture_is_bounded() {
 }
 
 #[test]
+fn tail_appends_update_incrementally_without_full_derives() {
+    let peers = chat_list();
+    let mut state = MessageListState::new();
+    state.select(PeerId(10));
+    state.apply_history_page_has_more(PeerId(10), vec![message(1, 100, "one")], true);
+    let mut items = state.items(&peers);
+    let mut applied = state.messages.len();
+    let non_append = state.non_append_revision();
+
+    let mut expected_messages = vec![message(1, 100, "one")];
+    for id in 2..=200 {
+        let next = message(id, 100 + i64::from(id), &format!("live {id}"));
+        expected_messages.push(next.clone());
+        let before = state.render_revision();
+        assert!(state.upsert_message(next));
+        assert!(state.render_revision() > before);
+        assert_eq!(state.non_append_revision(), non_append);
+        assert!(append_items(&mut items, &state, &peers, applied));
+        applied = state.messages.len();
+    }
+    assert_eq!(state.messages, expected_messages);
+    assert_eq!(items, state.items(&peers));
+    assert!(state.accessibility_checklist().all_pass());
+
+    // Edits still invalidate the structural path.
+    let before_structural = state.non_append_revision();
+    let mut edited = message(200, 300, "edited");
+    edited.edit_date = Some(301);
+    assert!(state.upsert_message(edited));
+    assert!(state.non_append_revision() > before_structural);
+}
+
+#[test]
 fn connection_event_is_ignored_without_panicking() {
     let mut state = MessageListState::new();
     let commands = state.apply_event(&Event::ConnectionChanged {

@@ -17,6 +17,7 @@ fn main() -> iced::Result {
 
     iced::application(Desktop::boot, Desktop::update, Desktop::view)
         .title(Desktop::title)
+        .default_font(tgx_desktop::fonts::ui_font())
         .theme(Desktop::theme)
         .subscription(Desktop::subscription)
         .window(iced::window::Settings {

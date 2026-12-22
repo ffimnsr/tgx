@@ -239,7 +239,7 @@ fn tab_button<'a>(
                     .font(if active {
                         style::font_semibold()
                     } else {
-                        iced::Font::DEFAULT
+                        style::font_regular()
                     })
                     .color(label_color),
             )

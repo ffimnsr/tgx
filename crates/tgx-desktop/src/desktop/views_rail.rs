@@ -131,7 +131,7 @@ fn rail_folder_item<'a>(
             .font(if active {
                 style::font_semibold()
             } else {
-                iced::Font::DEFAULT
+                style::font_regular()
             })
             .color(tint),
     ]
@@ -183,7 +183,7 @@ pub fn compact_folder_strip<'a>(app: &'a App, palette: ThemePalette) -> Element<
             .font(if active {
                 style::font_semibold()
             } else {
-                iced::Font::DEFAULT
+                style::font_regular()
             })
             .color(label_color)]
         .spacing(5.0)

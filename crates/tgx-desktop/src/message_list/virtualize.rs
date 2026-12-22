@@ -129,6 +129,9 @@ impl VirtualList {
     }
 
     pub fn total_height(&self) -> f32 {
+        if let Some(height) = self.fixed_height {
+            return self.item_count as f32 * height;
+        }
         self.prefix.last().copied().unwrap_or(0.0)
     }
 
@@ -176,15 +179,30 @@ impl VirtualList {
     }
 
     pub fn set_item_count(&mut self, count: usize) {
-        if self.fixed_height.is_none() {
-            if count < self.heights.len() {
-                self.heights.truncate(count);
-            } else {
-                self.heights.resize(count, self.estimated_height);
-            }
+        let previous = self.item_count;
+        if self.fixed_height.is_some() {
+            self.item_count = count;
+            self.scroll_offset = self.scroll_offset.min(self.max_scroll_offset());
+            return;
+        }
+        if count < self.heights.len() {
+            self.heights.truncate(count);
+        } else {
+            self.heights.resize(count, self.estimated_height);
         }
         self.item_count = count;
-        self.rebuild_prefix();
+        if count >= previous && self.prefix.len() == previous + 1 {
+            // Live appends are the common chat-room path; extend the prefix
+            // instead of recomputing every loaded row.
+            for index in previous..count {
+                let next = self.total_height() + self.height_for(index);
+                self.prefix.push(next);
+            }
+        } else if count < previous && self.prefix.len() > count {
+            self.prefix.truncate(count + 1);
+        } else {
+            self.rebuild_prefix();
+        }
         self.scroll_offset = self.scroll_offset.min(self.max_scroll_offset());
     }
 
@@ -241,6 +259,9 @@ impl VirtualList {
 
     /// Vertical offset of `index` from the top of the list.
     pub fn offset_for(&self, index: usize) -> f32 {
+        if let Some(height) = self.fixed_height {
+            return index.min(self.item_count) as f32 * height;
+        }
         self.prefix
             .get(index.min(self.item_count))
             .copied()
@@ -254,10 +275,17 @@ impl VirtualList {
         }
         let first = self.first_visible_index();
         let bottom = self.scroll_offset + self.viewport_height;
-        let mut last = first + 1;
-        while last < self.item_count && self.prefix[last] < bottom {
-            last += 1;
-        }
+        let last = if let Some(height) = self.fixed_height {
+            ((bottom / height).ceil() as usize)
+                .max(first + 1)
+                .min(self.item_count)
+        } else {
+            let mut last = first + 1;
+            while last < self.item_count && self.prefix[last] < bottom {
+                last += 1;
+            }
+            last
+        };
         let start = first.saturating_sub(self.overscan).min(self.item_count);
         let end = last.saturating_add(self.overscan).min(self.item_count);
         VisibleRange { start, end }
@@ -271,7 +299,8 @@ impl VirtualList {
             };
         }
         let index = self.first_visible_index();
-        let offset = (self.scroll_offset - self.prefix[index]).max(0.0);
+        let base = self.offset_for(index);
+        let offset = (self.scroll_offset - base).max(0.0);
         ScrollAnchor { index, offset }
     }
 
@@ -307,9 +336,12 @@ impl VirtualList {
     fn prepend_with_heights(&mut self, anchor: ScrollAnchor, inserted: &[f32]) {
         let count = inserted.len();
         self.item_count += count;
-        if self.fixed_height.is_none() {
-            self.heights.splice(0..0, inserted.iter().copied());
+        if let Some(height) = self.fixed_height {
+            self.scroll_offset =
+                (self.scroll_offset + count as f32 * height).min(self.max_scroll_offset());
+            return;
         }
+        self.heights.splice(0..0, inserted.iter().copied());
         self.rebuild_prefix();
         let new_index = anchor.index + count;
         let base = self.prefix.get(new_index).copied().unwrap_or(0.0);
@@ -324,6 +356,10 @@ impl VirtualList {
     }
 
     fn first_visible_index(&self) -> usize {
+        if let Some(height) = self.fixed_height {
+            return ((self.scroll_offset / height).floor() as usize)
+                .min(self.item_count.saturating_sub(1));
+        }
         let index = self
             .prefix
             .partition_point(|prefix| *prefix <= self.scroll_offset);
@@ -333,6 +369,11 @@ impl VirtualList {
     }
 
     fn rebuild_prefix(&mut self) {
+        if self.fixed_height.is_some() {
+            self.prefix.clear();
+            self.prefix.push(0.0);
+            return;
+        }
         self.prefix.clear();
         self.prefix.reserve(self.item_count + 1);
         self.prefix.push(0.0);
@@ -389,6 +430,18 @@ mod tests {
         assert_eq!(range.end, 10_000);
         assert!(range.len() <= 24);
         assert!(bottom.is_at_bottom());
+    }
+
+    #[test]
+    fn fixed_height_lists_avoid_linear_prefix_storage() {
+        let mut list = VirtualList::fixed(100_000, 64.0, 720.0, 4);
+        assert!(list.prefix.len() <= 1);
+        assert_eq!(list.offset_for(50_000), 64.0 * 50_000.0);
+        list.set_item_count(100_001);
+        assert_eq!(list.item_count(), 100_001);
+        assert_eq!(list.total_height(), 64.0 * 100_001.0);
+        list.append(10);
+        assert_eq!(list.item_count(), 100_011);
     }
 
     #[test]

@@ -131,6 +131,18 @@ impl MediaTracker {
         }
     }
 
+    /// Update tracker state for one inserted or edited message without
+    /// rescanning the entire loaded history.
+    pub fn sync_message(&mut self, message: &Message) {
+        if let Some(media) = &message.media {
+            self.states
+                .entry(message.id)
+                .or_insert_with(|| MediaViewState::from_media(media));
+        } else {
+            self.states.remove(&message.id);
+        }
+    }
+
     pub fn state_for(&self, message: &Message) -> Option<MediaViewState> {
         message.media.as_ref().map(|media| {
             self.states

@@ -585,16 +585,14 @@ fn bubble_row<'a>(
         ));
     }
 
-    let body = bubble.rich_text.plain_text();
-    let entities = app
-        .main
-        .chat_pane
-        .message(bubble.message_id)
-        .map(|m| m.entities.as_slice())
-        .unwrap_or(&[]);
+    let body: std::borrow::Cow<'_, str> = match bubble.rich_text.single_plain_text() {
+        Some(text) => std::borrow::Cow::Borrowed(text),
+        None => std::borrow::Cow::Owned(bubble.rich_text.plain_text()),
+    };
+    let is_plain = bubble.rich_text.is_plain();
     let spoiler_revealed = app.main.revealed_spoilers.contains(&bubble.message_id);
     let inline_compact = !body.is_empty()
-        && entities.is_empty()
+        && is_plain
         && body.chars().count() <= 40
         && !body.contains('\n')
         && bubble.media.is_none()
@@ -611,18 +609,15 @@ fn bubble_row<'a>(
         );
     } else {
         if !body.is_empty() {
-            if entities.is_empty() {
+            if is_plain {
                 col = col.push(text(body).size(palette.font_body as f32));
-            } else if let Some(msg) = app.main.chat_pane.message(bubble.message_id) {
+            } else {
                 col = col.push(rich_message_body(
                     bubble.message_id,
-                    &msg.text,
-                    &msg.entities,
+                    &bubble.rich_text,
                     spoiler_revealed,
                     palette,
                 ));
-            } else {
-                col = col.push(text(body).size(palette.font_body as f32));
             }
         }
         if let Some(error) = &bubble.send_error {
