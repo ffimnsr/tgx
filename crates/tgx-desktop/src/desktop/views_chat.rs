@@ -113,10 +113,8 @@ pub fn chat_pane<'a>(
             let secondary = style::color(palette.colors.text_secondary);
             let fab = button(
                 container(icon(Icon::ArrowDown, 20.0, secondary))
-                    .width(Length::Fixed(44.0))
-                    .height(Length::Fixed(44.0))
-                    .center_x(Fill)
-                    .center_y(Fill),
+                    .center_x(Length::Fixed(44.0))
+                    .center_y(Length::Fixed(44.0)),
             )
             .on_press(Message::JumpToBottom)
             .padding(0)
@@ -198,10 +196,8 @@ fn chat_header<'a>(
             .font(style::font_bold())
             .color(Color::WHITE),
     )
-    .width(Length::Fixed(38.0))
-    .height(Length::Fixed(38.0))
-    .center_x(Fill)
-    .center_y(Fill)
+    .center_x(Length::Fixed(38.0))
+    .center_y(Length::Fixed(38.0))
     .style(move |_| style::avatar_circle(avatar_color, 38.0));
 
     let status_text = app.label(app.main.header.status_key());
@@ -267,9 +263,8 @@ fn chat_header<'a>(
     }
 
     container(header)
-        .height(Length::Fixed(style::HEADER_HEIGHT))
         .padding(Padding::from([0.0, 12.0]))
-        .center_y(Fill)
+        .center_y(Length::Fixed(style::HEADER_HEIGHT))
         .width(Fill)
         .style(move |_| style::surface(&palette))
         .into()
@@ -397,10 +392,8 @@ fn album_row<'a>(
                     .spacing(4.0)
                     .align_x(Alignment::Center),
                 )
-                .width(Length::Fixed(140.0))
-                .height(Length::Fixed(88.0))
-                .center_x(Fill)
-                .center_y(Fill)
+                .center_x(Length::Fixed(140.0))
+                .center_y(Length::Fixed(88.0))
                 .style(move |_| {
                     container::Style::default()
                         .background(style::color(palette.colors.surface_alt))
@@ -554,10 +547,8 @@ fn align_bubble<'a>(
                 .font(style::font_bold())
                 .color(Color::WHITE),
         )
-        .width(Length::Fixed(32.0))
-        .height(Length::Fixed(32.0))
-        .center_x(Fill)
-        .center_y(Fill)
+        .center_x(Length::Fixed(32.0))
+        .center_y(Length::Fixed(32.0))
         .style(move |_| style::avatar_circle(bubble.header.avatar_color, 32.0));
 
         row![avatar, card, space().width(Fill)]
@@ -646,10 +637,8 @@ fn media_card<'a>(
 
     let circle_btn = button(
         container(icon(badge_icon, 18.0, Color::WHITE))
-            .width(Length::Fixed(38.0))
-            .height(Length::Fixed(38.0))
-            .center_x(Fill)
-            .center_y(Fill)
+            .center_x(Length::Fixed(38.0))
+            .center_y(Length::Fixed(38.0))
             .style(move |_| style::avatar_circle(palette.colors.accent, 38.0)),
     )
     .on_press(on_click)

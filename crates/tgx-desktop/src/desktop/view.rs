@@ -37,10 +37,8 @@ fn loading_view() -> Element<'static, Message> {
     let palette =
         tgx_desktop::theme::ThemePalette::for_theme(tgx_desktop::theme::ResolvedTheme::Light);
     let badge = container(icon(Icon::PaperPlane, 36.0, Color::WHITE))
-        .width(Length::Fixed(76.0))
-        .height(Length::Fixed(76.0))
-        .center_x(Fill)
-        .center_y(Fill)
+        .center_x(Length::Fixed(76.0))
+        .center_y(Length::Fixed(76.0))
         .style(move |_| style::avatar_circle(palette.colors.accent, 76.0));
     container(
         column![badge, text("tgx").size(22).font(style::font_bold())]
@@ -58,10 +56,8 @@ fn loading_view() -> Element<'static, Message> {
 fn loading_card(app: &App) -> Element<'_, Message> {
     let palette = app.theme.palette();
     let badge = container(icon(Icon::PaperPlane, 36.0, Color::WHITE))
-        .width(Length::Fixed(76.0))
-        .height(Length::Fixed(76.0))
-        .center_x(Fill)
-        .center_y(Fill)
+        .center_x(Length::Fixed(76.0))
+        .center_y(Length::Fixed(76.0))
         .style(move |_| style::avatar_circle(palette.colors.accent, 76.0));
     container(
         column![

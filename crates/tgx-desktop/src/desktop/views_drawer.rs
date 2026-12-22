@@ -48,10 +48,8 @@ pub fn drawer_overlay<'a>(
             .font(style::font_bold())
             .color(Color::WHITE),
     )
-    .width(Length::Fixed(52.0))
-    .height(Length::Fixed(52.0))
-    .center_x(Fill)
-    .center_y(Fill)
+    .center_x(Length::Fixed(52.0))
+    .center_y(Length::Fixed(52.0))
     .style(move |_| style::avatar_circle(avatar_bg, 52.0));
 
     let chevron = if state.drawer_accounts_open() {
@@ -119,10 +117,8 @@ pub fn drawer_overlay<'a>(
                     .font(style::font_bold())
                     .color(Color::WHITE),
             )
-            .width(Length::Fixed(28.0))
-            .height(Length::Fixed(28.0))
-            .center_x(Fill)
-            .center_y(Fill)
+            .center_x(Length::Fixed(28.0))
+            .center_y(Length::Fixed(28.0))
             .style(move |_| style::avatar_circle(badge_bg, 28.0));
 
             let mut acc_row = row![

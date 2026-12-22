@@ -23,10 +23,8 @@ pub fn logout_modal<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Mess
     } else {
         Element::from(space())
     })
-    .width(Length::Fixed(18.0))
-    .height(Length::Fixed(18.0))
-    .center_x(Fill)
-    .center_y(Fill)
+    .center_x(Length::Fixed(18.0))
+    .center_y(Length::Fixed(18.0))
     .style(move |_| {
         container::Style::default()
             .background(if checked { accent } else { Color::TRANSPARENT })

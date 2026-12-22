@@ -145,10 +145,8 @@ fn settings_home_body<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
             .font(style::font_bold())
             .color(Color::WHITE),
     )
-    .width(Length::Fixed(54.0))
-    .height(Length::Fixed(54.0))
-    .center_x(Fill)
-    .center_y(Fill)
+    .center_x(Length::Fixed(54.0))
+    .center_y(Length::Fixed(54.0))
     .style(move |_| style::avatar_circle(palette.colors.accent, 54.0));
 
     let profile_header = container(
@@ -300,10 +298,8 @@ fn settings_section_body<'a>(
                 } else {
                     Element::from(space())
                 })
-                .width(Length::Fixed(28.0))
-                .height(Length::Fixed(28.0))
-                .center_x(Fill)
-                .center_y(Fill)
+                .center_x(Length::Fixed(28.0))
+                .center_y(Length::Fixed(28.0))
                 .style(move |_| style::avatar_circle(swatch_hex, 28.0));
 
                 swatches = swatches.push(

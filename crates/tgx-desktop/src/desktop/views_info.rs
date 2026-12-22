@@ -41,9 +41,8 @@ pub fn info_panel<'a>(
         .align_y(Alignment::Center)
         .width(Fill),
     )
-    .height(Length::Fixed(style::HEADER_HEIGHT))
     .padding(Padding::from([0.0, 14.0]))
-    .center_y(Fill)
+    .center_y(Length::Fixed(style::HEADER_HEIGHT))
     .width(Fill);
 
     let body: Element<'_, Message> = if let Some(peer_id) = app.main.chat_pane.peer_id {
@@ -68,10 +67,8 @@ pub fn info_panel<'a>(
                 .font(style::font_bold())
                 .color(Color::WHITE),
         )
-        .width(Length::Fixed(76.0))
-        .height(Length::Fixed(76.0))
-        .center_x(Fill)
-        .center_y(Fill)
+        .center_x(Length::Fixed(76.0))
+        .center_y(Length::Fixed(76.0))
         .style(move |_| style::avatar_circle(bg_hex, 76.0));
 
         let profile_card = container(

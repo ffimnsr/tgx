@@ -57,9 +57,8 @@ pub fn chat_list_pane<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
     }
 
     let header = container(top_row)
-        .height(Length::Fixed(style::HEADER_HEIGHT))
         .padding(Padding::from([0.0, 10.0]))
-        .center_y(Fill)
+        .center_y(Length::Fixed(style::HEADER_HEIGHT))
         .width(Fill);
 
     let mut pane = Column::new().height(Fill).width(Fill);
@@ -184,10 +183,8 @@ fn chat_row<'a>(app: &'a App, row_data: ChatRow, palette: ThemePalette) -> Eleme
             .font(style::font_bold())
             .color(Color::WHITE),
     )
-    .width(Length::Fixed(46.0))
-    .height(Length::Fixed(46.0))
-    .center_x(Fill)
-    .center_y(Fill)
+    .center_x(Length::Fixed(46.0))
+    .center_y(Length::Fixed(46.0))
     .style(move |_| style::avatar_circle(row_data.avatar_color, 46.0));
 
     let mut top_line = row![text(style::truncate_line(&row_data.title, 22))

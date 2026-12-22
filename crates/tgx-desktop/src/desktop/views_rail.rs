@@ -18,10 +18,8 @@ pub fn folder_rail<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Messa
     let icon_tint = style::color(palette.colors.rail_icon);
     let menu_btn = button(
         container(icon(Icon::Menu, 22.0, icon_tint))
-            .width(Fill)
-            .height(Length::Fixed(style::HEADER_HEIGHT))
             .center_x(Fill)
-            .center_y(Fill),
+            .center_y(Length::Fixed(style::HEADER_HEIGHT)),
     )
     .on_press(Message::ToggleDrawer)
     .width(Fill)
@@ -112,23 +110,17 @@ fn rail_folder_item<'a>(
 
         stack![
             container(icon(folder_icon, 24.0, tint))
-                .width(Length::Fixed(48.0))
-                .height(Length::Fixed(28.0))
-                .center_x(Fill)
-                .center_y(Fill),
+                .center_x(Length::Fixed(48.0))
+                .center_y(Length::Fixed(28.0)),
             container(badge)
-                .width(Length::Fixed(48.0))
-                .height(Length::Fixed(28.0))
-                .align_right(Fill)
-                .align_top(Fill),
+                .align_right(Length::Fixed(48.0))
+                .align_top(Length::Fixed(28.0)),
         ]
         .into()
     } else {
         container(icon(folder_icon, 24.0, tint))
-            .width(Length::Fixed(48.0))
-            .height(Length::Fixed(28.0))
-            .center_x(Fill)
-            .center_y(Fill)
+            .center_x(Length::Fixed(48.0))
+            .center_y(Length::Fixed(28.0))
             .into()
     };
 

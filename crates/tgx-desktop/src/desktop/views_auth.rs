@@ -396,10 +396,8 @@ pub fn locked_view<'a>(app: &'a App, palette: &ThemePalette) -> Element<'a, Mess
     let model = app.view_model();
 
     let lock_circle = container(icon(Icon::Lock, 32.0, Color::WHITE))
-        .width(Length::Fixed(72.0))
-        .height(Length::Fixed(72.0))
-        .center_x(Fill)
-        .center_y(Fill)
+        .center_x(Length::Fixed(72.0))
+        .center_y(Length::Fixed(72.0))
         .style(move |_| style::avatar_circle(palette.colors.accent, 72.0));
 
     let mut form = Column::new()
@@ -508,10 +506,8 @@ pub fn recovery_view<'a>(app: &'a App, palette: &ThemePalette) -> Element<'a, Me
 
 fn brand_badge<'a>(palette: ThemePalette) -> Element<'a, Message> {
     container(icon(Icon::PaperPlane, 40.0, Color::WHITE))
-        .width(Length::Fixed(84.0))
-        .height(Length::Fixed(84.0))
-        .center_x(Fill)
-        .center_y(Fill)
+        .center_x(Length::Fixed(84.0))
+        .center_y(Length::Fixed(84.0))
         .style(move |_| style::avatar_circle(palette.colors.accent, 84.0))
         .into()
 }
