@@ -1,0 +1,389 @@
+//! Telegram Desktop 300px Right Info Panel: peer identity card, metadata rows,
+//! notification state, and Shared Media / Files / Links tabs.
+
+use iced::widget::{button, column, container, row, scrollable, space, text, Column};
+use iced::{Alignment, Color, Element, Fill, Length, Padding};
+
+use tgx_core::model::MediaKind;
+use tgx_desktop::chat_list::{avatar_color, avatar_initials};
+use tgx_desktop::i18n::MessageKey;
+use tgx_desktop::layout::InfoPanelPlacement;
+use tgx_desktop::media::format_size;
+use tgx_desktop::message_list::MessageListItem;
+use tgx_desktop::theme::ThemePalette;
+use tgx_desktop::App;
+
+use super::icons::{icon, Icon};
+use super::style;
+use super::{Desktop, InfoTab, Message};
+
+pub fn info_panel<'a>(
+    state: &'a Desktop,
+    app: &'a App,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let primary = style::color(palette.colors.text_primary);
+    let secondary = style::color(palette.colors.text_secondary);
+    let accent = style::color(palette.colors.accent);
+
+    let header = container(
+        row![
+            text("Chat Info")
+                .size(16)
+                .font(style::font_semibold())
+                .color(primary),
+            space().width(Fill),
+            button(icon(Icon::Close, 18.0, secondary))
+                .on_press(Message::CloseInfoPanel)
+                .padding(6.0)
+                .style(move |_, status| style::icon_button(&palette, status)),
+        ]
+        .align_y(Alignment::Center)
+        .width(Fill),
+    )
+    .height(Length::Fixed(style::HEADER_HEIGHT))
+    .padding(Padding::from([0.0, 14.0]))
+    .center_y(Fill)
+    .width(Fill);
+
+    let body: Element<'_, Message> = if let Some(peer_id) = app.main.chat_pane.peer_id {
+        let peer = app.main.chat_list.peer(peer_id);
+        let title = peer
+            .map(|p| p.display_name.clone())
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| {
+                if !app.main.header.title.is_empty() {
+                    app.main.header.title.clone()
+                } else {
+                    format!("Chat {}", peer_id.0)
+                }
+            });
+        let initials = avatar_initials(&title);
+        let bg_hex = avatar_color(peer_id);
+        let status = app.label(app.main.header.status_key());
+
+        let avatar = container(
+            text(initials)
+                .size(26)
+                .font(style::font_bold())
+                .color(Color::WHITE),
+        )
+        .width(Length::Fixed(76.0))
+        .height(Length::Fixed(76.0))
+        .center_x(Fill)
+        .center_y(Fill)
+        .style(move |_| style::avatar_circle(bg_hex, 76.0));
+
+        let profile_card = container(
+            column![
+                avatar,
+                space().height(Length::Fixed(10.0)),
+                text(style::truncate_line(&title, 26))
+                    .size(17)
+                    .font(style::font_semibold())
+                    .color(primary),
+                text(status).size(12).color(
+                    if app.main.header.online == Some(true) || app.main.header.typing {
+                        accent
+                    } else {
+                        secondary
+                    },
+                ),
+            ]
+            .spacing(2.0)
+            .align_x(Alignment::Center)
+            .width(Fill),
+        )
+        .padding(Padding::from([18.0, 16.0]))
+        .width(Fill);
+
+        let mut details = Column::new()
+            .spacing(12.0)
+            .padding(Padding::from([14.0, 16.0]))
+            .width(Fill);
+
+        if let Some(username) = peer.and_then(|p| p.username.as_deref()) {
+            details = details.push(meta_row(
+                Icon::Info,
+                format!("@{username}"),
+                "Username",
+                palette,
+            ));
+        }
+        if let Some(phone) = peer.and_then(|p| p.phone.as_deref()) {
+            details = details.push(meta_row(Icon::User, phone.to_string(), "Phone", palette));
+        }
+        details = details.push(meta_row(
+            Icon::Bell,
+            if app.main.header.muted {
+                "Muted".to_string()
+            } else {
+                "Notifications On".to_string()
+            },
+            "Notifications",
+            palette,
+        ));
+
+        let active_tab = state.info_tab();
+        let tab_bar = row![
+            tab_button("Media", InfoTab::Media, active_tab, palette),
+            tab_button("Files", InfoTab::Files, active_tab, palette),
+            tab_button("Links", InfoTab::Links, active_tab, palette),
+        ]
+        .width(Fill);
+
+        let tab_content = shared_tab_content(state, active_tab, palette);
+
+        scrollable(
+            column![
+                profile_card,
+                style::divider_h(palette),
+                details,
+                style::divider_h(palette),
+                tab_bar,
+                style::divider_h(palette),
+                tab_content,
+            ]
+            .width(Fill),
+        )
+        .height(Fill)
+        .width(Fill)
+        .style(move |_, status| style::thin_scrollable(&palette, status))
+        .into()
+    } else {
+        container(
+            text(app.label(MessageKey::MainInfoEmpty))
+                .size(13)
+                .color(secondary),
+        )
+        .width(Fill)
+        .height(Fill)
+        .center_x(Fill)
+        .center_y(Fill)
+        .padding(16.0)
+        .into()
+    };
+
+    let width = match app.main.layout.info_panel {
+        InfoPanelPlacement::NarrowPane => Fill,
+        InfoPanelPlacement::Side | InfoPanelPlacement::Overlay => {
+            Length::Fixed(style::INFO_PANEL_WIDTH)
+        }
+    };
+
+    container(
+        column![header, style::divider_h(palette), body]
+            .width(Fill)
+            .height(Fill),
+    )
+    .width(width)
+    .height(Fill)
+    .style(move |_| style::surface(&palette))
+    .into()
+}
+
+fn meta_row<'a>(
+    glyph: Icon,
+    value: String,
+    caption: &'a str,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let primary = style::color(palette.colors.text_primary);
+    let secondary = style::color(palette.colors.text_secondary);
+    row![
+        icon(glyph, 18.0, secondary),
+        column![
+            text(value).size(14).color(primary),
+            text(caption).size(11).color(secondary),
+        ]
+        .spacing(1.0),
+    ]
+    .spacing(14.0)
+    .align_y(Alignment::Center)
+    .width(Fill)
+    .into()
+}
+
+fn tab_button<'a>(
+    label: &'a str,
+    tab: InfoTab,
+    active_tab: InfoTab,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let active = tab == active_tab;
+    let label_color = if active {
+        style::color(palette.colors.accent)
+    } else {
+        style::color(palette.colors.text_secondary)
+    };
+    let bar = container(space())
+        .width(Fill)
+        .height(Length::Fixed(2.5))
+        .style(move |_| {
+            container::Style::default().background(if active {
+                style::color(palette.colors.accent)
+            } else {
+                Color::TRANSPARENT
+            })
+        });
+
+    button(
+        column![
+            container(
+                text(label)
+                    .size(13)
+                    .font(if active {
+                        style::font_semibold()
+                    } else {
+                        iced::Font::DEFAULT
+                    })
+                    .color(label_color),
+            )
+            .padding(Padding::from([10.0, 0.0]))
+            .center_x(Fill)
+            .width(Fill),
+            bar,
+        ]
+        .width(Fill),
+    )
+    .on_press(Message::SelectInfoTab(tab))
+    .padding(0)
+    .width(Fill)
+    .style(move |_, status| style::list_item_button(&palette, false, status))
+    .into()
+}
+
+fn shared_tab_content<'a>(
+    state: &'a Desktop,
+    tab: InfoTab,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let secondary = style::color(palette.colors.text_secondary);
+    let accent = style::color(palette.colors.accent);
+    let mut rows = Column::new()
+        .spacing(6.0)
+        .padding(Padding::from([12.0, 14.0]))
+        .width(Fill);
+
+    let mut count = 0usize;
+    for item in state.message_items() {
+        let bubbles: Vec<&_> = match item {
+            MessageListItem::Message(bubble) => vec![bubble.as_ref()],
+            MessageListItem::Album { bubbles, .. } => bubbles.iter().collect(),
+            _ => Vec::new(),
+        };
+        for bubble in bubbles {
+            match tab {
+                InfoTab::Media => {
+                    if let Some(media) = &bubble.media {
+                        if matches!(media.kind, MediaKind::Photo | MediaKind::Video) {
+                            count += 1;
+                            let name = media
+                                .file_name
+                                .clone()
+                                .unwrap_or_else(|| format!("Photo #{}", bubble.message_id.0));
+                            rows = rows.push(
+                                button(
+                                    row![
+                                        icon(Icon::Photo, 18.0, accent),
+                                        column![
+                                            text(style::truncate_line(&name, 26)).size(13),
+                                            text(format_size(media.size)).size(11).color(secondary),
+                                        ]
+                                        .spacing(1.0),
+                                    ]
+                                    .spacing(10.0)
+                                    .align_y(Alignment::Center)
+                                    .width(Fill),
+                                )
+                                .on_press(Message::OpenPhotoViewer(bubble.message_id))
+                                .padding(Padding::from([6.0, 8.0]))
+                                .width(Fill)
+                                .style(move |_, status| {
+                                    style::list_item_button(&palette, false, status)
+                                }),
+                            );
+                        }
+                    }
+                }
+                InfoTab::Files => {
+                    if let Some(media) = &bubble.media {
+                        if !matches!(media.kind, MediaKind::Photo | MediaKind::Video) {
+                            count += 1;
+                            let name = media
+                                .file_name
+                                .clone()
+                                .unwrap_or_else(|| format!("File #{}", bubble.message_id.0));
+                            rows = rows.push(
+                                button(
+                                    row![
+                                        icon(Icon::Document, 18.0, accent),
+                                        column![
+                                            text(style::truncate_line(&name, 26)).size(13),
+                                            text(format_size(media.size)).size(11).color(secondary),
+                                        ]
+                                        .spacing(1.0),
+                                    ]
+                                    .spacing(10.0)
+                                    .align_y(Alignment::Center)
+                                    .width(Fill),
+                                )
+                                .on_press(Message::DownloadMedia(bubble.message_id))
+                                .padding(Padding::from([6.0, 8.0]))
+                                .width(Fill)
+                                .style(move |_, status| {
+                                    style::list_item_button(&palette, false, status)
+                                }),
+                            );
+                        }
+                    }
+                }
+                InfoTab::Links => {
+                    let plain = bubble.rich_text.plain_text();
+                    if plain.contains("http://")
+                        || plain.contains("https://")
+                        || plain.contains("t.me/")
+                    {
+                        count += 1;
+                        rows = rows.push(
+                            container(
+                                column![
+                                    text(style::truncate_line(&plain, 34))
+                                        .size(13)
+                                        .color(accent),
+                                    text(bubble.header.time.clone()).size(11).color(secondary),
+                                ]
+                                .spacing(2.0),
+                            )
+                            .padding(Padding::from([6.0, 8.0])),
+                        );
+                    }
+                }
+            }
+            if count >= 24 {
+                break;
+            }
+        }
+        if count >= 24 {
+            break;
+        }
+    }
+
+    if count == 0 {
+        return container(
+            text(match tab {
+                InfoTab::Media => "No shared media loaded",
+                InfoTab::Files => "No shared files loaded",
+                InfoTab::Links => "No shared links loaded",
+            })
+            .size(13)
+            .color(secondary),
+        )
+        .padding(24.0)
+        .width(Fill)
+        .center_x(Fill)
+        .into();
+    }
+
+    rows.into()
+}

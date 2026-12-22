@@ -1,32 +1,42 @@
 //! Desktop shell state, runtime wiring, and async action bridge.
 
+mod actions;
+mod icons;
 mod style;
+mod tasks;
 mod view;
 mod views_auth;
+mod views_chat;
+mod views_chat_list;
+mod views_drawer;
+mod views_info;
 mod views_main;
+mod views_overlays;
+mod views_rail;
+mod views_settings;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use iced::keyboard::key::Named;
+use iced::keyboard::{Event as KeyEvent, Key};
 use iced::widget::operation::scroll_to;
 use iced::widget::scrollable::AbsoluteOffset;
 use iced::{Subscription, Task, Theme};
 
-use tgx_core::api::{ApiError, Command, ConnectionState, RequestId};
-use tgx_core::config::{load_config, AppConfig};
+use tgx_core::api::{ApiError, Command, RequestId};
 use tgx_core::model::{AccountId, FolderId, MessageId, PeerId};
-use tgx_core::session::{resolve_config_path, resolve_session_path, SessionOptions};
-use tgx_runtime::{spawn_runtime, GrammersBackend, RuntimeConfig, RuntimeHandle};
-use tgx_store::actor::{spawn_store_actor, StoreHandle, DEFAULT_CAPACITY};
+use tgx_core::session::{resolve_config_path, resolve_session_path};
+use tgx_runtime::RuntimeHandle;
 use tgx_store::paths::{database_path, media_cache_dir};
 
-use tgx_desktop::error_boundary::{RecoveryAction, StartupFailure};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::menu::SettingsSection;
 use tgx_desktop::message_list::{
     MessageListItem, VirtualList, DEFAULT_MESSAGE_ESTIMATE, DEFAULT_MESSAGE_OVERSCAN,
 };
+use tgx_desktop::theme::{SystemTheme, ThemeMode};
 use tgx_desktop::{App, KeyAction, Screen};
 
 use view::view;
@@ -38,12 +48,20 @@ const MIN_WINDOW_HEIGHT: u32 = 360;
 
 pub const INITIAL_WINDOW_HEIGHT: u32 = 720;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InfoTab {
+    #[default]
+    Media,
+    Files,
+    Links,
+}
+
 #[derive(Clone)]
-struct DesktopPaths {
-    config_path: PathBuf,
-    db_path: PathBuf,
-    session_path: PathBuf,
-    cache_root: Option<PathBuf>,
+pub(crate) struct DesktopPaths {
+    pub(crate) config_path: PathBuf,
+    pub(crate) db_path: PathBuf,
+    pub(crate) session_path: PathBuf,
+    pub(crate) cache_root: Option<PathBuf>,
 }
 
 type SharedApp = Arc<Mutex<Option<Box<App>>>>;
@@ -76,6 +94,8 @@ pub enum Message {
     WindowResized(u32, u32),
     CloseRequested,
     Exit,
+    EscapePressed,
+    OsThemeChanged(SystemTheme),
     ConfigApiId(String),
     ConfigApiHash(String),
     SaveConfig,
@@ -91,39 +111,84 @@ pub enum Message {
     SwitchExistingAccount,
     LockedInput(String),
     LockedSubmit,
+    ToggleDrawer,
+    CloseDrawer,
+    ToggleDrawerAccounts,
+    ToggleNightMode,
+    SelectAccount(AccountId),
     ChooseFolder(Option<FolderId>),
     ChatSearch(String),
+    ClearChatSearch,
     RefreshChats,
     OpenChat(PeerId),
     ChatListScrolled(f32, f32),
+    ToggleInfoPanel,
+    CloseInfoPanel,
+    SelectInfoTab(InfoTab),
+    ToggleChatSearch,
+    ChatSearchQuery(String),
+    ChatSearchNext,
+    ChatSearchPrev,
+    CloseChatSearch,
     ScrollMessages(f32),
+    JumpToBottom,
     MainBack,
     LoadOlder,
     ComposerInput(String),
     SendComposer,
+    ReplyTo(MessageId),
+    CancelReplyOrEdit,
+    PickAttachment,
+    RemoveAttachment(usize),
+    DownloadMedia(MessageId),
+    OpenPhotoViewer(MessageId),
+    ViewerNext,
+    ViewerPrev,
+    ViewerZoomIn,
+    ViewerZoomOut,
+    ViewerClose,
+    OpenSettingsHome,
     OpenSettings(SettingsSection),
     SettingsBack,
+    CloseSettings,
+    SetThemeMode(ThemeMode),
+    SetAccent(Option<u32>),
+    SetWallpaper(Option<String>),
+    SetFontScale(u32),
+    ToggleReducedMotion,
+    ToggleNotificationsEnabled,
+    ToggleNotificationsPreviews,
+    ToggleNotificationsSound,
+    ToggleNotificationsMuted,
+    SelectLanguage(String),
+    RequestClearCache,
+    CancelClearCache,
+    ConfirmClearCache,
     LogoutPrompt,
     LogoutCancel,
     LogoutToggleClearData,
     LogoutConfirm,
+    DismissToast(u64),
     RecoverRetry,
     RecoverClearCache,
 }
 
 pub struct Desktop {
-    app: Option<App>,
+    pub(crate) app: Option<App>,
     paths: DesktopPaths,
-    message_scroll: VirtualList,
+    pub(crate) message_scroll: VirtualList,
     message_items: Vec<MessageListItem>,
-    applied_scroll_offset: f32,
+    pub(crate) applied_scroll_offset: f32,
     last_chat: Option<PeerId>,
     last_first_message: Option<MessageId>,
     last_screen: Option<Screen>,
     window_height: u32,
     runtime_starting: bool,
-    status_error: Option<MessageKey>,
+    pub(crate) status_error: Option<MessageKey>,
     closing: bool,
+    pub(crate) drawer_accounts_open: bool,
+    pub(crate) settings_home: bool,
+    pub(crate) info_tab: InfoTab,
 }
 
 impl Desktop {
@@ -158,8 +223,11 @@ impl Desktop {
             runtime_starting: false,
             status_error: None,
             closing: false,
+            drawer_accounts_open: false,
+            settings_home: false,
+            info_tab: InfoTab::Media,
         };
-        let task = Task::perform(bootstrap(Box::new(app), paths), |app| {
+        let task = Task::perform(tasks::bootstrap(Box::new(app), paths), |app| {
             Message::Booted(share(app))
         });
         (state, task)
@@ -185,7 +253,18 @@ impl Desktop {
             iced::window::Event::CloseRequested => Message::CloseRequested,
             _ => Message::Noop,
         });
-        Subscription::batch([tick, window])
+        let keys = iced::keyboard::listen().map(|event| match event {
+            KeyEvent::KeyPressed {
+                key: Key::Named(Named::Escape),
+                ..
+            } => Message::EscapePressed,
+            _ => Message::Noop,
+        });
+        let os_theme = iced::system::theme_changes().map(|mode| match mode {
+            iced::theme::Mode::Dark => Message::OsThemeChanged(SystemTheme::Dark),
+            _ => Message::OsThemeChanged(SystemTheme::Light),
+        });
+        Subscription::batch([tick, window, keys, os_theme])
     }
 
     pub fn view(&self) -> iced::Element<'_, Message> {
@@ -253,28 +332,49 @@ impl Desktop {
             Message::ResendCode => self.resend_code(),
             Message::AuthBack => self.auth_back(),
             Message::SwitchExistingAccount => match self.app.take() {
-                Some(app) => Task::perform(switch_existing_account(Box::new(app)), map_app_result),
+                Some(app) => Task::perform(
+                    tasks::switch_existing_account(Box::new(app)),
+                    map_app_result,
+                ),
                 None => Task::none(),
             },
             Message::LockedSubmit => self.locked_submit(),
             Message::ChooseFolder(folder_id) => match self.app.take() {
-                Some(app) => Task::perform(select_folder(Box::new(app), folder_id), map_app_result),
+                Some(app) => Task::perform(
+                    tasks::select_folder(Box::new(app), folder_id),
+                    map_app_result,
+                ),
                 None => Task::none(),
             },
             Message::RefreshChats => match self.app.take() {
-                Some(app) => Task::perform(refresh_chats(Box::new(app)), map_app_result),
+                Some(app) => Task::perform(tasks::refresh_chats(Box::new(app)), map_app_result),
                 None => Task::none(),
             },
             Message::OpenChat(peer_id) => match self.app.take() {
-                Some(app) => Task::perform(open_chat(Box::new(app), peer_id), map_app_result),
+                Some(app) => {
+                    Task::perform(tasks::open_chat(Box::new(app), peer_id), map_app_result)
+                }
                 None => Task::none(),
             },
             Message::LoadOlder => match self.app.take() {
-                Some(app) => Task::perform(load_older(Box::new(app)), map_app_result),
+                Some(app) => Task::perform(tasks::load_older(Box::new(app)), map_app_result),
                 None => Task::none(),
             },
             Message::SendComposer => match self.app.take() {
-                Some(app) => Task::perform(send_composer(Box::new(app)), map_app_result),
+                Some(app) => Task::perform(tasks::send_composer(Box::new(app)), map_app_result),
+                None => Task::none(),
+            },
+            Message::DownloadMedia(message_id) => match self.app.take() {
+                Some(app) => Task::perform(
+                    tasks::download_media(Box::new(app), message_id),
+                    map_app_result,
+                ),
+                None => Task::none(),
+            },
+            Message::ConfirmClearCache => match self.app.take() {
+                Some(app) => {
+                    Task::perform(tasks::confirm_clear_cache(Box::new(app)), map_app_result)
+                }
                 None => Task::none(),
             },
             Message::LogoutConfirm => {
@@ -284,7 +384,7 @@ impl Desktop {
                     .is_some_and(|app| app.logout.clear_local_data);
                 match self.app.take() {
                     Some(app) => {
-                        Task::perform(confirm_logout(Box::new(app), clear), map_app_result)
+                        Task::perform(tasks::confirm_logout(Box::new(app), clear), map_app_result)
                     }
                     None => Task::none(),
                 }
@@ -292,75 +392,20 @@ impl Desktop {
             Message::RecoverRetry => match self.app.take() {
                 Some(app) => {
                     self.runtime_starting = false;
-                    Task::perform(bootstrap(Box::new(app), self.paths.clone()), |app| {
+                    Task::perform(tasks::bootstrap(Box::new(app), self.paths.clone()), |app| {
                         Message::Booted(share(app))
                     })
                 }
                 None => Task::none(),
             },
             Message::RecoverClearCache => match self.app.take() {
-                Some(app) => Task::perform(clear_cache_recovery(Box::new(app)), map_app_result),
+                Some(app) => {
+                    Task::perform(tasks::clear_cache_recovery(Box::new(app)), map_app_result)
+                }
                 None => Task::none(),
             },
-            other => self.sync_message(other),
+            other => self.handle_sync_message(other),
         }
-    }
-
-    fn sync_message(&mut self, message: Message) -> Task<Message> {
-        let Some(app) = self.app.as_mut() else {
-            return Task::none();
-        };
-        match message {
-            Message::ConfigApiId(value) => app.config_form.api_id = value,
-            Message::ConfigApiHash(value) => app.config_form.api_hash = value,
-            Message::IntroContinue => {
-                app.start_phone();
-                self.status_error = None;
-            }
-            Message::CycleTheme => {
-                let next = next_theme(&app.intro.theme);
-                let language = app.intro.language.clone();
-                app.set_quick_settings(&language, next);
-            }
-            Message::CycleLanguage => {
-                let next = next_language(app);
-                let theme = app.intro.theme.clone();
-                app.set_quick_settings(&next, &theme);
-            }
-            Message::PhoneInput(value) => app.set_phone_input(value),
-            Message::PasswordInput(value) => app.auth.password = value,
-            Message::LockedInput(value) => app.passcode.entry = value,
-            Message::ChatSearch(value) => {
-                let _ = app.set_search_query(value, Instant::now());
-            }
-            Message::ChatListScrolled(offset, viewport) => {
-                app.main.chat_list.set_scroll_offset(offset);
-                app.main.chat_list.set_viewport(viewport);
-            }
-            Message::ScrollMessages(offset) => {
-                self.message_scroll.set_scroll_offset(offset);
-                self.applied_scroll_offset = self.message_scroll.scroll_offset();
-            }
-            Message::MainBack => {
-                if app.main.back() {
-                    self.status_error = None;
-                }
-            }
-            Message::ComposerInput(value) => {
-                if let Some(command) = app.set_composer_text(value, Instant::now()) {
-                    return self.dispatch_command(command);
-                }
-            }
-            Message::OpenSettings(section) => app.open_settings(section),
-            Message::SettingsBack => {
-                app.settings_back();
-            }
-            Message::LogoutPrompt => app.request_logout(),
-            Message::LogoutCancel => app.cancel_logout(),
-            Message::LogoutToggleClearData => app.toggle_clear_local_data(),
-            _ => {}
-        }
-        Task::none()
     }
 
     fn tick(&mut self) -> Task<Message> {
@@ -372,9 +417,6 @@ impl Desktop {
             app.tick_passcode(now);
             let _ = app.tick_toasts(now);
 
-            // Runtime event handling only touches in-memory channels and the
-            // dedicated store actor thread, so it is safe to drain synchronously
-            // from the update loop without waiting on network I/O.
             loop {
                 match iced::futures::executor::block_on(app.poll_event()) {
                     Ok(Some(commands)) => {
@@ -388,6 +430,7 @@ impl Desktop {
                 }
             }
             let _ = iced::futures::executor::block_on(app.tick_composer_draft(now));
+            let _ = iced::futures::executor::block_on(app.run_message_search_tick(now));
         }
         if events_seen {
             self.sync_message_scroll();
@@ -560,7 +603,7 @@ impl Desktop {
         Task::none()
     }
 
-    fn dispatch_command(&self, command: Command) -> Task<Message> {
+    pub(crate) fn dispatch_command(&self, command: Command) -> Task<Message> {
         let Some(runtime) = self.app.as_ref().and_then(|app| app.runtime.clone()) else {
             return Task::none();
         };
@@ -596,7 +639,7 @@ impl Desktop {
         Task::batch([command_task, runtime_task, scroll_task])
     }
 
-    fn message_scroll_task(&mut self) -> Task<Message> {
+    pub(crate) fn message_scroll_task(&mut self) -> Task<Message> {
         let target = self.message_scroll.scroll_offset();
         if (target - self.applied_scroll_offset).abs() <= 0.5 {
             return Task::none();
@@ -636,7 +679,7 @@ impl Desktop {
         let session_path = self.paths.session_path.clone();
         self.runtime_starting = true;
         Task::perform(
-            async move { spawn_grammers_runtime(&config, account_id, session_path, store) },
+            async move { tasks::spawn_grammers_runtime(&config, account_id, session_path, store) },
             Message::RuntimeReady,
         )
     }
@@ -688,11 +731,11 @@ impl Desktop {
     }
 
     fn chat_viewport(&self) -> f32 {
-        (self.window_height.saturating_sub(150)).max(120) as f32
+        (self.window_height.saturating_sub(72)).max(120) as f32
     }
 
     fn message_viewport(&self) -> f32 {
-        (self.window_height.saturating_sub(190)).max(120) as f32
+        (self.window_height.saturating_sub(124)).max(120) as f32
     }
 
     pub(crate) fn app(&self) -> Option<&App> {
@@ -711,166 +754,21 @@ impl Desktop {
         self.status_error
     }
 
+    pub(crate) fn drawer_accounts_open(&self) -> bool {
+        self.drawer_accounts_open
+    }
+
+    pub(crate) fn settings_home(&self) -> bool {
+        self.settings_home
+    }
+
+    pub(crate) fn info_tab(&self) -> InfoTab {
+        self.info_tab
+    }
+
     pub(crate) fn min_window_size() -> (u32, u32) {
         (MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
     }
-}
-
-async fn bootstrap(mut app: Box<App>, paths: DesktopPaths) -> Box<App> {
-    app.set_session_path(paths.session_path.clone());
-    if let Some(cache_root) = paths.cache_root.clone() {
-        app.set_cache_root(cache_root);
-    }
-
-    let store = match spawn_store_actor(&paths.db_path, DEFAULT_CAPACITY) {
-        Ok(store) => store,
-        Err(error) => {
-            app.complete_boot(Vec::new(), false);
-            app.enter_recovery(StartupFailure::StoreOpen {
-                detail: error.to_string(),
-            });
-            return app;
-        }
-    };
-    app.attach_store(store.clone());
-    let accounts = match store.list_accounts().await {
-        Ok(accounts) => accounts,
-        Err(error) => {
-            app.complete_boot(Vec::new(), false);
-            app.enter_recovery(StartupFailure::StoreOpen {
-                detail: error.to_string(),
-            });
-            return app;
-        }
-    };
-    let config = load_config(&paths.config_path).ok().flatten();
-    let active_id = accounts
-        .iter()
-        .find(|account| account.is_active)
-        .map(|account| AccountId(account.account_id.to_string()));
-    let authorized = config.is_some() && active_id.is_some() && paths.session_path.exists();
-    app.complete_boot(accounts, authorized);
-
-    if let Some(config) = config {
-        let account_id = active_id.unwrap_or_else(|| AccountId("0".to_string()));
-        let runtime = spawn_grammers_runtime(
-            &config,
-            account_id,
-            paths.session_path.clone(),
-            Some(store.clone()),
-        );
-        app.attach_runtime(runtime);
-    }
-
-    if app.screen == Screen::Main {
-        let _ = app.load_cached_chat_list().await;
-        let mut commands = app.initialize_main();
-        commands.push(Command::LoadSelf);
-        for command in commands {
-            let _ = app.send_command(command).await;
-        }
-    }
-    app
-}
-
-fn spawn_grammers_runtime(
-    config: &AppConfig,
-    account_id: AccountId,
-    session_path: PathBuf,
-    store: Option<StoreHandle>,
-) -> RuntimeHandle {
-    let backend = GrammersBackend::new(
-        account_id.clone(),
-        config.telegram_api_id,
-        config.telegram_api_hash.clone(),
-        session_path,
-        SessionOptions::default(),
-    );
-    spawn_runtime(backend, store, RuntimeConfig::new(account_id))
-}
-
-async fn open_chat(mut app: Box<App>, peer_id: PeerId) -> (Box<App>, Option<MessageKey>) {
-    match app.select_chat(peer_id).await {
-        Ok(commands) => {
-            for command in commands {
-                if app.send_command(command).await.is_err() {
-                    return (app, Some(MessageKey::MainErrorTitle));
-                }
-            }
-            (app, None)
-        }
-        Err(key) => (app, Some(key)),
-    }
-}
-
-async fn send_composer(mut app: Box<App>) -> (Box<App>, Option<MessageKey>) {
-    let online = app.main.chat_list.connection() == ConnectionState::Connected;
-    let error = app.send_composer(online, Instant::now()).await.err();
-    (app, error)
-}
-
-async fn select_folder(
-    mut app: Box<App>,
-    folder_id: Option<FolderId>,
-) -> (Box<App>, Option<MessageKey>) {
-    match app.select_folder(folder_id).await {
-        Ok(command) => {
-            if app.send_command(command).await.is_err() {
-                (app, Some(MessageKey::MainErrorTitle))
-            } else {
-                (app, None)
-            }
-        }
-        Err(_) => (app, Some(MessageKey::MainErrorTitle)),
-    }
-}
-
-async fn refresh_chats(mut app: Box<App>) -> (Box<App>, Option<MessageKey>) {
-    let error = app.refresh_chat_list().await.err();
-    (app, error)
-}
-
-async fn load_older(mut app: Box<App>) -> (Box<App>, Option<MessageKey>) {
-    let error = app
-        .load_older_history()
-        .await
-        .err()
-        .map(|_| MessageKey::MainErrorTitle);
-    (app, error)
-}
-
-async fn switch_existing_account(mut app: Box<App>) -> (Box<App>, Option<MessageKey>) {
-    if let Some(command) = app.switch_to_existing_account() {
-        let _ = app.send_command(command).await;
-    }
-    let _ = app.load_cached_chat_list().await;
-    let mut commands = app.initialize_main();
-    commands.push(Command::LoadSelf);
-    for command in commands {
-        let _ = app.send_command(command).await;
-    }
-    (app, None)
-}
-
-async fn confirm_logout(
-    mut app: Box<App>,
-    clear_local_data: bool,
-) -> (Box<App>, Option<MessageKey>) {
-    let error = app
-        .confirm_logout(clear_local_data)
-        .await
-        .err()
-        .map(|_| MessageKey::MainErrorTitle);
-    (app, error)
-}
-
-async fn clear_cache_recovery(mut app: Box<App>) -> (Box<App>, Option<MessageKey>) {
-    let error = app
-        .recover(RecoveryAction::ClearCache)
-        .await
-        .err()
-        .map(|_| MessageKey::MainErrorTitle);
-    (app, error)
 }
 
 fn first_message_id(items: &[MessageListItem]) -> Option<MessageId> {
@@ -879,7 +777,7 @@ fn first_message_id(items: &[MessageListItem]) -> Option<MessageId> {
         .find_map(|item| item.message_ids().first().copied())
 }
 
-fn next_theme(current: &str) -> &'static str {
+pub(crate) fn next_theme(current: &str) -> &'static str {
     match current {
         "system" => "light",
         "light" => "dark",
@@ -887,7 +785,7 @@ fn next_theme(current: &str) -> &'static str {
     }
 }
 
-fn next_language(app: &App) -> String {
+pub(crate) fn next_language(app: &App) -> String {
     let locales = app.supported_locales();
     if locales.is_empty() {
         return app.intro.language.clone();
@@ -918,5 +816,65 @@ mod tests {
         assert_eq!(next_theme("system"), "light");
         assert_eq!(next_theme("light"), "dark");
         assert_eq!(next_theme("dark"), "system");
+    }
+
+    #[test]
+    fn ui_overlays_and_escape_stack_unwinds_in_tdesktop_order() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let app = App::new_booting(dir.path().join("config.toml"));
+        let mut desktop = Desktop {
+            app: Some(app),
+            paths: DesktopPaths {
+                config_path: dir.path().join("config.toml"),
+                db_path: dir.path().join("store.db"),
+                session_path: dir.path().join("session"),
+                cache_root: None,
+            },
+            message_scroll: VirtualList::fixed(
+                0,
+                MESSAGE_ROW_HEIGHT,
+                520.0,
+                DEFAULT_MESSAGE_OVERSCAN,
+            ),
+            message_items: Vec::new(),
+            applied_scroll_offset: 0.0,
+            last_chat: None,
+            last_first_message: None,
+            last_screen: None,
+            window_height: INITIAL_WINDOW_HEIGHT,
+            runtime_starting: false,
+            status_error: None,
+            closing: false,
+            drawer_accounts_open: false,
+            settings_home: false,
+            info_tab: InfoTab::Media,
+        };
+
+        let _ = desktop.update(Message::ToggleDrawer);
+        assert!(desktop.app().unwrap().main.menu.open);
+        let _ = desktop.update(Message::ToggleNightMode);
+        assert_eq!(desktop.app().unwrap().theme.mode(), ThemeMode::Dark);
+        let _ = desktop.update(Message::OpenSettingsHome);
+        assert!(!desktop.app().unwrap().main.menu.open);
+        assert!(desktop.settings_home());
+        assert!(desktop.app().unwrap().main.settings.is_some());
+
+        let _ = desktop.update(Message::OpenSettings(SettingsSection::Appearance));
+        assert!(!desktop.settings_home());
+        let _ = desktop.update(Message::EscapePressed);
+        assert!(desktop.settings_home());
+        let _ = desktop.update(Message::EscapePressed);
+        assert!(desktop.app().unwrap().main.settings.is_none());
+
+        let _ = desktop.update(Message::ToggleInfoPanel);
+        assert!(desktop.app().unwrap().main.info_panel.is_some());
+        let _ = desktop.update(Message::EscapePressed);
+        assert!(desktop.app().unwrap().main.info_panel.is_none());
+    }
+
+    #[test]
+    fn truncate_line_clamps_multiline_previews() {
+        assert_eq!(style::truncate_line("hello\nsecond line", 10), "hello");
+        assert_eq!(style::truncate_line("abcdefghij", 6), "abcde…");
     }
 }

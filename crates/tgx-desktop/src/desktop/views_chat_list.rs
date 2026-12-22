@@ -1,0 +1,262 @@
+//! Telegram Desktop chat list column: docked search header, compact folder strip
+//! (in Medium/Narrow modes), connection banner, and virtualized 64px chat rows.
+
+use iced::widget::{button, column, container, row, scrollable, space, text, text_input, Column};
+use iced::{Alignment, Color, Element, Fill, Length, Padding};
+
+use tgx_desktop::chat_list::{ChatRow, DEFAULT_ROW_HEIGHT};
+use tgx_desktop::i18n::MessageKey;
+use tgx_desktop::layout::{FolderRailPlacement, LayoutMode};
+use tgx_desktop::theme::ThemePalette;
+use tgx_desktop::App;
+
+use super::icons::{icon, Icon};
+use super::style;
+use super::view::{error_text, key_text};
+use super::views_rail;
+use super::Message;
+
+pub fn chat_list_pane<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> {
+    let show_hamburger = app.main.layout.folder_rail != FolderRailPlacement::Side;
+    let secondary = style::color(palette.colors.text_secondary);
+
+    let mut top_row = row![].spacing(8.0).align_y(Alignment::Center).width(Fill);
+    if show_hamburger {
+        top_row = top_row.push(
+            button(icon(Icon::Menu, 20.0, secondary))
+                .on_press(Message::ToggleDrawer)
+                .padding(8.0)
+                .style(move |_, status| style::icon_button(&palette, status)),
+        );
+    }
+
+    let query = app.main.chat_list.search().query();
+    let search_box = text_input(&app.label(MessageKey::MainSearchPlaceholder), query)
+        .on_input(Message::ChatSearch)
+        .padding(Padding::from([8.0, 14.0]))
+        .size(13)
+        .style(move |_, status| style::search_input(&palette, status))
+        .width(Fill);
+
+    top_row = top_row.push(search_box);
+
+    if !query.is_empty() {
+        top_row = top_row.push(
+            button(icon(Icon::Close, 16.0, secondary))
+                .on_press(Message::ClearChatSearch)
+                .padding(6.0)
+                .style(move |_, status| style::icon_button(&palette, status)),
+        );
+    } else {
+        top_row = top_row.push(
+            button(icon(Icon::Refresh, 17.0, secondary))
+                .on_press(Message::RefreshChats)
+                .padding(7.0)
+                .style(move |_, status| style::icon_button(&palette, status)),
+        );
+    }
+
+    let header = container(top_row)
+        .height(Length::Fixed(style::HEADER_HEIGHT))
+        .padding(Padding::from([0.0, 10.0]))
+        .center_y(Fill)
+        .width(Fill);
+
+    let mut pane = Column::new().height(Fill).width(Fill);
+    pane = pane.push(header);
+
+    if app.main.layout.folder_rail != FolderRailPlacement::Side {
+        pane = pane.push(views_rail::compact_folder_strip(app, palette));
+    }
+
+    if let Some(banner_key) = app.main.banner.message_key() {
+        let banner_text = if let Some(seconds) = app.main.banner.flood_seconds() {
+            key_text(
+                app,
+                banner_key,
+                &[("seconds".to_string(), seconds.to_string())],
+            )
+        } else {
+            error_text(app, banner_key)
+        };
+        pane = pane.push(
+            container(
+                text(banner_text)
+                    .size(12)
+                    .font(style::font_medium())
+                    .color(style::color(palette.colors.text_primary)),
+            )
+            .padding(Padding::from([6.0, 12.0]))
+            .width(Fill)
+            .style(move |_| style::banner(&palette)),
+        );
+    }
+
+    let (range, rows) = app.main.chat_list.visible_rows();
+    if rows.is_empty() {
+        let key = app
+            .main
+            .chat_list
+            .status()
+            .message_key()
+            .unwrap_or(MessageKey::MainNoChats);
+        pane = pane.push(
+            container(
+                column![
+                    icon(Icon::FolderAll, 32.0, secondary),
+                    text(app.label(key)).size(14).color(secondary),
+                ]
+                .spacing(10.0)
+                .align_x(Alignment::Center),
+            )
+            .width(Fill)
+            .height(Fill)
+            .center_x(Fill)
+            .center_y(Fill)
+            .padding(20.0),
+        );
+    } else {
+        let total = app.main.chat_list.row_count();
+        let top = range.start as f32 * DEFAULT_ROW_HEIGHT;
+        let bottom = total.saturating_sub(range.end) as f32 * DEFAULT_ROW_HEIGHT;
+        let mut list = Column::new().spacing(0.0).width(Fill);
+        if top > 0.0 {
+            list = list.push(space().height(Length::Fixed(top)));
+        }
+        for row_item in rows {
+            list = list.push(chat_row(app, row_item, palette));
+        }
+        if bottom > 0.0 {
+            list = list.push(space().height(Length::Fixed(bottom)));
+        }
+        pane = pane.push(
+            scrollable(list)
+                .width(Fill)
+                .height(Fill)
+                .style(move |_, status| style::thin_scrollable(&palette, status))
+                .on_scroll(|viewport| {
+                    Message::ChatListScrolled(
+                        viewport.absolute_offset().y,
+                        viewport.bounds().height,
+                    )
+                }),
+        );
+    }
+
+    let width = match app.main.layout.mode {
+        LayoutMode::Wide => Length::Fixed(style::CHAT_LIST_WIDTH_WIDE),
+        LayoutMode::Medium => Length::Fixed(style::CHAT_LIST_WIDTH_MEDIUM),
+        LayoutMode::Narrow => Fill,
+    };
+
+    container(pane)
+        .width(width)
+        .height(Fill)
+        .style(move |_| style::surface(&palette))
+        .into()
+}
+
+fn chat_row<'a>(app: &'a App, row_data: ChatRow, palette: ThemePalette) -> Element<'a, Message> {
+    let selected = app.main.chat_pane.peer_id == Some(row_data.peer_id);
+    let title_color = if selected {
+        Color::WHITE
+    } else {
+        style::color(palette.colors.text_primary)
+    };
+    let meta_color = if selected {
+        Color::from_rgba(1.0, 1.0, 1.0, 0.82)
+    } else {
+        style::color(palette.colors.text_secondary)
+    };
+    let preview_color = if row_data.typing {
+        if selected {
+            Color::WHITE
+        } else {
+            style::color(palette.colors.accent)
+        }
+    } else {
+        meta_color
+    };
+
+    let avatar = container(
+        text(row_data.avatar_initials)
+            .size(16)
+            .font(style::font_bold())
+            .color(Color::WHITE),
+    )
+    .width(Length::Fixed(46.0))
+    .height(Length::Fixed(46.0))
+    .center_x(Fill)
+    .center_y(Fill)
+    .style(move |_| style::avatar_circle(row_data.avatar_color, 46.0));
+
+    let mut top_line = row![text(style::truncate_line(&row_data.title, 22))
+        .size(14)
+        .font(style::font_semibold())
+        .color(title_color)]
+    .spacing(5.0)
+    .align_y(Alignment::Center)
+    .width(Fill);
+
+    if row_data.muted {
+        top_line = top_line.push(icon(Icon::Mute, 13.0, meta_color));
+    }
+    top_line = top_line.push(space().width(Fill));
+    if let Some(time) = &row_data.last_message_time {
+        top_line = top_line.push(text(time.clone()).size(11).color(meta_color));
+    }
+
+    let preview_text = if row_data.typing {
+        app.label(MessageKey::MainTyping)
+    } else {
+        style::truncate_line(&row_data.last_message, 30)
+    };
+
+    let mut bottom_line = row![text(preview_text).size(13).color(preview_color)]
+        .spacing(6.0)
+        .align_y(Alignment::Center)
+        .width(Fill);
+    bottom_line = bottom_line.push(space().width(Fill));
+
+    if row_data.unread_count > 0 {
+        let count_str = if row_data.unread_count > 999 {
+            "999+".to_string()
+        } else {
+            row_data.unread_count.to_string()
+        };
+        let (badge_bg, badge_fg) = if selected {
+            (Color::WHITE, style::color(palette.colors.chat_active))
+        } else if row_data.muted {
+            (style::color(palette.colors.badge_muted), Color::WHITE)
+        } else {
+            (style::color(palette.colors.accent), Color::WHITE)
+        };
+        bottom_line = bottom_line.push(
+            container(
+                text(count_str)
+                    .size(11)
+                    .font(style::font_bold())
+                    .color(badge_fg),
+            )
+            .padding(Padding::from([2.0, 6.0]))
+            .style(move |_| style::pill_badge(badge_bg, badge_fg)),
+        );
+    } else if row_data.pinned {
+        bottom_line = bottom_line.push(icon(Icon::Pin, 13.0, meta_color));
+    }
+
+    let details = column![top_line, bottom_line].spacing(4.0).width(Fill);
+
+    button(
+        row![avatar, details]
+            .spacing(10.0)
+            .align_y(Alignment::Center)
+            .width(Fill),
+    )
+    .on_press(Message::OpenChat(row_data.peer_id))
+    .width(Fill)
+    .height(Length::Fixed(DEFAULT_ROW_HEIGHT))
+    .padding(Padding::from([8.0, 10.0]))
+    .style(move |_, status| style::chat_row_button(&palette, selected, status))
+    .into()
+}

@@ -6,7 +6,7 @@ use tgx_core::session::unix_timestamp;
 
 use crate::i18n::MessageKey;
 
-pub const AVATAR_COLORS: [u32; 6] = [0x2563EB, 0xDC2626, 0x16A34A, 0xD97706, 0x7C3AED, 0x0891B2];
+pub const AVATAR_COLORS: [u32; 6] = [0x4A96D6, 0xD95D65, 0x52B052, 0xE28445, 0x8976D6, 0x45A8B8];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatRow {

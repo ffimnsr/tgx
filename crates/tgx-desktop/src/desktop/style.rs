@@ -1,19 +1,61 @@
-//! Maps the headless design tokens to iced colors, themes, and widget styles.
+//! Maps headless design tokens to authentic Telegram Desktop (`tdesktop`)
+//! `iced` colors, typography helpers, and widget styles.
 
+use iced::border::Radius;
+use iced::font::Weight;
 use iced::theme::Palette;
-use iced::widget::{button, container, text_input};
-use iced::{Background, Border, Color, Shadow, Theme};
+use iced::widget::{button, container, scrollable, space, text_input};
+use iced::{Background, Border, Color, Element, Fill, Font, Length, Shadow, Theme, Vector};
 
 use tgx_desktop::theme::{ResolvedTheme, ThemePalette};
+
+pub const RAIL_WIDTH: f32 = 72.0;
+pub const CHAT_LIST_WIDTH_WIDE: f32 = 320.0;
+pub const CHAT_LIST_WIDTH_MEDIUM: f32 = 280.0;
+pub const INFO_PANEL_WIDTH: f32 = 300.0;
+pub const HEADER_HEIGHT: f32 = 56.0;
+pub const DRAWER_WIDTH: f32 = 280.0;
+pub const SETTINGS_MODAL_WIDTH: f32 = 420.0;
+pub const MAX_BUBBLE_WIDTH: f32 = 460.0;
 
 pub fn color(hex: u32) -> Color {
     Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
+pub fn color_alpha(hex: u32, alpha: f32) -> Color {
+    Color::from_rgba8(
+        (hex >> 16) as u8,
+        (hex >> 8) as u8,
+        hex as u8,
+        alpha.clamp(0.0, 1.0),
+    )
+}
+
+pub fn font_semibold() -> Font {
+    Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    }
+}
+
+pub fn font_bold() -> Font {
+    Font {
+        weight: Weight::Bold,
+        ..Font::DEFAULT
+    }
+}
+
+pub fn font_medium() -> Font {
+    Font {
+        weight: Weight::Medium,
+        ..Font::DEFAULT
+    }
+}
+
 pub fn iced_theme(palette: &ThemePalette) -> Theme {
     let colors = &palette.colors;
     Theme::custom(
-        "tgx",
+        "tgx-tdesktop",
         Palette {
             background: color(colors.background),
             text: color(colors.text_primary),
@@ -29,46 +71,131 @@ pub fn default_iced_theme() -> Theme {
     iced_theme(&ThemePalette::for_theme(ResolvedTheme::Light))
 }
 
+pub fn is_dark(palette: &ThemePalette) -> bool {
+    palette.colors.surface == 0x17212B
+}
+
 pub fn root(palette: &ThemePalette) -> container::Style {
     container::Style::default()
         .background(color(palette.colors.background))
         .color(color(palette.colors.text_primary))
 }
 
-pub fn card(palette: &ThemePalette) -> container::Style {
+pub fn surface(palette: &ThemePalette) -> container::Style {
     container::Style::default()
         .background(color(palette.colors.surface))
         .color(color(palette.colors.text_primary))
-        .border(
-            Border::default()
-                .color(color(palette.colors.border))
-                .width(1.0)
-                .rounded(palette.radius_medium as f32),
-        )
 }
 
-pub fn pane(palette: &ThemePalette) -> container::Style {
+pub fn chat_canvas(palette: &ThemePalette, wallpaper: Option<&str>) -> container::Style {
+    let bg = match (is_dark(palette), wallpaper) {
+        (false, Some("sage" | "classic")) => color(0xD8E4DC),
+        (false, Some("sky" | "gradient")) => color(0xDCE8F4),
+        (false, Some("sand")) => color(0xEAE4D9),
+        (true, Some("midnight" | "gradient")) => color(0x0B121B),
+        (true, Some("slate")) => color(0x131C26),
+        _ => color(palette.colors.background),
+    };
+    container::Style::default()
+        .background(bg)
+        .color(color(palette.colors.text_primary))
+}
+
+pub fn rail(palette: &ThemePalette) -> container::Style {
+    container::Style::default()
+        .background(color(palette.colors.rail_background))
+        .color(color(palette.colors.rail_icon))
+}
+
+pub fn divider_v<'a, M: 'a>(palette: ThemePalette) -> Element<'a, M> {
+    container(space())
+        .width(Length::Fixed(1.0))
+        .height(Fill)
+        .style(move |_| container::Style::default().background(color(palette.colors.border)))
+        .into()
+}
+
+pub fn divider_h<'a, M: 'a>(palette: ThemePalette) -> Element<'a, M> {
+    container(space())
+        .width(Fill)
+        .height(Length::Fixed(1.0))
+        .style(move |_| container::Style::default().background(color(palette.colors.border)))
+        .into()
+}
+
+pub fn modal_card(palette: &ThemePalette) -> container::Style {
     container::Style::default()
         .background(color(palette.colors.surface))
         .color(color(palette.colors.text_primary))
-        .border(
-            Border::default()
-                .color(color(palette.colors.border))
-                .width(1.0)
-                .rounded(palette.radius_small as f32),
-        )
+        .border(Border::default().rounded(12.0))
+        .shadow(Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, if is_dark(palette) { 0.55 } else { 0.24 }),
+            offset: Vector::new(0.0, 8.0),
+            blur_radius: 28.0,
+        })
+}
+
+pub fn drawer_panel(palette: &ThemePalette) -> container::Style {
+    container::Style::default()
+        .background(color(palette.colors.surface))
+        .color(color(palette.colors.text_primary))
+        .shadow(Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+            offset: Vector::new(4.0, 0.0),
+            blur_radius: 20.0,
+        })
+}
+
+pub fn scrim(palette: &ThemePalette) -> container::Style {
+    let alpha = if is_dark(palette) { 0.58 } else { 0.38 };
+    container::Style::default().background(Color::from_rgba(0.0, 0.0, 0.0, alpha))
+}
+
+pub fn lightbox_scrim() -> container::Style {
+    container::Style::default().background(Color::from_rgba(0.04, 0.06, 0.09, 0.92))
 }
 
 pub fn banner(palette: &ThemePalette) -> container::Style {
     container::Style::default()
-        .background(color(palette.colors.bubble_outgoing))
+        .background(color_alpha(palette.colors.status_warning, 0.16))
         .color(color(palette.colors.text_primary))
-        .border(
-            Border::default()
-                .color(color(palette.colors.accent))
-                .width(1.0)
-                .rounded(palette.radius_small as f32),
-        )
+        .border(Border::default().color(color_alpha(palette.colors.status_warning, 0.35)))
+}
+
+pub fn pill_badge(bg: Color, fg: Color) -> container::Style {
+    container::Style::default()
+        .background(bg)
+        .color(fg)
+        .border(Border::default().rounded(10.0))
+}
+
+pub fn date_pill(palette: &ThemePalette) -> container::Style {
+    let bg = if is_dark(palette) {
+        Color::from_rgba(0.11, 0.17, 0.23, 0.82)
+    } else {
+        Color::from_rgba(0.24, 0.34, 0.42, 0.45)
+    };
+    container::Style::default()
+        .background(bg)
+        .color(Color::WHITE)
+        .border(Border::default().rounded(12.0))
+}
+
+pub fn toast_pill(palette: &ThemePalette) -> container::Style {
+    let bg = if is_dark(palette) {
+        color_alpha(0x202B36, 0.96)
+    } else {
+        color_alpha(0x1F2937, 0.92)
+    };
+    container::Style::default()
+        .background(bg)
+        .color(Color::WHITE)
+        .border(Border::default().rounded(8.0))
+        .shadow(Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.25),
+            offset: Vector::new(0.0, 4.0),
+            blur_radius: 12.0,
+        })
 }
 
 pub fn bubble(palette: &ThemePalette, outbound: bool) -> container::Style {
@@ -77,15 +204,58 @@ pub fn bubble(palette: &ThemePalette, outbound: bool) -> container::Style {
     } else {
         palette.colors.bubble_incoming
     };
+    let radius = if outbound {
+        Radius {
+            top_left: 12.0,
+            top_right: 12.0,
+            bottom_right: 4.0,
+            bottom_left: 12.0,
+        }
+    } else {
+        Radius {
+            top_left: 12.0,
+            top_right: 12.0,
+            bottom_right: 12.0,
+            bottom_left: 4.0,
+        }
+    };
     container::Style::default()
         .background(color(background))
         .color(color(palette.colors.text_primary))
-        .border(
-            Border::default()
-                .color(color(palette.colors.border))
-                .width(1.0)
-                .rounded(palette.radius_medium as f32),
+        .border(Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius,
+        })
+        .shadow(Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, if is_dark(palette) { 0.22 } else { 0.08 }),
+            offset: Vector::new(0.0, 1.0),
+            blur_radius: 2.0,
+        })
+}
+
+pub fn reply_quote(palette: &ThemePalette, outbound: bool) -> container::Style {
+    let tint = if outbound {
+        color_alpha(
+            palette.colors.accent,
+            if is_dark(palette) { 0.22 } else { 0.10 },
         )
+    } else {
+        color_alpha(
+            palette.colors.accent,
+            if is_dark(palette) { 0.16 } else { 0.09 },
+        )
+    };
+    container::Style::default()
+        .background(tint)
+        .border(Border::default().rounded(4.0))
+}
+
+pub fn avatar_circle(bg_hex: u32, size: f32) -> container::Style {
+    container::Style::default()
+        .background(color(bg_hex))
+        .color(Color::WHITE)
+        .border(Border::default().rounded(size / 2.0))
 }
 
 pub fn primary_button(palette: &ThemePalette, status: button::Status) -> button::Style {
@@ -106,7 +276,7 @@ pub fn primary_button(palette: &ThemePalette, status: button::Status) -> button:
         } else {
             color(palette.colors.text_secondary)
         },
-        border: Border::default().rounded(palette.radius_small as f32),
+        border: Border::default().rounded(8.0),
         shadow: Shadow::default(),
         snap: true,
     }
@@ -114,42 +284,271 @@ pub fn primary_button(palette: &ThemePalette, status: button::Status) -> button:
 
 pub fn secondary_button(palette: &ThemePalette, status: button::Status) -> button::Style {
     let background = match status {
-        button::Status::Hovered => color(palette.colors.surface_alt),
-        button::Status::Pressed => color(palette.colors.border),
-        button::Status::Disabled => color(palette.colors.background),
-        _ => color(palette.colors.surface),
+        button::Status::Hovered => color(palette.colors.surface_hover),
+        button::Status::Pressed => color(palette.colors.surface_alt),
+        button::Status::Disabled => color(palette.colors.surface),
+        _ => Color::TRANSPARENT,
     };
     button::Style {
         background: Some(Background::Color(background)),
         text_color: if matches!(status, button::Status::Disabled) {
             color(palette.colors.text_secondary)
         } else {
-            color(palette.colors.text_primary)
+            color(palette.colors.accent)
         },
-        border: Border::default()
-            .color(color(palette.colors.border))
-            .width(1.0)
-            .rounded(palette.radius_small as f32),
+        border: Border::default().rounded(8.0),
         shadow: Shadow::default(),
         snap: true,
     }
 }
 
-pub fn input(palette: &ThemePalette, status: text_input::Status) -> text_input::Style {
-    let border_color = match status {
-        text_input::Status::Focused { .. } => color(palette.colors.accent),
-        _ => color(palette.colors.border),
+pub fn danger_button(palette: &ThemePalette, status: button::Status) -> button::Style {
+    let base = color(palette.colors.status_error);
+    let background = match status {
+        button::Status::Hovered => base.scale_rgb(0.90),
+        button::Status::Pressed => base.scale_rgb(0.80),
+        _ => base,
     };
-    text_input::Style {
-        background: Background::Color(color(palette.colors.background)),
+    button::Style {
+        background: Some(Background::Color(background)),
+        text_color: Color::WHITE,
+        border: Border::default().rounded(8.0),
+        shadow: Shadow::default(),
+        snap: true,
+    }
+}
+
+pub fn icon_button(palette: &ThemePalette, status: button::Status) -> button::Style {
+    let background = match status {
+        button::Status::Hovered => Some(Background::Color(color(palette.colors.surface_hover))),
+        button::Status::Pressed => Some(Background::Color(color(palette.colors.surface_alt))),
+        _ => None,
+    };
+    button::Style {
+        background,
+        text_color: color(palette.colors.text_secondary),
+        border: Border::default().rounded(20.0),
+        shadow: Shadow::default(),
+        snap: true,
+    }
+}
+
+pub fn rail_button(palette: &ThemePalette, active: bool, status: button::Status) -> button::Style {
+    let background = match status {
+        button::Status::Hovered => Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.07))),
+        button::Status::Pressed => Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.12))),
+        _ if active => Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.05))),
+        _ => None,
+    };
+    button::Style {
+        background,
+        text_color: if active {
+            color(palette.colors.rail_active)
+        } else {
+            color(palette.colors.rail_icon)
+        },
+        border: Border::default(),
+        shadow: Shadow::default(),
+        snap: true,
+    }
+}
+
+pub fn chat_row_button(
+    palette: &ThemePalette,
+    selected: bool,
+    status: button::Status,
+) -> button::Style {
+    let background = if selected {
+        color(palette.colors.chat_active)
+    } else {
+        match status {
+            button::Status::Hovered => color(palette.colors.surface_hover),
+            button::Status::Pressed => color(palette.colors.surface_alt),
+            _ => color(palette.colors.surface),
+        }
+    };
+    button::Style {
+        background: Some(Background::Color(background)),
+        text_color: if selected {
+            Color::WHITE
+        } else {
+            color(palette.colors.text_primary)
+        },
+        border: Border::default(),
+        shadow: Shadow::default(),
+        snap: true,
+    }
+}
+
+pub fn list_item_button(
+    palette: &ThemePalette,
+    active: bool,
+    status: button::Status,
+) -> button::Style {
+    let background = if active {
+        color_alpha(palette.colors.accent, 0.14)
+    } else {
+        match status {
+            button::Status::Hovered => color(palette.colors.surface_hover),
+            button::Status::Pressed => color(palette.colors.surface_alt),
+            _ => Color::TRANSPARENT,
+        }
+    };
+    button::Style {
+        background: Some(Background::Color(background)),
+        text_color: color(palette.colors.text_primary),
+        border: Border::default(),
+        shadow: Shadow::default(),
+        snap: true,
+    }
+}
+
+pub fn fab_button(palette: &ThemePalette, status: button::Status) -> button::Style {
+    let base = color(palette.colors.surface);
+    let background = match status {
+        button::Status::Hovered => color(palette.colors.surface_hover),
+        button::Status::Pressed => color(palette.colors.surface_alt),
+        _ => base,
+    };
+    button::Style {
+        background: Some(Background::Color(background)),
+        text_color: color(palette.colors.text_secondary),
         border: Border::default()
-            .color(border_color)
+            .color(color(palette.colors.border))
             .width(1.0)
-            .rounded(palette.radius_small as f32),
+            .rounded(22.0),
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, if is_dark(palette) { 0.45 } else { 0.16 }),
+            offset: Vector::new(0.0, 2.0),
+            blur_radius: 8.0,
+        },
+        snap: true,
+    }
+}
+
+pub fn send_circle_button(
+    palette: &ThemePalette,
+    enabled: bool,
+    status: button::Status,
+) -> button::Style {
+    let background = if enabled {
+        match status {
+            button::Status::Hovered => {
+                Some(Background::Color(color_alpha(palette.colors.accent, 0.14)))
+            }
+            button::Status::Pressed => {
+                Some(Background::Color(color_alpha(palette.colors.accent, 0.24)))
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+    button::Style {
+        background,
+        text_color: if enabled {
+            color(palette.colors.accent)
+        } else {
+            color(palette.colors.text_secondary)
+        },
+        border: Border::default().rounded(20.0),
+        shadow: Shadow::default(),
+        snap: true,
+    }
+}
+
+pub fn search_input(palette: &ThemePalette, status: text_input::Status) -> text_input::Style {
+    let focused = matches!(status, text_input::Status::Focused { .. });
+    text_input::Style {
+        background: Background::Color(if focused {
+            color(palette.colors.surface)
+        } else {
+            color(palette.colors.surface_alt)
+        }),
+        border: Border::default()
+            .color(if focused {
+                color(palette.colors.accent)
+            } else {
+                Color::TRANSPARENT
+            })
+            .width(if focused { 1.5 } else { 0.0 })
+            .rounded(18.0),
         icon: color(palette.colors.text_secondary),
         placeholder: color(palette.colors.text_secondary),
         value: color(palette.colors.text_primary),
-        selection: color(palette.colors.accent),
+        selection: color_alpha(palette.colors.accent, 0.35),
+    }
+}
+
+pub fn composer_input(palette: &ThemePalette, _status: text_input::Status) -> text_input::Style {
+    text_input::Style {
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border::default().color(Color::TRANSPARENT).width(0.0),
+        icon: color(palette.colors.text_secondary),
+        placeholder: color(palette.colors.text_secondary),
+        value: color(palette.colors.text_primary),
+        selection: color_alpha(palette.colors.accent, 0.35),
+    }
+}
+
+pub fn input(palette: &ThemePalette, status: text_input::Status) -> text_input::Style {
+    let focused = matches!(status, text_input::Status::Focused { .. });
+    text_input::Style {
+        background: Background::Color(color(palette.colors.surface_alt)),
+        border: Border::default()
+            .color(if focused {
+                color(palette.colors.accent)
+            } else {
+                color(palette.colors.border)
+            })
+            .width(if focused { 1.5 } else { 1.0 })
+            .rounded(8.0),
+        icon: color(palette.colors.text_secondary),
+        placeholder: color(palette.colors.text_secondary),
+        value: color(palette.colors.text_primary),
+        selection: color_alpha(palette.colors.accent, 0.35),
+    }
+}
+
+pub fn thin_scrollable(palette: &ThemePalette, status: scrollable::Status) -> scrollable::Style {
+    let scroller_color = match status {
+        scrollable::Status::Active { .. } => color_alpha(palette.colors.text_secondary, 0.25),
+        scrollable::Status::Hovered { .. } => color_alpha(palette.colors.text_secondary, 0.45),
+        scrollable::Status::Dragged { .. } => color_alpha(palette.colors.text_secondary, 0.65),
+    };
+    let rail = scrollable::Rail {
+        background: None,
+        border: Border::default(),
+        scroller: scrollable::Scroller {
+            background: Background::Color(scroller_color),
+            border: Border::default().rounded(3.0),
+        },
+    };
+    scrollable::Style {
+        container: container::Style::default(),
+        vertical_rail: rail,
+        horizontal_rail: rail,
+        gap: None,
+        auto_scroll: scrollable::AutoScroll {
+            background: Background::Color(color(palette.colors.surface)),
+            border: Border::default().rounded(4.0),
+            shadow: Shadow::default(),
+            icon: color(palette.colors.text_secondary),
+        },
+    }
+}
+
+pub fn truncate_line(text: &str, max_chars: usize) -> String {
+    let first_line = text.lines().next().unwrap_or("").trim();
+    let count = first_line.chars().count();
+    if count <= max_chars {
+        first_line.to_string()
+    } else if max_chars <= 1 {
+        "…".to_string()
+    } else {
+        let mut out: String = first_line.chars().take(max_chars - 1).collect();
+        out.push('…');
+        out
     }
 }
 

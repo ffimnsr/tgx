@@ -1,11 +1,12 @@
 //! Root view dispatch and shared text helpers.
 
-use iced::widget::{container, text};
-use iced::{Element, Fill};
+use iced::widget::{column, container, text};
+use iced::{Alignment, Color, Element, Fill, Length};
 
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::{App, Screen};
 
+use super::icons::{icon, Icon};
 use super::style;
 use super::views_auth;
 use super::views_main;
@@ -28,7 +29,6 @@ pub fn view(state: &Desktop) -> Element<'_, Message> {
     container(content)
         .width(Fill)
         .height(Fill)
-        .padding(palette.spacing[4] as f32)
         .style(move |_| style::root(&palette))
         .into()
 }
@@ -36,30 +36,49 @@ pub fn view(state: &Desktop) -> Element<'_, Message> {
 fn loading_view() -> Element<'static, Message> {
     let palette =
         tgx_desktop::theme::ThemePalette::for_theme(tgx_desktop::theme::ResolvedTheme::Light);
-    let card = container(text("tgx").size(28))
-        .padding(24)
-        .style(move |_| style::card(&palette));
-    container(card)
-        .width(Fill)
-        .height(Fill)
+    let badge = container(icon(Icon::PaperPlane, 36.0, Color::WHITE))
+        .width(Length::Fixed(76.0))
+        .height(Length::Fixed(76.0))
         .center_x(Fill)
         .center_y(Fill)
-        .style(move |_| style::root(&palette))
-        .into()
+        .style(move |_| style::avatar_circle(palette.colors.accent, 76.0));
+    container(
+        column![badge, text("tgx").size(22).font(style::font_bold())]
+            .spacing(12.0)
+            .align_x(Alignment::Center),
+    )
+    .width(Fill)
+    .height(Fill)
+    .center_x(Fill)
+    .center_y(Fill)
+    .style(move |_| style::surface(&palette))
+    .into()
 }
 
 fn loading_card(app: &App) -> Element<'_, Message> {
     let palette = app.theme.palette();
-    let card = container(text(app.label(MessageKey::BootLoading)))
-        .padding(12)
-        .style(move |_| style::card(&palette));
-    container(card)
-        .width(Fill)
-        .height(Fill)
+    let badge = container(icon(Icon::PaperPlane, 36.0, Color::WHITE))
+        .width(Length::Fixed(76.0))
+        .height(Length::Fixed(76.0))
         .center_x(Fill)
         .center_y(Fill)
-        .style(move |_| style::root(&palette))
-        .into()
+        .style(move |_| style::avatar_circle(palette.colors.accent, 76.0));
+    container(
+        column![
+            badge,
+            text(app.label(MessageKey::BootLoading))
+                .size(14)
+                .color(style::color(palette.colors.text_secondary)),
+        ]
+        .spacing(14.0)
+        .align_x(Alignment::Center),
+    )
+    .width(Fill)
+    .height(Fill)
+    .center_x(Fill)
+    .center_y(Fill)
+    .style(move |_| style::surface(&palette))
+    .into()
 }
 
 pub(crate) fn key_text(app: &App, key: MessageKey, args: &[(String, String)]) -> String {
