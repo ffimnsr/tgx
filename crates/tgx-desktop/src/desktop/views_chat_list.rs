@@ -31,25 +31,39 @@ pub fn chat_list_pane<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
     }
 
     let query = app.main.chat_list.search().query();
-    let search_box = text_input(&app.label(MessageKey::MainSearchPlaceholder), query)
-        .on_input(Message::ChatSearch)
-        .padding(Padding::from([8.0, 14.0]))
-        .size(13)
-        .style(move |_, status| style::search_input(&palette, status))
-        .width(Fill);
-
-    top_row = top_row.push(search_box);
+    let mut pill_row = row![
+        icon(Icon::Search, 15.0, secondary),
+        text_input(&app.label(MessageKey::MainSearchPlaceholder), query)
+            .on_input(Message::ChatSearch)
+            .padding(Padding::from([6.0, 4.0]))
+            .size(13)
+            .style(move |_, status| style::composer_input(&palette, status))
+            .width(Fill),
+    ]
+    .spacing(6.0)
+    .align_y(Alignment::Center)
+    .width(Fill);
 
     if !query.is_empty() {
-        top_row = top_row.push(
-            button(icon(Icon::Close, 16.0, secondary))
+        pill_row = pill_row.push(
+            button(icon(Icon::Close, 14.0, secondary))
                 .on_press(Message::ClearChatSearch)
-                .padding(6.0)
+                .padding(4.0)
                 .style(move |_, status| style::icon_button(&palette, status)),
         );
-    } else {
+    }
+
+    let search_pill = container(pill_row)
+        .padding(Padding::from([0.0, 12.0]))
+        .center_y(Length::Fixed(34.0))
+        .width(Fill)
+        .style(move |_| style::search_pill(&palette));
+
+    top_row = top_row.push(search_pill);
+
+    if query.is_empty() {
         top_row = top_row.push(
-            button(icon(Icon::Refresh, 17.0, secondary))
+            button(icon(Icon::Refresh, 16.0, secondary))
                 .on_press(Message::RefreshChats)
                 .padding(7.0)
                 .style(move |_, status| style::icon_button(&palette, status)),
@@ -177,15 +191,13 @@ fn chat_row<'a>(app: &'a App, row_data: ChatRow, palette: ThemePalette) -> Eleme
         meta_color
     };
 
-    let avatar = container(
-        text(row_data.avatar_initials)
-            .size(16)
-            .font(style::font_bold())
-            .color(Color::WHITE),
-    )
-    .center_x(Length::Fixed(46.0))
-    .center_y(Length::Fixed(46.0))
-    .style(move |_| style::avatar_circle(row_data.avatar_color, 46.0));
+    let avatar = style::avatar_widget(
+        row_data.avatar_path.as_deref(),
+        row_data.avatar_initials,
+        row_data.avatar_color,
+        46.0,
+        16,
+    );
 
     let mut top_line = row![text(style::truncate_line(&row_data.title, 22))
         .size(14)

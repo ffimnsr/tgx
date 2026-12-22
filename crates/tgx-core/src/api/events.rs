@@ -166,6 +166,13 @@ pub enum Event {
     SelfUpdated {
         peer: Peer,
     },
+    PeerUpdated {
+        peer: Peer,
+    },
+    DialogPreviewUpdated {
+        peer_id: PeerId,
+        preview: String,
+    },
     SessionListUpdated {
         request_id: RequestId,
         session_ids: Vec<String>,

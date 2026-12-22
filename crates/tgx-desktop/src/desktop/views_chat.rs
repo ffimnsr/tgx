@@ -6,12 +6,12 @@ use iced::widget::{button, column, container, row, space, stack, text, text_inpu
 use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
 use tgx_core::api::ConnectionState;
-use tgx_core::model::{MediaKind, SendState};
+use tgx_core::model::{MediaKind, PeerKind, SendState};
 use tgx_desktop::composer::SendButtonState;
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::layout::LayoutMode;
 use tgx_desktop::media::format_size;
-use tgx_desktop::message_list::{MediaPhase, MessageBubble, MessageListItem};
+use tgx_desktop::message_list::{ChatStatus, MediaPhase, MessageBubble, MessageListItem};
 use tgx_desktop::theme::ThemePalette;
 use tgx_desktop::widgets::virtual_list;
 use tgx_desktop::App;
@@ -190,17 +190,28 @@ fn chat_header<'a>(
         app.main.header.avatar_color
     };
 
-    let avatar = container(
-        text(avatar_initials)
-            .size(14)
-            .font(style::font_bold())
-            .color(Color::WHITE),
-    )
-    .center_x(Length::Fixed(38.0))
-    .center_y(Length::Fixed(38.0))
-    .style(move |_| style::avatar_circle(avatar_color, 38.0));
+    let peer = app.main.chat_list.peer(peer_id);
+    let avatar_path = app
+        .main
+        .header
+        .avatar_path
+        .as_deref()
+        .or_else(|| peer.and_then(|p| p.avatar_ref.as_deref()));
 
-    let status_text = app.label(app.main.header.status_key());
+    let avatar = style::avatar_widget(avatar_path, avatar_initials, avatar_color, 38.0, 14);
+
+    let status_text = match app.main.header.status() {
+        ChatStatus::Typing => app.label(MessageKey::MainTyping),
+        ChatStatus::Online => app.label(MessageKey::MainOnline),
+        ChatStatus::Offline => "last seen recently".to_string(),
+        ChatStatus::Unknown => peer
+            .and_then(|p| p.username.as_deref().map(|u| format!("@{u}")))
+            .unwrap_or_else(|| match peer.map(|p| p.kind) {
+                Some(PeerKind::Channel) => "Channel".to_string(),
+                Some(PeerKind::Group) => "Group".to_string(),
+                _ => "last seen recently".to_string(),
+            }),
+    };
     let status_color = if app.main.header.typing || app.main.header.online == Some(true) {
         accent
     } else {
@@ -355,8 +366,24 @@ fn message_item<'a>(
                 .padding(Padding::from([6.0, 16.0]))
                 .into()
         }
-        Some(MessageListItem::Message(bubble)) => bubble_row(bubble, app, palette),
-        Some(MessageListItem::Album { bubbles, .. }) => album_row(bubbles, app, palette),
+        Some(MessageListItem::Message(bubble)) => {
+            let show_sender = app
+                .main
+                .chat_pane
+                .peer_id
+                .and_then(|id| app.main.chat_list.peer(id))
+                .is_some_and(|peer| peer.kind == PeerKind::Group);
+            bubble_row(bubble, app, palette, show_sender)
+        }
+        Some(MessageListItem::Album { bubbles, .. }) => {
+            let show_sender = app
+                .main
+                .chat_pane
+                .peer_id
+                .and_then(|id| app.main.chat_list.peer(id))
+                .is_some_and(|peer| peer.kind == PeerKind::Group);
+            album_row(bubbles, app, palette, show_sender)
+        }
         None => space().into(),
     }
 }
@@ -365,6 +392,7 @@ fn album_row<'a>(
     bubbles: &'a [MessageBubble],
     app: &'a App,
     palette: ThemePalette,
+    show_sender: bool,
 ) -> Element<'a, Message> {
     let Some(first) = bubbles.first() else {
         return space().into();
@@ -417,7 +445,7 @@ fn album_row<'a>(
         .unwrap_or_default();
 
     let mut inner = Column::new().spacing(6.0);
-    if !outbound {
+    if !outbound && show_sender {
         inner = inner.push(
             text(first.header.sender_name.clone())
                 .size(13)
@@ -429,7 +457,11 @@ fn album_row<'a>(
     if !caption.is_empty() {
         inner = inner.push(text(caption).size(14));
     }
-    inner = inner.push(bubble_footer(first, app, palette));
+    inner = inner.push(
+        container(bubble_footer(first, app, palette))
+            .width(Length::Shrink)
+            .align_right(Length::Shrink),
+    );
 
     align_bubble(
         container(inner)
@@ -439,6 +471,7 @@ fn album_row<'a>(
             .into(),
         first,
         outbound,
+        show_sender,
     )
 }
 
@@ -446,6 +479,7 @@ fn bubble_row<'a>(
     bubble: &'a MessageBubble,
     app: &'a App,
     palette: ThemePalette,
+    show_sender: bool,
 ) -> Element<'a, Message> {
     let outbound = bubble.header.outbound;
     let accent = style::color(palette.colors.accent);
@@ -453,7 +487,7 @@ fn bubble_row<'a>(
 
     let mut col = Column::new().spacing(4.0);
 
-    if !outbound {
+    if !outbound && show_sender {
         col = col.push(
             text(bubble.header.sender_name.clone())
                 .size(13)
@@ -511,49 +545,64 @@ fn bubble_row<'a>(
     }
 
     let body = bubble.rich_text.plain_text();
-    if !body.is_empty() {
-        col = col.push(text(body).size(palette.font_body as f32));
-    }
+    let inline_compact = !body.is_empty()
+        && body.chars().count() <= 40
+        && !body.contains('\n')
+        && bubble.media.is_none()
+        && bubble.send_error.is_none();
 
-    if let Some(error) = &bubble.send_error {
+    if inline_compact {
         col = col.push(
-            text(error.clone())
-                .size(11)
-                .color(style::color(palette.colors.status_error)),
+            row![
+                text(body).size(palette.font_body as f32),
+                bubble_footer(bubble, app, palette),
+            ]
+            .spacing(10.0)
+            .align_y(Alignment::End),
         );
+    } else {
+        if !body.is_empty() {
+            col = col.push(text(body).size(palette.font_body as f32));
+        }
+        if let Some(error) = &bubble.send_error {
+            col = col.push(
+                text(error.clone())
+                    .size(11)
+                    .color(style::color(palette.colors.status_error)),
+            );
+        }
+        col = col.push(bubble_footer(bubble, app, palette));
     }
-
-    col = col.push(bubble_footer(bubble, app, palette));
 
     let bubble_card = container(col)
-        .padding(Padding::from([8.0, 12.0]))
+        .padding(Padding::from([7.0, 11.0]))
         .max_width(style::MAX_BUBBLE_WIDTH)
         .style(move |_| style::bubble(&palette, outbound));
 
-    align_bubble(bubble_card.into(), bubble, outbound)
+    align_bubble(bubble_card.into(), bubble, outbound, show_sender)
 }
 
 fn align_bubble<'a>(
     card: Element<'a, Message>,
     bubble: &'a MessageBubble,
     outbound: bool,
+    show_sender: bool,
 ) -> Element<'a, Message> {
     let row_content = if outbound {
         row![space().width(Fill), card].align_y(Alignment::End)
-    } else {
-        let avatar = container(
-            text(bubble.header.avatar_initials.clone())
-                .size(12)
-                .font(style::font_bold())
-                .color(Color::WHITE),
-        )
-        .center_x(Length::Fixed(32.0))
-        .center_y(Length::Fixed(32.0))
-        .style(move |_| style::avatar_circle(bubble.header.avatar_color, 32.0));
-
+    } else if show_sender {
+        let avatar = style::avatar_widget(
+            bubble.header.avatar_path.as_deref(),
+            bubble.header.avatar_initials.clone(),
+            bubble.header.avatar_color,
+            32.0,
+            12,
+        );
         row![avatar, card, space().width(Fill)]
             .spacing(8.0)
             .align_y(Alignment::End)
+    } else {
+        row![card, space().width(Fill)].align_y(Alignment::End)
     };
 
     container(row_content)
@@ -569,17 +618,18 @@ fn bubble_footer<'a>(
 ) -> Element<'a, Message> {
     let outbound = bubble.header.outbound;
     let meta_color = if outbound && style::is_dark(&palette) {
-        Color::from_rgba(1.0, 1.0, 1.0, 0.72)
+        Color::from_rgba(1.0, 1.0, 1.0, 0.68)
     } else if outbound {
         style::color(0x5B8C5A)
     } else {
         style::color(palette.colors.text_secondary)
     };
+    let reply_tint = Color {
+        a: 0.42,
+        ..meta_color
+    };
 
-    let mut meta = Row::new()
-        .spacing(4.0)
-        .align_y(Alignment::Center)
-        .push(space().width(Fill));
+    let mut meta = Row::new().spacing(4.0).align_y(Alignment::Center);
 
     if bubble.header.edited {
         meta = meta.push(text("edited").size(10).color(meta_color));
@@ -605,7 +655,7 @@ fn bubble_footer<'a>(
     }
 
     meta.push(
-        button(icon(Icon::Reply, 12.0, meta_color))
+        button(icon(Icon::Reply, 11.0, reply_tint))
             .on_press(Message::ReplyTo(bubble.message_id))
             .padding(2.0)
             .style(move |_, status| style::icon_button(&palette, status)),

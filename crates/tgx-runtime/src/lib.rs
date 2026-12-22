@@ -11,8 +11,10 @@
 
 pub mod accounts;
 pub mod actor;
+mod avatars;
 pub mod backend;
 pub mod channel;
+mod convert;
 pub mod fake;
 pub mod grammers_backend;
 mod state;

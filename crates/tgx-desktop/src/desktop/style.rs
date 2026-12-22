@@ -4,8 +4,10 @@
 use iced::border::Radius;
 use iced::font::Weight;
 use iced::theme::Palette;
-use iced::widget::{button, container, scrollable, space, text_input};
-use iced::{Background, Border, Color, Element, Fill, Font, Length, Shadow, Theme, Vector};
+use iced::widget::{button, container, image, scrollable, space, text, text_input};
+use iced::{
+    Background, Border, Color, ContentFit, Element, Fill, Font, Length, Shadow, Theme, Vector,
+};
 
 use tgx_desktop::theme::{ResolvedTheme, ThemePalette};
 
@@ -258,6 +260,43 @@ pub fn avatar_circle(bg_hex: u32, size: f32) -> container::Style {
         .border(Border::default().rounded(size / 2.0))
 }
 
+/// Circular peer avatar: renders cached photo with GPU border-radius clipping
+/// when present on disk, falling back cleanly to deterministic initials.
+pub fn avatar_widget<'a, M: 'a>(
+    avatar_path: Option<&str>,
+    initials: String,
+    bg_hex: u32,
+    size: f32,
+    font_size: u32,
+) -> Element<'a, M> {
+    if let Some(path) = avatar_path {
+        if !path.is_empty() && std::path::Path::new(path).is_file() {
+            return image(image::Handle::from_path(path))
+                .width(Length::Fixed(size))
+                .height(Length::Fixed(size))
+                .content_fit(ContentFit::Cover)
+                .border_radius(size / 2.0)
+                .into();
+        }
+    }
+    container(
+        text(initials)
+            .size(font_size)
+            .font(font_bold())
+            .color(Color::WHITE),
+    )
+    .center_x(Length::Fixed(size))
+    .center_y(Length::Fixed(size))
+    .style(move |_| avatar_circle(bg_hex, size))
+    .into()
+}
+
+pub fn search_pill(palette: &ThemePalette) -> container::Style {
+    container::Style::default()
+        .background(color(palette.colors.surface_alt))
+        .border(Border::default().rounded(17.0))
+}
+
 pub fn primary_button(palette: &ThemePalette, status: button::Status) -> button::Style {
     let enabled = !matches!(status, button::Status::Disabled);
     let background = if enabled {
@@ -454,29 +493,6 @@ pub fn send_circle_button(
         border: Border::default().rounded(20.0),
         shadow: Shadow::default(),
         snap: true,
-    }
-}
-
-pub fn search_input(palette: &ThemePalette, status: text_input::Status) -> text_input::Style {
-    let focused = matches!(status, text_input::Status::Focused { .. });
-    text_input::Style {
-        background: Background::Color(if focused {
-            color(palette.colors.surface)
-        } else {
-            color(palette.colors.surface_alt)
-        }),
-        border: Border::default()
-            .color(if focused {
-                color(palette.colors.accent)
-            } else {
-                Color::TRANSPARENT
-            })
-            .width(if focused { 1.5 } else { 0.0 })
-            .rounded(18.0),
-        icon: color(palette.colors.text_secondary),
-        placeholder: color(palette.colors.text_secondary),
-        value: color(palette.colors.text_primary),
-        selection: color_alpha(palette.colors.accent, 0.35),
     }
 }
 

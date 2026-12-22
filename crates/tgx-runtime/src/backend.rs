@@ -80,6 +80,11 @@ pub enum BackendUpdate {
         seconds: u64,
     },
     SessionRevoked(ApiError),
+    PeerUpdated(Peer),
+    DialogPreview {
+        peer_id: PeerId,
+        preview: String,
+    },
     /// Reaction updates are accepted but deliberately do not mutate messages in
     /// the MVP model.
     ReactionsIgnored {

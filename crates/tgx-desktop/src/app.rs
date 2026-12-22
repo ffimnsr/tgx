@@ -176,6 +176,7 @@ pub struct App {
     pub sessions: Vec<String>,
     pub pending_session_termination: Option<String>,
     pub passcode_entry: PasscodeEntryState,
+    pub self_peer: Option<tgx_core::model::Peer>,
     pub pending_external_link: Option<String>,
     pub deep_link_notice: Option<MessageKey>,
 }
@@ -253,6 +254,7 @@ impl App {
             sessions: Vec::new(),
             pending_session_termination: None,
             passcode_entry: PasscodeEntryState::default(),
+            self_peer: None,
             pending_external_link: None,
             deep_link_notice: None,
         }
@@ -618,10 +620,22 @@ impl App {
                 self.sessions = session_ids;
             }
             Event::SelfUpdated { peer } => {
+                self.self_peer = Some(peer.clone());
+                self.main.chat_pane.set_self_peer_id(peer.id);
+                self.main.chat_list.set_peers(vec![peer.clone()]);
                 if self.profile.saving || self.profile.is_dirty() {
                     self.profile.mark_saved(Some(&peer));
                 } else {
                     self.profile_from_peer(&peer);
+                }
+            }
+            Event::PeerUpdated { peer } => {
+                if self
+                    .self_peer
+                    .as_ref()
+                    .is_some_and(|existing| existing.id == peer.id)
+                {
+                    self.self_peer = Some(peer);
                 }
             }
             Event::MessageUpserted { message } if self.screen == Screen::Main => {

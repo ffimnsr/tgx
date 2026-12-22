@@ -33,6 +33,7 @@ pub struct ChatHeaderState {
     pub title: String,
     pub avatar_initials: String,
     pub avatar_color: u32,
+    pub avatar_path: Option<String>,
     pub online: Option<bool>,
     pub muted: bool,
     pub typing: bool,
@@ -56,6 +57,7 @@ impl ChatHeaderState {
         self.title = title.clone();
         self.avatar_initials = avatar_initials(&title);
         self.avatar_color = avatar_color(peer_id);
+        self.avatar_path = peer.and_then(|peer| peer.avatar_ref.clone());
         self.muted = dialog.is_some_and(is_muted);
         self.unread_count = dialog.map(|dialog| dialog.unread_count).unwrap_or(0);
         if !same_peer {
@@ -70,13 +72,18 @@ impl ChatHeaderState {
         if self.peer_id != Some(peer.id) {
             return false;
         }
+        let mut changed = false;
         let title = peer.display_name.trim();
-        if title.is_empty() || title == self.title {
-            return false;
+        if !title.is_empty() && title != self.title {
+            self.title = title.to_string();
+            self.avatar_initials = avatar_initials(&self.title);
+            changed = true;
         }
-        self.title = title.to_string();
-        self.avatar_initials = avatar_initials(&self.title);
-        true
+        if peer.avatar_ref.is_some() && self.avatar_path != peer.avatar_ref {
+            self.avatar_path = peer.avatar_ref.clone();
+            changed = true;
+        }
+        changed
     }
 
     pub fn update_dialog(&mut self, dialog: &Dialog) -> bool {
@@ -121,6 +128,7 @@ impl ChatHeaderState {
                 }
                 changed
             }
+            Event::PeerUpdated { peer } => self.update_peer(peer),
             Event::PresenceChanged { peer_id, online } => {
                 if self.peer_id != Some(*peer_id) {
                     return false;

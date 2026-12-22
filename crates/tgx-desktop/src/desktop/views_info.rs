@@ -4,12 +4,12 @@
 use iced::widget::{button, column, container, row, scrollable, space, text, Column};
 use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
-use tgx_core::model::MediaKind;
+use tgx_core::model::{MediaKind, PeerKind};
 use tgx_desktop::chat_list::{avatar_color, avatar_initials};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::layout::InfoPanelPlacement;
 use tgx_desktop::media::format_size;
-use tgx_desktop::message_list::MessageListItem;
+use tgx_desktop::message_list::{ChatStatus, MessageListItem};
 use tgx_desktop::theme::ThemePalette;
 use tgx_desktop::App;
 
@@ -59,17 +59,24 @@ pub fn info_panel<'a>(
             });
         let initials = avatar_initials(&title);
         let bg_hex = avatar_color(peer_id);
-        let status = app.label(app.main.header.status_key());
+        let avatar_path = app
+            .main
+            .header
+            .avatar_path
+            .as_deref()
+            .or_else(|| peer.and_then(|p| p.avatar_ref.as_deref()));
+        let status = match app.main.header.status() {
+            ChatStatus::Typing => app.label(MessageKey::MainTyping),
+            ChatStatus::Online => app.label(MessageKey::MainOnline),
+            ChatStatus::Offline => "last seen recently".to_string(),
+            ChatStatus::Unknown => match peer.map(|p| p.kind) {
+                Some(PeerKind::Channel) => "Channel".to_string(),
+                Some(PeerKind::Group) => "Group".to_string(),
+                _ => "last seen recently".to_string(),
+            },
+        };
 
-        let avatar = container(
-            text(initials)
-                .size(26)
-                .font(style::font_bold())
-                .color(Color::WHITE),
-        )
-        .center_x(Length::Fixed(76.0))
-        .center_y(Length::Fixed(76.0))
-        .style(move |_| style::avatar_circle(bg_hex, 76.0));
+        let avatar = style::avatar_widget(avatar_path, initials, bg_hex, 76.0, 26);
 
         let profile_card = container(
             column![

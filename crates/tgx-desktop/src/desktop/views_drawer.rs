@@ -21,19 +21,28 @@ pub fn drawer_overlay<'a>(
 ) -> Element<'a, Message> {
     let dark = style::is_dark(&palette);
     let account_label = app
-        .view_model()
-        .account_label
+        .self_peer
+        .as_ref()
+        .map(|p| p.display_name.clone())
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| app.view_model().account_label)
         .unwrap_or_else(|| app.label(MessageKey::AppTitle));
+    let self_avatar = app.self_peer.as_ref().and_then(|p| p.avatar_ref.as_deref());
     let initials = avatar_initials(&account_label);
     let avatar_bg = palette.colors.accent;
     let secondary = style::color(palette.colors.text_secondary);
     let primary = style::color(palette.colors.text_primary);
 
     let active_phone = app
-        .account_rows()
-        .into_iter()
-        .find(|row| row.active)
-        .and_then(|row| row.phone_masked)
+        .self_peer
+        .as_ref()
+        .and_then(|p| p.username.as_deref().map(|u| format!("@{u}")))
+        .or_else(|| {
+            app.account_rows()
+                .into_iter()
+                .find(|row| row.active)
+                .and_then(|row| row.phone_masked)
+        })
         .unwrap_or_else(|| {
             if app.runtime.is_some() {
                 app.label(MessageKey::MainOnline)
@@ -42,15 +51,7 @@ pub fn drawer_overlay<'a>(
             }
         });
 
-    let avatar = container(
-        text(initials)
-            .size(18)
-            .font(style::font_bold())
-            .color(Color::WHITE),
-    )
-    .center_x(Length::Fixed(52.0))
-    .center_y(Length::Fixed(52.0))
-    .style(move |_| style::avatar_circle(avatar_bg, 52.0));
+    let avatar = style::avatar_widget(self_avatar, initials, avatar_bg, 52.0, 18);
 
     let chevron = if state.drawer_accounts_open() {
         Icon::ChevronUp

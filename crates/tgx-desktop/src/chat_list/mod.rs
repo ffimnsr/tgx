@@ -378,6 +378,21 @@ impl ChatListState {
                 query,
                 messages,
             } => self.on_search_results(*request_id, query, messages),
+            Event::PeerUpdated { peer } => {
+                self.peers.insert(peer.id, peer.clone());
+                true
+            }
+            Event::DialogPreviewUpdated { peer_id, preview } => {
+                let changed = self
+                    .previews
+                    .get(peer_id)
+                    .map(|existing| existing != preview)
+                    .unwrap_or(true);
+                if changed {
+                    self.previews.insert(*peer_id, preview.clone());
+                }
+                changed
+            }
             _ => false,
         }
     }
@@ -797,5 +812,21 @@ mod tests {
         assert!(row.pinned);
         assert!(row.muted);
         assert!(row.typing);
+    }
+
+    #[test]
+    fn peer_updated_and_dialog_preview_events_refresh_row() {
+        let mut list = ChatListState::new();
+        list.apply_dialogs(vec![dialog(10, 0, 100)], vec![peer(10, "Ada")]);
+        let mut updated_peer = peer(10, "Ada");
+        updated_peer.avatar_ref = Some("/tmp/peer_10_1.jpg".to_string());
+        assert!(list.apply_event(&Event::PeerUpdated { peer: updated_peer }));
+        assert!(list.apply_event(&Event::DialogPreviewUpdated {
+            peer_id: PeerId(10),
+            preview: "Hello from Telegram".to_string(),
+        }));
+        let row = list.row(PeerId(10)).unwrap();
+        assert_eq!(row.avatar_path.as_deref(), Some("/tmp/peer_10_1.jpg"));
+        assert_eq!(row.last_message, "Hello from Telegram");
     }
 }

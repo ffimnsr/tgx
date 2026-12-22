@@ -133,6 +133,22 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 })
                 .await;
             }
+            BackendUpdate::PeerUpdated(peer) => {
+                self.state.peers.insert(peer.id, peer.clone());
+                self.persist_peer(&peer).await;
+                self.emit(Event::PeerUpdated { peer }).await;
+            }
+            BackendUpdate::DialogPreview { peer_id, preview } => {
+                if let Some(dialog) = self.state.dialogs.get(&peer_id).cloned() {
+                    if let Some(store) = &self.store {
+                        let mut record = dialog_record(&dialog);
+                        record.last_message_preview = Some(preview.clone());
+                        let _ = store.upsert_dialog(record).await;
+                    }
+                }
+                self.emit(Event::DialogPreviewUpdated { peer_id, preview })
+                    .await;
+            }
             BackendUpdate::ReactionsIgnored { .. } => {}
         }
     }

@@ -129,25 +129,27 @@ fn settings_home_body<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
     let accent = style::color(palette.colors.accent);
 
     let account_label = app
-        .view_model()
-        .account_label
+        .self_peer
+        .as_ref()
+        .map(|p| p.display_name.clone())
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| app.view_model().account_label)
         .unwrap_or_else(|| app.label(MessageKey::AppTitle));
+    let self_avatar = app.self_peer.as_ref().and_then(|p| p.avatar_ref.as_deref());
     let initials = avatar_initials(&account_label);
-    let status = if app.runtime.is_some() {
-        app.label(MessageKey::MainOnline)
-    } else {
-        app.label(MessageKey::MainOffline)
-    };
+    let status = app
+        .self_peer
+        .as_ref()
+        .and_then(|p| p.username.as_deref().map(|u| format!("@{u}")))
+        .unwrap_or_else(|| {
+            if app.runtime.is_some() {
+                app.label(MessageKey::MainOnline)
+            } else {
+                app.label(MessageKey::MainOffline)
+            }
+        });
 
-    let avatar = container(
-        text(initials)
-            .size(20)
-            .font(style::font_bold())
-            .color(Color::WHITE),
-    )
-    .center_x(Length::Fixed(54.0))
-    .center_y(Length::Fixed(54.0))
-    .style(move |_| style::avatar_circle(palette.colors.accent, 54.0));
+    let avatar = style::avatar_widget(self_avatar, initials, palette.colors.accent, 54.0, 20);
 
     let profile_header = container(
         row![

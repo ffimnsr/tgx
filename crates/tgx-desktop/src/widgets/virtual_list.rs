@@ -44,6 +44,12 @@ pub fn view<'a, Message: 'a>(
         .id(id())
         .width(Length::Fill)
         .height(Length::Fill)
+        .direction(scrollable::Direction::Vertical(
+            scrollable::Scrollbar::new()
+                .width(6)
+                .scroller_width(6)
+                .margin(2),
+        ))
         .on_scroll(move |viewport| on_scroll(viewport.absolute_offset().y))
         .into()
 }

@@ -1,0 +1,262 @@
+//! Conversions from `grammers-client` types to protocol-independent `tgx-core` models.
+
+use grammers_client::media::Media as GrammersMedia;
+use grammers_client::peer::{Peer as GrammersPeer, User as GrammersUser};
+use grammers_client::update::Update as GrammersUpdate;
+use grammers_session::types::{PeerId as SessionPeerId, PeerKind as SessionPeerKind};
+
+use tgx_core::model::{
+    AccountId, Dialog, FolderId, Media, MediaId, MediaKind, Message, MessageEntity, MessageId,
+    Peer, PeerId, PeerKind,
+};
+
+use crate::backend::BackendUpdate;
+
+pub(crate) fn session_peer_bare(id: SessionPeerId) -> i64 {
+    if id.kind() == SessionPeerKind::UserSelf {
+        id.bot_api_dialog_id()
+    } else {
+        id.bare_id()
+    }
+}
+
+pub(crate) fn convert_user(user: &GrammersUser) -> Peer {
+    let id = user.id();
+    let mut display_name = user.first_name().unwrap_or_default().to_string();
+    if let Some(last) = user.last_name() {
+        if !display_name.is_empty() {
+            display_name.push(' ');
+        }
+        display_name.push_str(last);
+    }
+    Peer {
+        id: PeerId(session_peer_bare(id)),
+        kind: PeerKind::User,
+        username: user.username().map(str::to_string),
+        display_name,
+        phone: user.phone().map(str::to_string),
+        avatar_ref: None,
+    }
+}
+
+pub(crate) fn account_id_from_user(user: &GrammersUser) -> AccountId {
+    AccountId(session_peer_bare(user.id()).to_string())
+}
+
+pub(crate) fn convert_peer(peer: &GrammersPeer) -> Peer {
+    let id = peer.id();
+    let kind = match id.kind() {
+        SessionPeerKind::User | SessionPeerKind::UserSelf => PeerKind::User,
+        SessionPeerKind::Chat => PeerKind::Group,
+        SessionPeerKind::Channel => PeerKind::Channel,
+    };
+    let phone = match peer {
+        GrammersPeer::User(user) => user.phone().map(str::to_string),
+        _ => None,
+    };
+    Peer {
+        id: PeerId(session_peer_bare(id)),
+        kind,
+        username: peer.username().map(str::to_string),
+        display_name: peer.name().unwrap_or_default().to_string(),
+        phone,
+        avatar_ref: None,
+    }
+}
+
+pub(crate) fn convert_dialog(dialog: &grammers_client::peer::Dialog) -> Dialog {
+    let peer = convert_peer(dialog.peer());
+    let last_message = dialog.last_message.as_ref().map(convert_message);
+    let (folder_id, pinned, unread_count, read_inbox_max_id, read_outbox_max_id, mute_until) =
+        match &dialog.raw {
+            grammers_client::tl::enums::Dialog::Dialog(raw) => {
+                let mute_until = match &raw.notify_settings {
+                    grammers_client::tl::enums::PeerNotifySettings::Settings(settings) => {
+                        settings.mute_until.map(i64::from)
+                    }
+                };
+                (
+                    raw.folder_id.map(FolderId),
+                    raw.pinned,
+                    raw.unread_count.max(0) as u32,
+                    raw.read_inbox_max_id,
+                    raw.read_outbox_max_id,
+                    mute_until,
+                )
+            }
+            grammers_client::tl::enums::Dialog::Folder(raw) => (
+                None,
+                raw.pinned,
+                (raw.unread_muted_messages_count + raw.unread_unmuted_messages_count).max(0) as u32,
+                raw.top_message,
+                raw.top_message,
+                None,
+            ),
+        };
+    let last_message_id = last_message.as_ref().map(|message| message.id);
+    let last_message_date = last_message.as_ref().map(|message| message.date);
+    Dialog {
+        peer_id: peer.id,
+        folder_id,
+        pinned,
+        unread_count,
+        read_inbox_max_id,
+        read_outbox_max_id,
+        last_message_id,
+        last_message_date,
+        mute_until,
+        sort_key: last_message_date.unwrap_or_default(),
+    }
+}
+
+pub(crate) fn dialog_preview(dialog: &grammers_client::peer::Dialog) -> Option<String> {
+    let message = dialog.last_message.as_ref()?;
+    let text = message.text().trim();
+    if !text.is_empty() {
+        return Some(text.lines().next().unwrap_or(text).to_string());
+    }
+    if let Some(media) = message.media() {
+        let label = match media {
+            GrammersMedia::Photo(_) => "Photo",
+            GrammersMedia::Document(_) => "Document",
+            GrammersMedia::Sticker(_) => "Sticker",
+            GrammersMedia::Contact(_) => "Contact",
+            GrammersMedia::Poll(_) => "Poll",
+            GrammersMedia::Geo(_) | GrammersMedia::GeoLive(_) => "Location",
+            GrammersMedia::Venue(_) => "Venue",
+            GrammersMedia::Dice(_) => "Dice",
+            GrammersMedia::WebPage(_) => "Link",
+            _ => "Media",
+        };
+        return Some(label.to_string());
+    }
+    message.action().map(|_| "Service message".to_string())
+}
+
+pub(crate) fn convert_message(message: &grammers_client::message::Message) -> Message {
+    let peer_id = PeerId(session_peer_bare(message.peer_id()));
+    let sender_id = message.sender_id().map(|id| PeerId(session_peer_bare(id)));
+    let media = message.media().as_ref().and_then(convert_media);
+    let entities = message
+        .fmt_entities()
+        .map(|entities| {
+            entities
+                .iter()
+                .filter_map(convert_entity)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Message {
+        id: MessageId(message.id()),
+        peer_id,
+        sender_id,
+        date: message.date().timestamp(),
+        edit_date: message.edit_date().map(|date| date.timestamp()),
+        text: message.text().to_string(),
+        entities,
+        media,
+        reply_to_message_id: message.reply_to_message_id().map(MessageId),
+        grouped_id: message.grouped_id(),
+        forward_from: None,
+        outbound: message.outgoing(),
+        service: message.action().map(|action| format!("{:?}", action)),
+        send_state: tgx_core::model::SendState::Sent,
+        local_id: None,
+    }
+}
+
+fn convert_entity(entity: &grammers_client::tl::enums::MessageEntity) -> Option<MessageEntity> {
+    use grammers_client::tl::enums::MessageEntity as Entity;
+    let (kind, offset, length, url) = match entity {
+        Entity::Bold(value) => ("bold", value.offset, value.length, None),
+        Entity::Italic(value) => ("italic", value.offset, value.length, None),
+        Entity::Underline(value) => ("underline", value.offset, value.length, None),
+        Entity::Strike(value) => ("strike", value.offset, value.length, None),
+        Entity::Code(value) => ("code", value.offset, value.length, None),
+        Entity::Pre(value) => ("pre", value.offset, value.length, None),
+        Entity::TextUrl(value) => (
+            "text_url",
+            value.offset,
+            value.length,
+            Some(value.url.clone()),
+        ),
+        Entity::Url(value) => ("url", value.offset, value.length, None),
+        Entity::Mention(value) => ("mention", value.offset, value.length, None),
+        Entity::Hashtag(value) => ("hashtag", value.offset, value.length, None),
+        Entity::Spoiler(value) => ("spoiler", value.offset, value.length, None),
+        _ => return None,
+    };
+    Some(MessageEntity {
+        kind: kind.to_string(),
+        offset: offset.max(0) as u32,
+        length: length.max(0) as u32,
+        url,
+    })
+}
+
+fn convert_media(media: &GrammersMedia) -> Option<Media> {
+    let kind = match media {
+        GrammersMedia::Photo(_) => MediaKind::Photo,
+        GrammersMedia::Document(_) => MediaKind::Document,
+        GrammersMedia::Sticker(_) => MediaKind::Sticker,
+        GrammersMedia::Contact(_) => MediaKind::Document,
+        GrammersMedia::Poll(_) => MediaKind::Document,
+        GrammersMedia::Geo(_) => MediaKind::Document,
+        GrammersMedia::Dice(_) => MediaKind::Document,
+        GrammersMedia::Venue(_) => MediaKind::Document,
+        GrammersMedia::GeoLive(_) => MediaKind::Document,
+        GrammersMedia::WebPage(_) => MediaKind::Document,
+        _ => MediaKind::Unknown,
+    };
+    Some(Media {
+        id: MediaId("grammers".to_string()),
+        kind,
+        mime_type: None,
+        size: None,
+        file_name: None,
+        width: None,
+        height: None,
+        duration: None,
+        downloadable: !matches!(kind, MediaKind::Unknown),
+    })
+}
+
+pub(crate) fn convert_update(update: GrammersUpdate) -> Option<BackendUpdate> {
+    match update {
+        GrammersUpdate::NewMessage(message) => {
+            Some(BackendUpdate::MessageUpsert(convert_message(&message)))
+        }
+        GrammersUpdate::MessageEdited(message) => {
+            Some(BackendUpdate::MessageEdited(convert_message(&message)))
+        }
+        GrammersUpdate::MessageDeleted(deletion) => {
+            let channel_id = deletion.channel_id();
+            let peer_id = PeerId(channel_id.unwrap_or(0));
+            let first = deletion.messages().first().copied();
+            first.map(|message_id| BackendUpdate::MessageDeleted {
+                peer_id,
+                message_id: MessageId(message_id),
+            })
+        }
+        GrammersUpdate::Raw(raw) => match raw.raw {
+            grammers_client::tl::enums::Update::ReadHistoryInbox(update) => {
+                Some(BackendUpdate::ReadInbox {
+                    peer_id: PeerId(session_peer_bare(SessionPeerId::from(update.peer))),
+                    max_message_id: MessageId(update.max_id),
+                })
+            }
+            grammers_client::tl::enums::Update::UserTyping(update) => {
+                let typing = !matches!(
+                    update.action,
+                    grammers_client::tl::enums::SendMessageAction::SendMessageCancelAction
+                );
+                Some(BackendUpdate::Typing {
+                    peer_id: PeerId(update.user_id),
+                    typing,
+                })
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
