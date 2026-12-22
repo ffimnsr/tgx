@@ -233,6 +233,17 @@ impl App {
                 .await
                 .map_err(|_| MessageKey::MainErrorTitle)?;
         }
+        let self_peer_id = self
+            .self_peer
+            .as_ref()
+            .map(|peer| peer.id)
+            .or(self.main.chat_pane.self_peer_id)
+            .or_else(|| {
+                self.active_account
+                    .as_ref()
+                    .and_then(|id| id.0.parse::<i64>().ok())
+                    .map(PeerId)
+            });
         self.main.open_chat(peer_id);
         if let Some(store) = self.store.clone() {
             if let Ok(records) = store
@@ -244,7 +255,10 @@ impl App {
                 )
                 .await
             {
-                let messages: Vec<Message> = records.into_iter().map(message_from_record).collect();
+                let messages: Vec<Message> = records
+                    .into_iter()
+                    .map(|record| message_from_record(record, self_peer_id))
+                    .collect();
                 self.main.apply_cached_history(peer_id, messages);
             }
         }
@@ -828,13 +842,16 @@ fn folder_from_record(record: FolderRecord) -> Folder {
     }
 }
 
-fn message_from_record(record: MessageRecord) -> Message {
+fn message_from_record(record: MessageRecord, self_peer_id: Option<PeerId>) -> Message {
     let entities: Vec<MessageEntity> =
         serde_json::from_str(&record.entities_json).unwrap_or_default();
     let media: Option<Media> = record
         .media_json
         .as_deref()
         .and_then(|raw| serde_json::from_str(raw).ok());
+    let outbound = record.outbound
+        || record.sender_id == Some(0)
+        || (self_peer_id.is_some() && record.sender_id.map(PeerId) == self_peer_id);
     Message {
         id: MessageId(record.message_id as i32),
         peer_id: PeerId(record.peer_id),
@@ -850,7 +867,7 @@ fn message_from_record(record: MessageRecord) -> Message {
             .forward_json
             .as_deref()
             .and_then(|raw| serde_json::from_str(raw).ok()),
-        outbound: false,
+        outbound,
         service: None,
         send_state: SendState::Sent,
         local_id: None,
@@ -900,21 +917,46 @@ mod tests {
         assert_eq!(folder.id, FolderId(2));
         assert_eq!(folder.rules.len(), 1);
 
-        let message = message_from_record(MessageRecord {
-            peer_id: 7,
-            message_id: 99,
-            sender_id: Some(7),
-            date: 100,
-            edited_at: None,
-            text: "hello".into(),
-            entities_json: "[]".into(),
-            media_json: None,
-            reply_to_message_id: None,
-            forward_json: None,
-            dedupe_key: None,
-            deleted: false,
-        });
+        let message = message_from_record(
+            MessageRecord {
+                peer_id: 7,
+                message_id: 99,
+                sender_id: Some(7),
+                date: 100,
+                edited_at: None,
+                text: "hello".into(),
+                entities_json: "[]".into(),
+                media_json: None,
+                reply_to_message_id: None,
+                forward_json: None,
+                dedupe_key: None,
+                outbound: false,
+                deleted: false,
+            },
+            Some(PeerId(1)),
+        );
         assert_eq!(message.id, MessageId(99));
+        assert!(!message.outbound);
+
+        let outbound_msg = message_from_record(
+            MessageRecord {
+                peer_id: 7,
+                message_id: 100,
+                sender_id: Some(1),
+                date: 101,
+                edited_at: None,
+                text: "my reply".into(),
+                entities_json: "[]".into(),
+                media_json: None,
+                reply_to_message_id: None,
+                forward_json: None,
+                dedupe_key: None,
+                outbound: true,
+                deleted: false,
+            },
+            Some(PeerId(1)),
+        );
+        assert!(outbound_msg.outbound);
         assert_eq!(message.text, "hello");
     }
 }

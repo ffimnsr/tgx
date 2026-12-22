@@ -333,63 +333,37 @@ impl Desktop {
             Message::CodeInput(value) => self.code_input(value),
             Message::ResendCode => self.resend_code(),
             Message::AuthBack => self.auth_back(),
-            Message::SwitchExistingAccount => match self.app.take() {
-                Some(app) => Task::perform(
-                    tasks::switch_existing_account(Box::new(app)),
-                    map_app_result,
-                ),
-                None => Task::none(),
-            },
+            Message::SwitchExistingAccount => self.run_in_place(|app| {
+                iced::futures::executor::block_on(tasks::switch_existing_account(app))
+            }),
             Message::LockedSubmit => self.locked_submit(),
-            Message::ChooseFolder(folder_id) => match self.app.take() {
-                Some(app) => Task::perform(
-                    tasks::select_folder(Box::new(app), folder_id),
-                    map_app_result,
-                ),
-                None => Task::none(),
-            },
-            Message::RefreshChats => match self.app.take() {
-                Some(app) => Task::perform(tasks::refresh_chats(Box::new(app)), map_app_result),
-                None => Task::none(),
-            },
-            Message::OpenChat(peer_id) => match self.app.take() {
-                Some(app) => {
-                    Task::perform(tasks::open_chat(Box::new(app), peer_id), map_app_result)
-                }
-                None => Task::none(),
-            },
-            Message::LoadOlder => match self.app.take() {
-                Some(app) => Task::perform(tasks::load_older(Box::new(app)), map_app_result),
-                None => Task::none(),
-            },
-            Message::SendComposer => match self.app.take() {
-                Some(app) => Task::perform(tasks::send_composer(Box::new(app)), map_app_result),
-                None => Task::none(),
-            },
-            Message::DownloadMedia(message_id) => match self.app.take() {
-                Some(app) => Task::perform(
-                    tasks::download_media(Box::new(app), message_id),
-                    map_app_result,
-                ),
-                None => Task::none(),
-            },
-            Message::ConfirmClearCache => match self.app.take() {
-                Some(app) => {
-                    Task::perform(tasks::confirm_clear_cache(Box::new(app)), map_app_result)
-                }
-                None => Task::none(),
-            },
+            Message::ChooseFolder(folder_id) => self.run_in_place(|app| {
+                iced::futures::executor::block_on(tasks::select_folder(app, folder_id))
+            }),
+            Message::RefreshChats => self
+                .run_in_place(|app| iced::futures::executor::block_on(tasks::refresh_chats(app))),
+            Message::OpenChat(peer_id) => self.run_in_place(|app| {
+                iced::futures::executor::block_on(tasks::open_chat(app, peer_id))
+            }),
+            Message::LoadOlder => {
+                self.run_in_place(|app| iced::futures::executor::block_on(tasks::load_older(app)))
+            }
+            Message::SendComposer => self
+                .run_in_place(|app| iced::futures::executor::block_on(tasks::send_composer(app))),
+            Message::DownloadMedia(message_id) => self.run_in_place(|app| {
+                iced::futures::executor::block_on(tasks::download_media(app, message_id))
+            }),
+            Message::ConfirmClearCache => self.run_in_place(|app| {
+                iced::futures::executor::block_on(tasks::confirm_clear_cache(app))
+            }),
             Message::LogoutConfirm => {
                 let clear = self
                     .app
                     .as_ref()
                     .is_some_and(|app| app.logout.clear_local_data);
-                match self.app.take() {
-                    Some(app) => {
-                        Task::perform(tasks::confirm_logout(Box::new(app), clear), map_app_result)
-                    }
-                    None => Task::none(),
-                }
+                self.run_in_place(|app| {
+                    iced::futures::executor::block_on(tasks::confirm_logout(app, clear))
+                })
             }
             Message::RecoverRetry => match self.app.take() {
                 Some(app) => {
@@ -408,6 +382,18 @@ impl Desktop {
             },
             other => self.handle_sync_message(other),
         }
+    }
+
+    fn run_in_place<F>(&mut self, action: F) -> Task<Message>
+    where
+        F: FnOnce(&mut App) -> Option<MessageKey>,
+    {
+        let Some(app) = self.app.as_mut() else {
+            return Task::none();
+        };
+        let error = action(app);
+        self.status_error = error;
+        self.after_app_change()
     }
 
     fn tick(&mut self) -> Task<Message> {
@@ -919,5 +905,41 @@ mod tests {
             tgx_core::api::ConnectionState::Connected
         );
         assert_eq!(app.main.banner.message_key(), None);
+    }
+
+    #[test]
+    fn switching_chat_keeps_app_mounted_without_splash() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut app = App::new_booting(dir.path().join("missing-config.toml"));
+        app.screen = Screen::Main;
+        let mut desktop = Desktop {
+            app: Some(app),
+            paths: DesktopPaths {
+                config_path: dir.path().join("config.toml"),
+                db_path: dir.path().join("store.db"),
+                session_path: dir.path().join("session"),
+                cache_root: None,
+            },
+            message_scroll: VirtualList::fixed(
+                0,
+                MESSAGE_ROW_HEIGHT,
+                520.0,
+                DEFAULT_MESSAGE_OVERSCAN,
+            ),
+            message_items: Vec::new(),
+            applied_scroll_offset: 0.0,
+            last_chat: None,
+            last_first_message: None,
+            last_screen: Some(Screen::Main),
+            window_height: INITIAL_WINDOW_HEIGHT,
+            runtime_starting: false,
+            status_error: None,
+            closing: false,
+            drawer_accounts_open: false,
+            settings_home: false,
+            info_tab: InfoTab::Media,
+        };
+        let _ = desktop.update(Message::OpenChat(PeerId(42)));
+        assert!(desktop.app().is_some());
     }
 }

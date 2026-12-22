@@ -31,6 +31,7 @@ async fn history_loads_cached_then_live_updates_header_and_media_events() {
             reply_to_message_id: None,
             forward_json: None,
             dedupe_key: None,
+            outbound: false,
         })
         .await
         .unwrap();

@@ -148,6 +148,7 @@ async fn seed_message(store: &StoreHandle, peer_id: i64, id: i64, text: &str) {
             reply_to_message_id: None,
             forward_json: None,
             dedupe_key: None,
+            outbound: false,
         })
         .await
         .unwrap();

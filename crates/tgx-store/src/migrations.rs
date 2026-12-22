@@ -164,6 +164,14 @@ CREATE INDEX IF NOT EXISTS idx_outbox_peer
     ON outbox(peer_id, created_at);
 "#,
     },
+    Migration {
+        version: 4,
+        name: "message_outbound",
+        sql: r#"
+ALTER TABLE messages ADD COLUMN outbound INTEGER NOT NULL DEFAULT 0;
+UPDATE messages SET outbound = 1 WHERE sender_id = 0;
+"#,
+    },
 ];
 
 pub fn latest_version() -> u32 {
@@ -293,5 +301,35 @@ mod tests {
             applied_versions(&conn).unwrap(),
             MIGRATIONS.iter().map(|m| m.version).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn test_upgrade_from_v3_adds_outbound_and_backfills_self_sender() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        assert_eq!(migrate_to(&mut conn, 3).unwrap(), 3);
+        conn.execute(
+            "INSERT INTO messages (peer_id, message_id, sender_id, date, text, updated_at)
+             VALUES (10, 1, 0, 100, 'mine', 100), (10, 2, 10, 101, 'theirs', 101)",
+            [],
+        )
+        .unwrap();
+
+        assert_eq!(migrate(&mut conn).unwrap(), latest_version());
+        let mine: i64 = conn
+            .query_row(
+                "SELECT outbound FROM messages WHERE peer_id = 10 AND message_id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let theirs: i64 = conn
+            .query_row(
+                "SELECT outbound FROM messages WHERE peer_id = 10 AND message_id = 2",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(mine, 1);
+        assert_eq!(theirs, 0);
     }
 }

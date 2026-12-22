@@ -197,7 +197,9 @@ fn build_bubble(
     album_len: usize,
 ) -> MessageBubble {
     let sender_id = message.sender_id.unwrap_or(message.peer_id);
-    let sender_peer = if message.outbound {
+    let outbound = message.outbound
+        || (context.self_peer_id.is_some() && message.sender_id == context.self_peer_id);
+    let sender_peer = if outbound {
         context.self_peer_id.and_then(|id| context.peers.peer(id))
     } else {
         context.peers.peer(sender_id)
@@ -206,7 +208,7 @@ fn build_bubble(
         .map(|peer| peer.display_name.clone())
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| {
-            if message.outbound {
+            if outbound {
                 "You".to_string()
             } else {
                 "Unknown".to_string()
@@ -219,7 +221,7 @@ fn build_bubble(
         avatar_path: sender_peer.and_then(|peer| peer.avatar_ref.clone()),
         time: format_time(message.date),
         edited: message.edit_date.is_some(),
-        outbound: message.outbound,
+        outbound,
     };
     let reply = message
         .reply_to_message_id

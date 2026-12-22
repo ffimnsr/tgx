@@ -26,6 +26,7 @@ pub struct NewMessage {
     pub reply_to_message_id: Option<i64>,
     pub forward_json: Option<String>,
     pub dedupe_key: Option<String>,
+    pub outbound: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +42,7 @@ pub struct MessageRecord {
     pub reply_to_message_id: Option<i64>,
     pub forward_json: Option<String>,
     pub dedupe_key: Option<String>,
+    pub outbound: bool,
     pub deleted: bool,
 }
 
@@ -59,8 +61,8 @@ pub fn upsert_message(conn: &Connection, message: &NewMessage) -> StoreResult<()
         "INSERT INTO messages
             (peer_id, message_id, sender_id, date, edited_at, text, search_text,
              entities_json, media_json, reply_to_message_id, forward_json,
-             dedupe_key, deleted, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13)
+             dedupe_key, outbound, deleted, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0, ?14)
          ON CONFLICT(peer_id, message_id) DO UPDATE SET
             sender_id = excluded.sender_id,
             date = excluded.date,
@@ -72,6 +74,7 @@ pub fn upsert_message(conn: &Connection, message: &NewMessage) -> StoreResult<()
             reply_to_message_id = excluded.reply_to_message_id,
             forward_json = excluded.forward_json,
             dedupe_key = excluded.dedupe_key,
+            outbound = excluded.outbound,
             deleted = 0,
             updated_at = excluded.updated_at",
         params![
@@ -87,6 +90,7 @@ pub fn upsert_message(conn: &Connection, message: &NewMessage) -> StoreResult<()
             message.reply_to_message_id,
             message.forward_json,
             message.dedupe_key,
+            if message.outbound { 1i64 } else { 0i64 },
             now
         ],
     )?;
@@ -153,7 +157,7 @@ pub fn get_message(
 ) -> StoreResult<Option<MessageRecord>> {
     conn.query_row(
         "SELECT peer_id, message_id, sender_id, date, edited_at, text, entities_json,
-                media_json, reply_to_message_id, forward_json, dedupe_key, deleted
+                media_json, reply_to_message_id, forward_json, dedupe_key, outbound, deleted
          FROM messages WHERE peer_id = ?1 AND message_id = ?2",
         params![peer_id, message_id],
         map_message,
@@ -178,7 +182,7 @@ pub fn page_messages(
             let anchor = anchor.unwrap_or(i64::MAX);
             let mut stmt = conn.prepare(
                 "SELECT peer_id, message_id, sender_id, date, edited_at, text, entities_json,
-                        media_json, reply_to_message_id, forward_json, dedupe_key, deleted
+                        media_json, reply_to_message_id, forward_json, dedupe_key, outbound, deleted
                  FROM messages
                  WHERE peer_id = ?1 AND deleted = 0 AND message_id < ?2
                  ORDER BY message_id DESC LIMIT ?3",
@@ -189,7 +193,7 @@ pub fn page_messages(
             let anchor = anchor.unwrap_or(-1);
             let mut stmt = conn.prepare(
                 "SELECT peer_id, message_id, sender_id, date, edited_at, text, entities_json,
-                        media_json, reply_to_message_id, forward_json, dedupe_key, deleted
+                        media_json, reply_to_message_id, forward_json, dedupe_key, outbound, deleted
                  FROM messages
                  WHERE peer_id = ?1 AND deleted = 0 AND message_id > ?2
                  ORDER BY message_id ASC LIMIT ?3",
@@ -224,7 +228,8 @@ fn map_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<MessageRecord> {
         reply_to_message_id: row.get(8)?,
         forward_json: row.get(9)?,
         dedupe_key: row.get(10)?,
-        deleted: row.get::<_, i64>(11)? != 0,
+        outbound: row.get::<_, i64>(11)? != 0,
+        deleted: row.get::<_, i64>(12)? != 0,
     })
 }
 
@@ -246,6 +251,7 @@ mod tests {
             reply_to_message_id: None,
             forward_json: None,
             dedupe_key: None,
+            outbound: false,
         }
     }
 

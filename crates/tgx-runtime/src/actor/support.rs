@@ -36,7 +36,7 @@ pub(super) fn message_from_record(record: tgx_store::messages::MessageRecord) ->
             .forward_json
             .as_deref()
             .and_then(|raw| serde_json::from_str(raw).ok()),
-        outbound: false,
+        outbound: record.outbound,
         service: None,
         send_state: SendState::Sent,
         local_id: None,

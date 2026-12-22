@@ -731,6 +731,7 @@ mod tests {
             reply_to_message_id: None,
             forward_json: None,
             dedupe_key: None,
+            outbound: false,
         }
     }
 

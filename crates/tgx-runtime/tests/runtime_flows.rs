@@ -280,6 +280,7 @@ async fn account_manager_isolates_stores_events_locks_and_enforces_limit() {
             reply_to_message_id: None,
             forward_json: None,
             dedupe_key: None,
+            outbound: false,
         })
         .await
         .unwrap();

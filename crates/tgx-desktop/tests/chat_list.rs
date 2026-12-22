@@ -404,6 +404,7 @@ async fn selection_loads_cached_history_marks_read_focuses_composer_and_refreshe
             reply_to_message_id: None,
             forward_json: None,
             dedupe_key: None,
+            outbound: false,
         })
         .await
         .unwrap();

@@ -37,6 +37,7 @@ fn message(peer_id: i64, message_id: i64, text: &str) -> NewMessage {
         reply_to_message_id: None,
         forward_json: None,
         dedupe_key: None,
+        outbound: false,
     }
 }
 

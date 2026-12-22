@@ -230,6 +230,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 .as_ref()
                 .and_then(|from| serde_json::to_string(from).ok()),
             dedupe_key: None,
+            outbound: message.outbound,
         };
         if let Err(error) = store.upsert_message(record).await {
             self.emit_error(None, ApiError::Storage(error.to_string()))

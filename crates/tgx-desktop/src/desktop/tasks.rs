@@ -101,60 +101,53 @@ pub(crate) fn spawn_grammers_runtime(
     spawn_runtime(backend, store, RuntimeConfig::new(account_id))
 }
 
-pub(crate) async fn open_chat(
-    mut app: Box<App>,
-    peer_id: PeerId,
-) -> (Box<App>, Option<MessageKey>) {
+pub(crate) async fn open_chat(app: &mut App, peer_id: PeerId) -> Option<MessageKey> {
     match app.select_chat(peer_id).await {
         Ok(commands) => {
             for command in commands {
                 if app.send_command(command).await.is_err() {
-                    return (app, Some(MessageKey::MainErrorTitle));
+                    return Some(MessageKey::MainErrorTitle);
                 }
             }
-            (app, None)
+            None
         }
-        Err(key) => (app, Some(key)),
+        Err(key) => Some(key),
     }
 }
 
-pub(crate) async fn send_composer(mut app: Box<App>) -> (Box<App>, Option<MessageKey>) {
+pub(crate) async fn send_composer(app: &mut App) -> Option<MessageKey> {
     let online = app.main.chat_list.connection() == ConnectionState::Connected;
-    let error = app.send_composer(online, Instant::now()).await.err();
-    (app, error)
+    app.send_composer(online, Instant::now()).await.err()
 }
 
 pub(crate) async fn select_folder(
-    mut app: Box<App>,
+    app: &mut App,
     folder_id: Option<FolderId>,
-) -> (Box<App>, Option<MessageKey>) {
+) -> Option<MessageKey> {
     match app.select_folder(folder_id).await {
         Ok(command) => {
             if app.send_command(command).await.is_err() {
-                (app, Some(MessageKey::MainErrorTitle))
+                Some(MessageKey::MainErrorTitle)
             } else {
-                (app, None)
+                None
             }
         }
-        Err(_) => (app, Some(MessageKey::MainErrorTitle)),
+        Err(_) => Some(MessageKey::MainErrorTitle),
     }
 }
 
-pub(crate) async fn refresh_chats(mut app: Box<App>) -> (Box<App>, Option<MessageKey>) {
-    let error = app.refresh_chat_list().await.err();
-    (app, error)
+pub(crate) async fn refresh_chats(app: &mut App) -> Option<MessageKey> {
+    app.refresh_chat_list().await.err()
 }
 
-pub(crate) async fn load_older(mut app: Box<App>) -> (Box<App>, Option<MessageKey>) {
-    let error = app
-        .load_older_history()
+pub(crate) async fn load_older(app: &mut App) -> Option<MessageKey> {
+    app.load_older_history()
         .await
         .err()
-        .map(|_| MessageKey::MainErrorTitle);
-    (app, error)
+        .map(|_| MessageKey::MainErrorTitle)
 }
 
-pub(crate) async fn switch_existing_account(mut app: Box<App>) -> (Box<App>, Option<MessageKey>) {
+pub(crate) async fn switch_existing_account(app: &mut App) -> Option<MessageKey> {
     if let Some(command) = app.switch_to_existing_account() {
         let _ = app.send_command(command).await;
     }
@@ -164,22 +157,17 @@ pub(crate) async fn switch_existing_account(mut app: Box<App>) -> (Box<App>, Opt
     for command in commands {
         let _ = app.send_command(command).await;
     }
-    (app, None)
+    None
 }
 
-pub(crate) async fn confirm_logout(
-    mut app: Box<App>,
-    clear_local_data: bool,
-) -> (Box<App>, Option<MessageKey>) {
-    let error = app
-        .confirm_logout(clear_local_data)
+pub(crate) async fn confirm_logout(app: &mut App, clear_local_data: bool) -> Option<MessageKey> {
+    app.confirm_logout(clear_local_data)
         .await
         .err()
-        .map(|_| MessageKey::MainErrorTitle);
-    (app, error)
+        .map(|_| MessageKey::MainErrorTitle)
 }
 
-pub(crate) async fn confirm_clear_cache(mut app: Box<App>) -> (Box<App>, Option<MessageKey>) {
+pub(crate) async fn confirm_clear_cache(app: &mut App) -> Option<MessageKey> {
     let error = app
         .confirm_clear_cache()
         .await
@@ -188,7 +176,7 @@ pub(crate) async fn confirm_clear_cache(mut app: Box<App>) -> (Box<App>, Option<
     if error.is_none() {
         app.push_toast(MessageKey::SettingsCacheCleared, None, Instant::now());
     }
-    (app, error)
+    error
 }
 
 pub(crate) async fn clear_cache_recovery(mut app: Box<App>) -> (Box<App>, Option<MessageKey>) {
@@ -200,13 +188,8 @@ pub(crate) async fn clear_cache_recovery(mut app: Box<App>) -> (Box<App>, Option
     (app, error)
 }
 
-pub(crate) async fn download_media(
-    mut app: Box<App>,
-    message_id: MessageId,
-) -> (Box<App>, Option<MessageKey>) {
-    let Some(peer_id) = app.main.chat_pane.peer_id else {
-        return (app, None);
-    };
+pub(crate) async fn download_media(app: &mut App, message_id: MessageId) -> Option<MessageKey> {
+    let peer_id = app.main.chat_pane.peer_id?;
     if let Some(command) = app
         .main
         .chat_pane
@@ -215,8 +198,8 @@ pub(crate) async fn download_media(
         if let Ok(req_id) = app.send_command(command).await {
             app.main.chat_pane.note_download_request(req_id, message_id);
         } else {
-            return (app, Some(MessageKey::MainErrorTitle));
+            return Some(MessageKey::MainErrorTitle);
         }
     }
-    (app, None)
+    None
 }

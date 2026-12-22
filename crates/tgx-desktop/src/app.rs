@@ -287,6 +287,9 @@ impl App {
                 if authorized {
                     if let Some(account) = active {
                         self.active_account = Some(AccountId(account.account_id.to_string()));
+                        self.main
+                            .chat_pane
+                            .set_self_peer_id(tgx_core::model::PeerId(account.account_id));
                         self.boot_status = BootStatus::AutoLogin;
                         Screen::Main
                     } else {
