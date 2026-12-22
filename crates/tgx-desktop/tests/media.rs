@@ -205,6 +205,51 @@ async fn runtime_media_download_and_upload_are_wired_with_fake_backend() {
     assert_eq!(finished_path, Some(target.to_string_lossy().into_owned()));
     assert!(target.exists());
 
+    fake.push_thumbnail(Ok(Some(4)));
+    let _request_id = app
+        .send_command(Command::DownloadThumbnail {
+            peer_id: PeerId(10),
+            message_id: MessageId(1),
+        })
+        .await
+        .unwrap();
+    let mut thumbnail_path = None;
+    for _ in 0..200 {
+        if let Some(event) = runtime.try_recv_event().await.unwrap() {
+            let is_ready = matches!(&event, Event::ThumbnailReady { .. });
+            if let Event::ThumbnailReady {
+                peer_id,
+                message_id,
+                path,
+                ..
+            } = &event
+            {
+                assert_eq!(*peer_id, PeerId(10));
+                assert_eq!(*message_id, MessageId(1));
+                thumbnail_path = Some(path.clone());
+            }
+            app.handle_event(event).await;
+            if is_ready {
+                break;
+            }
+        }
+        tokio::task::yield_now().await;
+    }
+    let thumb_target = dir
+        .path()
+        .join("runtime-media")
+        .join("thumbs")
+        .join("peer_10_msg_1.jpg");
+    assert_eq!(
+        thumbnail_path,
+        Some(thumb_target.to_string_lossy().into_owned())
+    );
+    assert!(thumb_target.exists());
+    assert!(fake
+        .calls()
+        .iter()
+        .any(|call| matches!(call, FakeCall::DownloadThumbnail { .. })));
+
     let uploaded = media_message(7);
     fake.push_upload(Ok(uploaded.clone()));
     let request_id = app

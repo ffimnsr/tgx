@@ -346,6 +346,23 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 })
                 .await;
             }
+            (
+                RequestKind::DownloadThumbnail,
+                ActorReply::Thumbnail {
+                    peer_id,
+                    message_id,
+                    path: Some(path),
+                },
+            ) => {
+                self.emit(Event::ThumbnailReady {
+                    request_id,
+                    peer_id,
+                    message_id,
+                    path,
+                })
+                .await;
+            }
+            (RequestKind::DownloadThumbnail, ActorReply::Thumbnail { path: None, .. }) => {}
             (RequestKind::SendMedia, ActorReply::Sent(message)) => {
                 self.state.upsert_message(message.clone());
                 self.persist_message(&message).await;
@@ -654,6 +671,8 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 }
                 self.emit_error(Some(request_id), error).await;
             }
+            // Thumbnails are best-effort decoration; failures must not surface as user errors.
+            RequestKind::DownloadThumbnail => {}
             _ => {
                 self.emit_error(Some(request_id), error).await;
             }

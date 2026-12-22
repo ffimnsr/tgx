@@ -378,14 +378,24 @@ fn media_events_drive_placeholder_progress_and_finish() {
 
     state.apply_event(&Event::ThumbnailReady {
         request_id: RequestId(10),
+        peer_id: PeerId(99),
+        message_id: MessageId(1),
+        path: "wrong-peer.jpg".into(),
+    });
+    assert_eq!(
+        state.media.get(MessageId(1)).unwrap().thumbnail_path(),
+        None
+    );
+    state.apply_event(&Event::ThumbnailReady {
+        request_id: RequestId(10),
+        peer_id: PeerId(10),
         message_id: MessageId(1),
         path: "thumb.jpg".into(),
     });
     // Thumbnail does not overwrite a finished download.
-    assert!(matches!(
-        state.media.get(MessageId(1)).unwrap().phase,
-        MediaPhase::Downloaded { .. }
-    ));
+    let done = state.media.get(MessageId(1)).unwrap();
+    assert!(matches!(done.phase, MediaPhase::Downloaded { .. }));
+    assert_eq!(done.thumbnail_path(), Some("thumb.jpg"));
 }
 
 #[test]

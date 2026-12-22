@@ -22,7 +22,7 @@ use super::style;
 use super::view::error_text;
 use super::views_bots::{composer_bot_overlays, inline_keyboard_view};
 use super::views_context_menu::selection_action_bar;
-use super::views_player::{bubble_media_card, mini_player_bar};
+use super::views_player::{album_row, bubble_media_card, mini_player_bar};
 use super::views_rich_text::rich_message_body;
 use super::views_scheduled::{formatting_toolbar, schedule_picker_strip, scheduled_messages_panel};
 use super::{Desktop, Message};
@@ -422,93 +422,6 @@ fn message_item<'a>(
     }
 }
 
-fn album_row<'a>(
-    bubbles: &'a [MessageBubble],
-    app: &'a App,
-    palette: ThemePalette,
-    show_sender: bool,
-) -> Element<'a, Message> {
-    let Some(first) = bubbles.first() else {
-        return space().into();
-    };
-    let outbound = first.header.outbound;
-    let secondary = style::color(palette.colors.text_secondary);
-
-    let mut grid = Column::new().spacing(4.0);
-    for chunk in bubbles.chunks(2) {
-        let mut r = Row::new().spacing(4.0);
-        for item in chunk {
-            let label = item
-                .media
-                .as_ref()
-                .and_then(|m| m.file_name.clone())
-                .unwrap_or_else(|| "Media".to_string());
-            let tile = button(
-                container(
-                    column![
-                        icon(Icon::Photo, 22.0, secondary),
-                        text(style::truncate_line(&label, 14))
-                            .size(11)
-                            .color(secondary),
-                    ]
-                    .spacing(4.0)
-                    .align_x(Alignment::Center),
-                )
-                .center_x(Length::Fixed(140.0))
-                .center_y(Length::Fixed(88.0))
-                .style(move |_| {
-                    container::Style::default()
-                        .background(style::color(palette.colors.surface_alt))
-                        .border(iced::Border::default().rounded(8.0))
-                }),
-            )
-            .on_press(Message::OpenPhotoViewer(item.message_id))
-            .padding(0)
-            .style(|_, _| button::Style::default());
-            r = r.push(tile);
-        }
-        grid = grid.push(r);
-    }
-
-    let caption = bubbles
-        .iter()
-        .find_map(|b| {
-            let text = b.rich_text.plain_text();
-            (!text.is_empty()).then_some(text)
-        })
-        .unwrap_or_default();
-
-    let mut inner = Column::new().spacing(6.0);
-    if !outbound && show_sender {
-        inner = inner.push(
-            text(first.header.sender_name.as_str())
-                .size(13)
-                .font(style::font_semibold())
-                .color(style::color(first.header.avatar_color)),
-        );
-    }
-    inner = inner.push(grid);
-    if !caption.is_empty() {
-        inner = inner.push(text(caption).size(14));
-    }
-    inner = inner.push(
-        container(bubble_footer(first, app, palette))
-            .width(Length::Shrink)
-            .align_right(Length::Shrink),
-    );
-
-    align_bubble(
-        container(inner)
-            .padding(Padding::from([8.0, 10.0]))
-            .max_width(style::MAX_BUBBLE_WIDTH)
-            .style(move |_| style::bubble(&palette, outbound))
-            .into(),
-        first,
-        outbound,
-        show_sender,
-    )
-}
-
 fn bubble_row<'a>(
     state: &'a Desktop,
     bubble: &'a MessageBubble,
@@ -667,7 +580,7 @@ fn bubble_row<'a>(
     align_bubble(interactive.into(), bubble, outbound, show_sender)
 }
 
-fn align_bubble<'a>(
+pub(super) fn align_bubble<'a>(
     card: Element<'a, Message>,
     bubble: &'a MessageBubble,
     outbound: bool,
@@ -696,7 +609,7 @@ fn align_bubble<'a>(
         .into()
 }
 
-fn bubble_footer<'a>(
+pub(super) fn bubble_footer<'a>(
     bubble: &'a MessageBubble,
     app: &'a App,
     palette: ThemePalette,

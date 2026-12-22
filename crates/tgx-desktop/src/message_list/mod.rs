@@ -538,8 +538,11 @@ impl MessageListState {
                 }
             }
             Event::ThumbnailReady {
-                message_id, path, ..
-            } => {
+                peer_id,
+                message_id,
+                path,
+                ..
+            } if self.peer_id == Some(*peer_id) => {
                 if self.media.on_thumbnail(*message_id, path.clone()) {
                     self.touch_structural();
                 }

@@ -8,12 +8,13 @@ use iced::{Alignment, Border, Color, ContentFit, Element, Fill, Length, Padding}
 use tgx_core::model::{MediaKind, MessageId};
 use tgx_desktop::media::format_size;
 use tgx_desktop::media::player::{format_media_time, PlaybackSnapshot, PlaybackStatus};
-use tgx_desktop::message_list::{MediaPhase, MediaViewState};
+use tgx_desktop::message_list::{MediaPhase, MediaViewState, MessageBubble};
 use tgx_desktop::theme::ThemePalette;
 use tgx_desktop::App;
 
 use super::icons::{icon, Icon};
 use super::style;
+use super::views_chat::{align_bubble, bubble_footer};
 use super::{Desktop, Message};
 
 /// Render a media card inside a message bubble:
@@ -21,6 +22,140 @@ use super::{Desktop, Message};
 /// - Audio / Voice render inline playback controls (play/pause, progress, time)
 /// - Video / Animation / VideoNote render play button launching the Video Viewer
 /// - Documents retain explicit download/save behavior
+pub fn album_row<'a>(
+    bubbles: &'a [MessageBubble],
+    app: &'a App,
+    palette: ThemePalette,
+    show_sender: bool,
+) -> Element<'a, Message> {
+    let Some(first) = bubbles.first() else {
+        return space().into();
+    };
+    let outbound = first.header.outbound;
+    let secondary = style::color(palette.colors.text_secondary);
+
+    let mut grid = column![].spacing(4.0);
+    for chunk in bubbles.chunks(2) {
+        let mut r = row![].spacing(4.0);
+        for item in chunk {
+            let label = item
+                .media
+                .as_ref()
+                .and_then(|m| m.file_name.as_deref())
+                .unwrap_or("Media");
+            let thumbnail = item
+                .media
+                .as_ref()
+                .and_then(|media| media.thumbnail_path())
+                .and_then(style::cached_image_handle);
+            let visual: Element<'a, Message> = if let Some(handle) = thumbnail {
+                image(handle)
+                    .width(Length::Fixed(140.0))
+                    .height(Length::Fixed(88.0))
+                    .content_fit(ContentFit::Cover)
+                    .border_radius(8.0)
+                    .into()
+            } else {
+                container(
+                    column![
+                        icon(Icon::Photo, 22.0, secondary),
+                        text(style::truncate_line(label, 14))
+                            .size(11)
+                            .color(secondary),
+                    ]
+                    .spacing(4.0)
+                    .align_x(Alignment::Center),
+                )
+                .center_x(Length::Fixed(140.0))
+                .center_y(Length::Fixed(88.0))
+                .style(move |_| {
+                    container::Style::default()
+                        .background(style::color(palette.colors.surface_alt))
+                        .border(iced::Border::default().rounded(8.0))
+                })
+                .into()
+            };
+            let playable = item.media.as_ref().is_some_and(|media| {
+                matches!(
+                    media.kind,
+                    MediaKind::Video | MediaKind::Animation | MediaKind::VideoNote
+                )
+            });
+            let on_press = if playable {
+                Message::PlayMedia(item.message_id)
+            } else {
+                Message::OpenPhotoViewer(item.message_id)
+            };
+            let tile = button(visual)
+                .on_press(on_press)
+                .padding(0)
+                .style(|_, _| button::Style::default());
+            r = r.push(tile);
+        }
+        grid = grid.push(r);
+    }
+
+    let caption = bubbles
+        .iter()
+        .find_map(|b| {
+            let text = b.rich_text.plain_text();
+            (!text.is_empty()).then_some(text)
+        })
+        .unwrap_or_default();
+
+    let mut inner = column![].spacing(6.0);
+    if !outbound && show_sender {
+        inner = inner.push(
+            text(first.header.sender_name.as_str())
+                .size(13)
+                .font(style::font_semibold())
+                .color(style::color(first.header.avatar_color)),
+        );
+    }
+    inner = inner.push(grid);
+    if !caption.is_empty() {
+        inner = inner.push(text(caption).size(14));
+    }
+    inner = inner.push(
+        container(bubble_footer(first, app, palette))
+            .width(Length::Shrink)
+            .align_right(Length::Shrink),
+    );
+
+    align_bubble(
+        container(inner)
+            .padding(Padding::from([8.0, 10.0]))
+            .max_width(style::MAX_BUBBLE_WIDTH)
+            .style(move |_| style::bubble(&palette, outbound))
+            .into(),
+        first,
+        outbound,
+        show_sender,
+    )
+}
+
+fn media_preview<'a>(
+    media: &MediaViewState,
+    width: f32,
+    height: f32,
+    on_press: Message,
+) -> Option<Element<'a, Message>> {
+    let handle = style::cached_image_handle(media.thumbnail_path()?)?;
+    Some(
+        button(
+            image(handle)
+                .width(Length::Fixed(width))
+                .height(Length::Fixed(height))
+                .content_fit(ContentFit::Cover)
+                .border_radius(8.0),
+        )
+        .on_press(on_press)
+        .padding(0)
+        .style(|_, _| button::Style::default())
+        .into(),
+    )
+}
+
 pub fn bubble_media_card<'a>(
     state: &'a Desktop,
     message_id: MessageId,
@@ -145,7 +280,13 @@ pub fn bubble_media_card<'a>(
             );
         }
 
-        return controls.padding(Padding::from([4.0, 0.0])).into();
+        let mut card = column![].spacing(6.0);
+        if let Some(preview) = media_preview(media, 220.0, 140.0, Message::PlayMedia(message_id)) {
+            card = card.push(preview);
+        }
+        return card
+            .push(controls.padding(Padding::from([4.0, 0.0])))
+            .into();
     }
 
     let badge_icon = match (&media.phase, is_photo) {
@@ -167,7 +308,7 @@ pub fn bubble_media_card<'a>(
             .center_y(Length::Fixed(38.0))
             .style(move |_| style::avatar_circle(palette.colors.accent, 38.0)),
     )
-    .on_press(on_click)
+    .on_press(on_click.clone())
     .padding(0)
     .style(|_, _| button::Style::default());
 
@@ -183,19 +324,25 @@ pub fn bubble_media_card<'a>(
         sub.push_str(&format!(" · {}", app.label(media.status_key())));
     }
 
-    row![
-        circle_btn,
-        column![
-            text(style::truncate_line(&title, 28))
-                .size(13)
-                .font(style::font_medium()),
-            text(sub).size(11).color(secondary),
+    let mut card = column![].spacing(6.0);
+    if let Some(preview) = media_preview(media, 220.0, 140.0, on_click.clone()) {
+        card = card.push(preview);
+    }
+    card.push(
+        row![
+            circle_btn,
+            column![
+                text(style::truncate_line(&title, 28))
+                    .size(13)
+                    .font(style::font_medium()),
+                text(sub).size(11).color(secondary),
+            ]
+            .spacing(2.0),
         ]
-        .spacing(2.0),
-    ]
-    .spacing(10.0)
-    .align_y(Alignment::Center)
-    .padding(Padding::from([4.0, 0.0]))
+        .spacing(10.0)
+        .align_y(Alignment::Center)
+        .padding(Padding::from([4.0, 0.0])),
+    )
     .into()
 }
 

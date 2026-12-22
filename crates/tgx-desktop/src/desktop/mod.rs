@@ -34,7 +34,7 @@ use iced::widget::scrollable::AbsoluteOffset;
 use iced::{Subscription, Task, Theme};
 
 use tgx_core::api::Command;
-use tgx_core::model::{AccountId, MessageId, PeerId, PeerKind};
+use tgx_core::model::{AccountId, MediaKind, MessageId, PeerId, PeerKind};
 use tgx_core::session::{resolve_config_path, resolve_session_path};
 use tgx_store::paths::{database_path, media_cache_dir};
 
@@ -413,9 +413,19 @@ impl Desktop {
         }
         if events_seen {
             self.sync_message_scroll();
-            return self.message_scroll_task();
         }
-        Task::none()
+        let mut tasks = Vec::new();
+        if events_seen {
+            tasks.push(self.message_scroll_task());
+        }
+        for command in self.visible_media_thumbnail_commands() {
+            tasks.push(self.dispatch_command(command));
+        }
+        if tasks.is_empty() {
+            Task::none()
+        } else {
+            Task::batch(tasks)
+        }
     }
 
     fn resize(&mut self, width: u32, height: u32) -> Task<Message> {
@@ -612,11 +622,14 @@ impl Desktop {
             next_screen = Some(app.screen);
         }
         self.sync_message_scroll();
-        let command_task = Task::batch(
-            main_commands
-                .into_iter()
-                .map(|command| self.dispatch_command(command)),
-        );
+        let mut command_tasks: Vec<Task<Message>> = main_commands
+            .into_iter()
+            .map(|command| self.dispatch_command(command))
+            .collect();
+        for command in self.visible_media_thumbnail_commands() {
+            command_tasks.push(self.dispatch_command(command));
+        }
+        let command_task = Task::batch(command_tasks);
         let runtime_task = self.ensure_runtime(next_screen);
         let scroll_task = self.message_scroll_task();
         Task::batch([command_task, runtime_task, scroll_task])
@@ -665,6 +678,65 @@ impl Desktop {
             async move { tasks::spawn_grammers_runtime(&config, account_id, session_path, store) },
             Message::RuntimeReady,
         )
+    }
+
+    fn visible_media_thumbnail_commands(&mut self) -> Vec<Command> {
+        if let Some(app) = self.app.as_ref() {
+            if app.screen != Screen::Main {
+                return Vec::new();
+            }
+        } else {
+            return Vec::new();
+        }
+        let range = self.message_scroll.visible_range();
+        let mut candidates = Vec::new();
+        if let Some(items) = self.message_items.get(range.start..range.end) {
+            for item in items {
+                let mut push_bubble = |bubble: &tgx_desktop::message_list::MessageBubble| {
+                    let Some(media) = &bubble.media else {
+                        return;
+                    };
+                    if media.thumbnail_path().is_some() {
+                        return;
+                    }
+                    if matches!(
+                        media.kind,
+                        MediaKind::Photo
+                            | MediaKind::Video
+                            | MediaKind::Animation
+                            | MediaKind::VideoNote
+                            | MediaKind::Sticker
+                    ) {
+                        candidates.push(bubble.message_id);
+                    }
+                };
+                match item {
+                    MessageListItem::Message(bubble) => push_bubble(bubble),
+                    MessageListItem::Album { bubbles, .. } => {
+                        for bubble in bubbles {
+                            push_bubble(bubble);
+                        }
+                    }
+                    MessageListItem::DateSeparator { .. } | MessageListItem::Service { .. } => {}
+                }
+            }
+        }
+        let Some(app) = self.app.as_mut() else {
+            return Vec::new();
+        };
+        let Some(peer_id) = app.main.chat_pane.peer_id else {
+            return Vec::new();
+        };
+        let mut commands = Vec::new();
+        for message_id in candidates {
+            if app.main.chat_pane.media.request_thumbnail(message_id) {
+                commands.push(Command::DownloadThumbnail {
+                    peer_id,
+                    message_id,
+                });
+            }
+        }
+        commands
     }
 
     fn sync_message_scroll(&mut self) {

@@ -207,6 +207,12 @@ pub trait RuntimeBackend: Clone + Send + Sync + 'static {
         message_id: MessageId,
         target_path: String,
     ) -> BoxFuture<Result<Option<u64>, ApiError>>;
+    fn download_media_thumbnail(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        target_path: String,
+    ) -> BoxFuture<Result<Option<u64>, ApiError>>;
     fn stream_media_chunk(
         &self,
         peer_id: PeerId,

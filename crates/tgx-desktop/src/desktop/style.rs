@@ -267,9 +267,9 @@ pub fn avatar_circle(bg_hex: u32, size: f32) -> container::Style {
         .border(Border::default().rounded(size / 2.0))
 }
 
-/// Circular peer avatar: renders cached photo with GPU border-radius clipping
-/// when present on disk, falling back cleanly to deterministic initials.
-fn avatar_handle(path: &str) -> Option<image::Handle> {
+/// Cached raster image handle for a local path. Returns `None` when the file
+/// does not exist so callers can fall back to placeholder UI.
+pub fn cached_image_handle(path: &str) -> Option<image::Handle> {
     static CACHE: OnceLock<Mutex<HashMap<String, image::Handle>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(entries) = cache.lock() {
@@ -294,7 +294,7 @@ pub fn avatar_widget<'a, M: 'a>(
     size: f32,
     font_size: u32,
 ) -> Element<'a, M> {
-    if let Some(handle) = avatar_path.and_then(avatar_handle) {
+    if let Some(handle) = avatar_path.and_then(cached_image_handle) {
         return image(handle)
             .width(Length::Fixed(size))
             .height(Length::Fixed(size))

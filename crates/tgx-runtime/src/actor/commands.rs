@@ -444,6 +444,42 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     })
                 });
             }
+            Command::DownloadThumbnail {
+                peer_id,
+                message_id,
+            } => {
+                let target_path = self
+                    .config
+                    .media_cache_root
+                    .join("thumbs")
+                    .join(format!("peer_{}_msg_{}.jpg", peer_id.0, message_id.0));
+                if target_path
+                    .metadata()
+                    .map(|meta| meta.len() > 0)
+                    .unwrap_or(false)
+                {
+                    self.emit(Event::ThumbnailReady {
+                        request_id,
+                        peer_id,
+                        message_id,
+                        path: target_path.to_string_lossy().into_owned(),
+                    })
+                    .await;
+                    return;
+                }
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::DownloadThumbnail, async move {
+                    let target_str = target_path.to_string_lossy().into_owned();
+                    let size = backend
+                        .download_media_thumbnail(peer_id, message_id, target_str.clone())
+                        .await?;
+                    Ok(ActorReply::Thumbnail {
+                        peer_id,
+                        message_id,
+                        path: size.map(|_| target_str),
+                    })
+                });
+            }
             Command::UploadFile { peer_id, path } => {
                 let total = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
                 self.emit(Event::UploadProgress {

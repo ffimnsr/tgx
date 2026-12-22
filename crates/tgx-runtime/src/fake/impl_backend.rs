@@ -532,6 +532,39 @@ impl RuntimeBackend for FakeBackend {
         })
     }
 
+    fn download_media_thumbnail(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        target_path: String,
+    ) -> BoxFuture<Result<Option<u64>, ApiError>> {
+        let state = Arc::clone(&self.state);
+        Box::pin(async move {
+            let mut guard = state
+                .lock()
+                .map_err(|_| ApiError::Internal("fake lock".into()))?;
+            guard.calls.push(FakeCall::DownloadThumbnail {
+                peer_id,
+                message_id,
+                path: target_path.clone(),
+            });
+            let result = pop(&mut guard.thumbnail_results, "DownloadThumbnail");
+            drop(guard);
+            if let Ok(Some(size)) = &result {
+                if let Some(parent) = Path::new(&target_path).parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let bytes = if *size == 0 {
+                    Vec::new()
+                } else {
+                    vec![0u8; *size as usize]
+                };
+                let _ = std::fs::write(&target_path, bytes);
+            }
+            result
+        })
+    }
+
     fn send_album(
         &self,
         peer_id: PeerId,

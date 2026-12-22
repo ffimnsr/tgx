@@ -158,6 +158,10 @@ pub enum Command {
         peer_id: PeerId,
         message_id: MessageId,
     },
+    DownloadThumbnail {
+        peer_id: PeerId,
+        message_id: MessageId,
+    },
     StreamMediaChunk {
         peer_id: PeerId,
         message_id: MessageId,
@@ -248,6 +252,7 @@ impl Command {
             Self::ForwardMessages { .. } => "ForwardMessages",
             Self::SendTyping { .. } => "SendTyping",
             Self::DownloadMedia { .. } => "DownloadMedia",
+            Self::DownloadThumbnail { .. } => "DownloadThumbnail",
             Self::StreamMediaChunk { .. } => "StreamMediaChunk",
             Self::CancelDownload { .. } => "CancelDownload",
             Self::UploadFile { .. } => "UploadFile",

@@ -211,6 +211,7 @@ pub enum Event {
     },
     ThumbnailReady {
         request_id: RequestId,
+        peer_id: PeerId,
         message_id: MessageId,
         path: String,
     },

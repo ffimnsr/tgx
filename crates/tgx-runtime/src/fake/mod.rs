@@ -105,6 +105,11 @@ pub enum FakeCall {
         message_id: MessageId,
         path: String,
     },
+    DownloadThumbnail {
+        peer_id: PeerId,
+        message_id: MessageId,
+        path: String,
+    },
     StreamMediaChunk {
         peer_id: PeerId,
         message_id: MessageId,
@@ -175,6 +180,7 @@ struct FakeState {
     media_results: VecDeque<Result<Message, ApiError>>,
     upload_results: VecDeque<Result<Message, ApiError>>,
     download_results: VecDeque<Result<Option<u64>, ApiError>>,
+    thumbnail_results: VecDeque<Result<Option<u64>, ApiError>>,
     stream_chunk_results: VecDeque<Result<tgx_core::api::raw_tl_stream::StreamChunk, ApiError>>,
     album_results: VecDeque<Result<Vec<Message>, ApiError>>,
     edit_results: VecDeque<Result<Message, ApiError>>,
@@ -235,6 +241,7 @@ impl FakeBackend {
             media_results: VecDeque::new(),
             upload_results: VecDeque::new(),
             download_results: VecDeque::new(),
+            thumbnail_results: VecDeque::new(),
             stream_chunk_results: VecDeque::new(),
             album_results: VecDeque::new(),
             edit_results: VecDeque::new(),
@@ -442,6 +449,12 @@ impl FakeBackend {
     pub fn push_download(&self, result: Result<Option<u64>, ApiError>) {
         lock_push(&self.state, |state| {
             state.download_results.push_back(result)
+        });
+    }
+
+    pub fn push_thumbnail(&self, result: Result<Option<u64>, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.thumbnail_results.push_back(result)
         });
     }
 

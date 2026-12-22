@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use grammers_client::client::{LoginToken, PasswordToken, UpdatesConfiguration};
-use grammers_client::media::InputMedia;
+use grammers_client::media::{InputMedia, PhotoSize};
 use grammers_client::message::InputMessage;
 use grammers_client::peer::Peer as GrammersPeer;
 use grammers_client::Client;
@@ -219,6 +219,7 @@ impl GrammersBackend {
 }
 
 mod impl_backend;
+mod thumbnails;
 
 pub(super) fn invocation_error(error: impl std::fmt::Display) -> ApiError {
     ApiError::from(CoreError::from_message(error.to_string()))

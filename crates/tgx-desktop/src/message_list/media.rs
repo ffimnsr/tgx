@@ -29,6 +29,7 @@ pub struct MediaViewState {
     pub downloadable: bool,
     pub phase: MediaPhase,
     pub request_id: Option<RequestId>,
+    pub thumbnail_path: Option<String>,
 }
 
 impl MediaViewState {
@@ -45,11 +46,21 @@ impl MediaViewState {
             downloadable: media.downloadable,
             phase: MediaPhase::Placeholder,
             request_id: None,
+            thumbnail_path: None,
         }
     }
 
     pub fn from_message(message: &Message) -> Option<Self> {
         message.media.as_ref().map(Self::from_media)
+    }
+
+    pub fn thumbnail_path(&self) -> Option<&str> {
+        self.thumbnail_path
+            .as_deref()
+            .or_else(|| match &self.phase {
+                MediaPhase::ThumbnailReady { path } => Some(path),
+                _ => None,
+            })
     }
 
     pub fn progress(&self) -> Option<f32> {
@@ -107,6 +118,7 @@ impl MediaViewState {
 pub struct MediaTracker {
     states: HashMap<MessageId, MediaViewState>,
     pending_downloads: HashMap<RequestId, MessageId>,
+    requested_thumbnails: HashSet<MessageId>,
 }
 
 impl MediaTracker {
@@ -122,6 +134,8 @@ impl MediaTracker {
             .collect();
         self.states
             .retain(|message_id, _| media_ids.contains(message_id));
+        self.requested_thumbnails
+            .retain(|message_id| media_ids.contains(message_id));
         for message in messages {
             if let Some(media) = &message.media {
                 self.states
@@ -140,6 +154,7 @@ impl MediaTracker {
                 .or_insert_with(|| MediaViewState::from_media(media));
         } else {
             self.states.remove(&message.id);
+            self.requested_thumbnails.remove(&message.id);
         }
     }
 
@@ -200,10 +215,22 @@ impl MediaTracker {
         Some(message_id)
     }
 
+    pub fn request_thumbnail(&mut self, message_id: MessageId) -> bool {
+        let Some(state) = self.states.get(&message_id) else {
+            return false;
+        };
+        if state.thumbnail_path().is_some() {
+            return false;
+        }
+        self.requested_thumbnails.insert(message_id)
+    }
+
     pub fn on_thumbnail(&mut self, message_id: MessageId, path: String) -> bool {
+        self.requested_thumbnails.remove(&message_id);
         let Some(state) = self.states.get_mut(&message_id) else {
             return false;
         };
+        state.thumbnail_path = Some(path.clone());
         if matches!(
             state.phase,
             MediaPhase::Placeholder | MediaPhase::Failed { .. }
@@ -238,6 +265,7 @@ impl MediaTracker {
     pub fn remove(&mut self, message_id: MessageId) {
         self.states.remove(&message_id);
         self.pending_downloads.retain(|_, id| *id != message_id);
+        self.requested_thumbnails.remove(&message_id);
     }
 }
 
@@ -297,12 +325,18 @@ mod tests {
             })
         );
 
+        assert!(tracker.request_thumbnail(MessageId(1)));
+        assert!(!tracker.request_thumbnail(MessageId(1)));
         assert!(tracker.on_thumbnail(MessageId(1), "thumb.jpg".into()));
         assert_eq!(
             tracker.get(MessageId(1)).unwrap().phase,
             MediaPhase::ThumbnailReady {
                 path: "thumb.jpg".into()
             }
+        );
+        assert_eq!(
+            tracker.get(MessageId(1)).unwrap().thumbnail_path(),
+            Some("thumb.jpg")
         );
 
         tracker.begin_download(RequestId(7), MessageId(1));
@@ -321,6 +355,7 @@ mod tests {
         assert!(downloaded.can_save());
         assert_eq!(downloaded.action_key(), MessageKey::MainMediaSave);
         assert_eq!(downloaded.status_key(), MessageKey::MainMediaDownloaded);
+        assert_eq!(downloaded.thumbnail_path(), Some("thumb.jpg"));
     }
 
     #[test]

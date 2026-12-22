@@ -13,7 +13,6 @@ use crate::media::{
     DecodeLimits, DownloadOutcome, MediaCache, MediaCacheError, PhotoViewer, TransferError,
     ViewerItem,
 };
-use crate::message_list::MediaPhase;
 
 pub const DEFAULT_MEDIA_CACHE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -156,26 +155,26 @@ impl App {
     }
 
     pub fn open_photo_viewer_for_message(&mut self, message_id: MessageId) -> bool {
-        let items: Vec<ViewerItem> =
-            self.main
-                .chat_pane
-                .messages
-                .iter()
-                .filter_map(|message| {
-                    let media = message.media.as_ref()?;
-                    let path = self.main.chat_pane.media.get(message.id).and_then(|state| {
-                        match &state.phase {
-                            MediaPhase::Downloaded { path } => Some(path.clone()),
-                            _ => None,
-                        }
-                    });
-                    Some(ViewerItem {
-                        message_id: message.id,
-                        media_id: media.id.clone(),
-                        path,
-                    })
+        let items: Vec<ViewerItem> = self
+            .main
+            .chat_pane
+            .messages
+            .iter()
+            .filter_map(|message| {
+                let media = message.media.as_ref()?;
+                let path = self
+                    .main
+                    .chat_pane
+                    .media
+                    .get(message.id)
+                    .and_then(|state| state.thumbnail_path().map(str::to_string));
+                Some(ViewerItem {
+                    message_id: message.id,
+                    media_id: media.id.clone(),
+                    path,
                 })
-                .collect();
+            })
+            .collect();
         let index = items
             .iter()
             .position(|item| item.message_id == message_id)

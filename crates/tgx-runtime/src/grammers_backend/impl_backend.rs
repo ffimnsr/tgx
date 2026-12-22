@@ -587,6 +587,20 @@ impl RuntimeBackend for GrammersBackend {
         })
     }
 
+    fn download_media_thumbnail(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        target_path: String,
+    ) -> BoxFuture<Result<Option<u64>, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            backend
+                .fetch_media_thumbnail(peer_id, message_id, &target_path)
+                .await
+        })
+    }
+
     fn send_album(
         &self,
         peer_id: PeerId,

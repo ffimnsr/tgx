@@ -111,6 +111,7 @@ enum RequestKind {
     SendAlbum,
     UploadFile,
     DownloadMedia,
+    DownloadThumbnail,
     StreamMediaChunk,
     EditMessage,
     DeleteMessages,
@@ -178,6 +179,11 @@ enum ActorReply {
         message_id: MessageId,
         path: String,
         bytes: Option<u64>,
+    },
+    Thumbnail {
+        peer_id: PeerId,
+        message_id: MessageId,
+        path: Option<String>,
     },
     StreamChunk {
         peer_id: PeerId,
