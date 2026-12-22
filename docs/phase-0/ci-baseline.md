@@ -1,41 +1,43 @@
 # Phase 0 — CI Baseline and Toolchain Notes
 
 - **Phase:** 0 (TD-012)
-- **Status:** CI workflow updated to the workspace-ready gate; local `iced`
-  API/MSRV verification is blocked until `cargo fetch` runs on a networked
-  machine.
+- **Status:** **Complete** — iced 0.14 APIs verified against the resolved
+  graph; CI workspace gate covers fmt, check, clippy, docs, tests, and
+  dependency policy.
 
 ## CI workflow changes
 
-`.github/workflows/ci.yml` now runs:
+`.github/workflows/ci.yml` runs:
 
 - lint job: `cargo fmt --all -- --check`, then `cargo check --workspace
-  --all-targets`, then
-  `cargo clippy --workspace --all-targets -- -D warnings`;
-- test job (Linux + macOS matrix): `cargo test --quiet --workspace`.
+  --all-targets --locked`, then
+  `cargo clippy --workspace --all-targets --locked -- -D warnings`, then
+  `cargo doc --no-deps --workspace --locked` with `RUSTDOCFLAGS="-D warnings"`;
+- test job (Linux + macOS + Windows matrix): `cargo test --quiet --workspace
+  --locked`;
+- dependency-policy job: `cargo deny check`.
 
-This matches the plan command set for the workspace and keeps test output
-quiet on passing runs.
+## Verified toolchain and APIs
 
-## Local baseline observed in this offline host
+- Local toolchain: `rustc 1.100.0` / `cargo 1.100.0`.
+- Resolved UI crate: `iced 0.14.0` (`iced_widget 0.14.2`,
+  `iced_winit 0.14.1`, `iced_tiny_skia 0.14.1` in `Cargo.lock`).
+- Declared MSRV: Rust **1.88** (iced 0.14 requirement), recorded in the
+  workspace package manifests.
+- API compile check: `crates/tgx-desktop/tests/phase0_iced_api.rs` verifies
+  `iced::application`, `Task`, `Subscription`, `Element`, `Theme`,
+  `widget::{text_input, button, row, column, container, scrollable, space,
+  mouse_area, stack, image, svg}`, `window::events`, `keyboard::listen`,
+  `system::theme_changes`, image/SVG handles, and `time::every`.
+- Desktop shell build/run:
+  `cargo build -p tgx-desktop --bin tgx-desktop` and
+  `cargo run -p tgx-desktop --bin tgx-desktop`; a smoke launch with isolated
+  `XDG_*` directories stayed alive on the Wayland desktop host.
 
-Before adding the Phase 0 optional desktop fetch dependencies:
+## Local baseline observed
 
 - `cargo fmt --all -- --check` — exit `0`
-- `cargo check --workspace --all-targets --offline` — exit `0`
-- `cargo clippy -q --workspace --all-targets --offline -- -D warnings` — exit
-  `0`
-- `cargo test --quiet --offline` — exit `0` (49 unit + 9 integration passing
-  before Phase 0 spikes; new spike tests are listed in `docs/phase-0/README.md`)
-
-## Remaining work
-
-1. Run `cargo fetch` with network access and commit the updated `Cargo.lock`
-   (TD-001).
-2. Verify the resolved `iced` feature names/API signatures assumed in ADR 0001
-   and update the ADR to Accepted (TD-012).
-3. Run the workspace CI gate after workspace extraction in Phase 1; current
-   repository is still a single package and the new CI commands are
-   workspace-ready.
-4. Record actual Rust/toolchain version and MSRV decision once the resolved
-   dependency graph is available.
+- `cargo check --workspace --all-targets` — exit `0`
+- `cargo clippy -q --workspace --all-targets -- -D warnings` — exit `0`
+- `cargo test --quiet --workspace` — exit `0`
+- `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace` — exit `0`

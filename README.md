@@ -54,6 +54,9 @@ cp .env.example .env
 ./target/release/tgx login
 ./target/release/tgx download https://t.me/channelname/123
 ./target/release/tgx download --include-comments https://t.me/channelname/123
+
+# Desktop app (iced UI shell)
+cargo run -p tgx-desktop --bin tgx-desktop
 ```
 
 ## Requirements
@@ -73,12 +76,13 @@ the `tgx` binary path is unchanged (`src/main.rs`).
 | `crates/tgx-core` | Shared config, session paths/lock, link parsing, auth/client lifecycle, errors, retry/pacing/timeouts, model types, command/event API, raw TL boundary |
 | `crates/tgx-store` | SQLite persistence (WAL), migrations, account/chat/message/draft/download/media repositories, single-writer actor, settings, cache cleanup, recovery, maintenance, passcode hooks |
 | `crates/tgx-runtime` | Per-account runtime actor, command/event channels, grammers + fake backends, update ingestion/gap reconciliation, reconnect/flood/auth handling, account manager |
-| `crates/tgx-desktop` | Headless boot/auth state machine, validation, Fluent message keys/fallback catalog, view models, accessibility model; iced rendering deferred pending offline crate availability |
+| `crates/tgx-desktop` | `tgx-desktop` iced application shell plus headless boot/auth/main-shell state machines, validation, Fluent message keys/fallback catalog, view models, accessibility model, and virtualized-list widget prototype |
 
 Build and validate from the workspace root:
 
 ```bash
 cargo build --release
+cargo build -p tgx-desktop --bin tgx-desktop
 cargo test --quiet --workspace
 cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings

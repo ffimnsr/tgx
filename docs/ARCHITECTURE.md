@@ -12,7 +12,7 @@ The CLI keeps its existing binary path (`src/main.rs` -> `tgx`) and public
 | `crates/tgx-core` | `tgx-core` | Config, session paths/lock, link parsing, auth/client lifecycle, typed errors, retry/pacing/timeouts, protocol-independent model, command/event API, raw TL boundary |
 | `crates/tgx-store` | `tgx-store` | SQLite schema/migrations, account/dialog/message/draft/download/media repositories, single-writer actor, settings, cache retention, compatibility detection, recovery, maintenance, passcode hooks |
 | `crates/tgx-runtime` | `tgx-runtime` | Per-account runtime actor, backend boundary (grammers + fake), bounded command/event channels, update ingestion/gap reconciliation, auth/reconnect/flood handling, account manager |
-| `crates/tgx-desktop` | `tgx-desktop` | Headless boot/auth/main-shell state machines, validation, Fluent message keys/fallback catalog, view models, keyboard/accessibility model; iced rendering layer deferred pending offline crate availability |
+| `crates/tgx-desktop` | `tgx-desktop` | `tgx-desktop` iced application shell and `widgets::virtual_list` prototype over the headless boot/auth/main-shell state machines, validation, Fluent message keys/fallback catalog, view models, and keyboard/accessibility model |
 
 Dependency direction:
 

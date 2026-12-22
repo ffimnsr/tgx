@@ -7,6 +7,9 @@
 cargo build --release
 ./target/release/tgx --help
 
+# Desktop shell (iced)
+cargo run -p tgx-desktop --bin tgx-desktop
+
 # Workspace checks (offline cache supported with --offline)
 cargo fmt --all -- --check
 cargo check --workspace --all-targets
@@ -23,7 +26,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
 | `crates/tgx-core` | config/session paths, link parser, auth, model, command/event API, raw TL boundary, filename helpers |
 | `crates/tgx-store` | SQLite WAL store, migrations, actor, repositories, search, cache, passcode crypto |
 | `crates/tgx-runtime` | runtime actor, grammers/fake backends, account manager, upload/download, reconnect/flood |
-| `crates/tgx-desktop` | headless boot/auth/main shell, chat list, message history, composer, media, settings, notifications, deep links, accounts, search, passcode, performance fixtures |
+| `crates/tgx-desktop` | `tgx-desktop` iced shell (`src/main.rs`, `src/desktop/`), virtualized-list widget prototype, plus headless boot/auth/main shell, chat list, message history, composer, media, settings, notifications, deep links, accounts, search, passcode, performance fixtures |
 
 See `docs/ARCHITECTURE.md` for the module map and `docs/PLAN-telegram-desktop.md`
 for phase boundaries.

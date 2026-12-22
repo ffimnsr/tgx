@@ -239,6 +239,14 @@ impl VirtualList {
             .unwrap_or(self.estimated_height)
     }
 
+    /// Vertical offset of `index` from the top of the list.
+    pub fn offset_for(&self, index: usize) -> f32 {
+        self.prefix
+            .get(index.min(self.item_count))
+            .copied()
+            .unwrap_or_else(|| self.total_height())
+    }
+
     pub fn visible_range(&self) -> VisibleRange {
         if self.item_count == 0 || !self.viewport_height.is_finite() || self.viewport_height <= 0.0
         {

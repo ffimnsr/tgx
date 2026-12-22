@@ -2,11 +2,17 @@
 name = "tgx-desktop"
 version = "0.2.2"
 edition = "2021"
-description = "Headless boot and auth state machine for the tgx desktop application"
+rust-version = "1.88"
+description = "Desktop application and headless state machines for tgx"
 license = "MIT"
+
+[[bin]]
+name = "tgx-desktop"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+iced = { version = "0.14.0", features = ["image", "svg", "tokio"] }
 argon2 = "0.5"
 base64 = "0.22"
 chacha20poly1305 = "0.10"

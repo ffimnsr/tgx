@@ -1,11 +1,10 @@
 # Phase 4 — Boot and Auth UI
 
 `crates/tgx-desktop` owns the deterministic boot/auth state machine and view
-models. The `iced` rendering layer and `fluent-bundle` loader are deferred
-because neither crate is present in the offline workspace cache (Phase 0
-TD-001 remains open); no network fetch is available in this environment. The
-state machine, validation, message keys, runtime wiring, and headless tests are
-complete so the rendering layer can be added without changing auth behaviour.
+models. The Phase 0 iced shell (`src/desktop/`) wires boot, config, intro, and
+auth screens to this state; `fluent-bundle` loading remains deferred and the
+fallback catalog is used. The state machine, validation, message keys, runtime
+wiring, and headless/iced tests cover auth behaviour.
 
 ## Screens and transitions
 

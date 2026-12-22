@@ -44,10 +44,11 @@ cargo deny check
 - `tgx-core` owns auth/client/retry/config/session dependencies.
 - `tgx-store` uses `rusqlite` (bundled SQLite), `serde`/`serde_json`, `dirs`,
   `tokio`, `thiserror`, and `tracing`.
-- `tgx-desktop` uses `sha2`, `argon2` 0.5, and `chacha20poly1305` 0.10 for
+- `tgx-desktop` uses `iced` 0.14.0 (default features plus `image`, `svg`, and
+  `tokio`; see ADR 0001) for the `tgx-desktop` binary and widget
+  prototype, plus `sha2`, `argon2` 0.5, and `chacha20poly1305` 0.10 for
   passcode-derived encryption of app-owned settings/cache (TD-303).
-- Optional desktop crates (`iced`, `fluent-bundle`, `arboard`, etc.) are not
-  part of the current workspace build; they return in the desktop phase once the
-  offline cache/index can resolve them (Phase 0 blockers TD-001/TD-003/TD-005/TD-012).
+- Remaining optional platform/i18n crates (`fluent-bundle`, `arboard`, `rfd`,
+  `notify-rust`, etc.) stay deferred behind the platform boundary (ADR 0009).
 - Update process and dependency audit gate are documented in `docs/RELEASE.md`
   and enforced by `deny.toml` + cargo-deny in CI.

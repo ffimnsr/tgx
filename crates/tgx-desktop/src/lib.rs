@@ -1,10 +1,9 @@
-//! Headless boot/auth state machine for `tgx-desktop`.
+//! Desktop application and headless state machines for `tgx-desktop`.
 //!
-//! The `iced` rendering layer and `fluent-bundle` loader are deferred because
-//! those crates are not present in the offline workspace cache (Phase 0
-//! TD-001). This crate owns the deterministic state machine, validation,
-//! view-model keys, runtime wiring, and headless tests so the rendering layer
-//! can be added without changing auth behaviour.
+//! The crate provides deterministic boot/auth/main-shell state machines,
+//! validation, view-model keys, runtime wiring, the `iced` application binary
+//! (`src/main.rs` + `src/desktop/`), and the virtualized-list widget prototype.
+//! `fluent-bundle` loading remains deferred; the fallback catalog is used.
 
 pub mod about;
 pub mod accounts;
@@ -41,6 +40,7 @@ pub mod theme;
 pub mod toast;
 pub mod validation;
 pub mod view_state;
+pub mod widgets;
 pub mod window;
 
 pub use accounts::{mask_phone, AccountRow, AccountSwitcherState, MAX_DESKTOP_ACCOUNTS};

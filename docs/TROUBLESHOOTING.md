@@ -18,7 +18,7 @@
 - Check disk space and write permissions for the output directory.
 - JSON output and schema version: see `docs/PATHS.md` and CLI `--help`.
 
-## Desktop (headless modules)
+## Desktop (`tgx-desktop` iced shell)
 
 - Boot errors enter the recovery screen; Retry, Clear cache, or Quit are
   available. Store corruption creates a backup before recovery.
@@ -31,15 +31,20 @@
   SQLite store and session DB are not encrypted by the passcode (ADR 0010).
 - Proxy settings are deferred until `grammers` supports them.
 - Audio/video playback and folder editing are deferred; see known limitations.
+- The iced shell provides boot/config/auth/main chat list, virtualized message
+  history, composer dispatch, and settings/about; full OS notification/file
+  dialog/tray adapters remain deferred.
 
 ## Build issues
 
 - `cargo install --locked` is required because of the pinned dependency graph.
 - If the cargo registry source directory is read-only, use a writable
   `CARGO_HOME` or vendored sources.
-- Platform adapters (`notify-rust`, `rfd`, `arboard`) and the `iced` renderer are
-  deferred because crates were unavailable in the offline build environment;
-  see ADR 0009 and TD-001.
+- `iced` 0.14.0 is pinned for the `tgx-desktop` binary; platform adapters
+  (`notify-rust`, `rfd`, `arboard`, tray) remain deferred behind ADR 0009.
+- If the desktop window cannot open on a minimal Linux host, check X11/Wayland
+  runtime libraries and GPU/Vulkan drivers; the software renderer fallback is
+  included in iced's default feature set.
 
 ## Logs and privacy
 

@@ -40,7 +40,7 @@ account removal.
 
 - Session DB and SQLite store are not encrypted by the passcode (ADR 0010; TD-303/TD-309).
 - Passcode recovery is destructive to encrypted settings/cache (delete `passcode.json`); local store DB remains (documented in ADR 0010 and troubleshooting docs).
-- `iced` rendering and OS adapters remain deferred (TD-001, ADR 0009), so UI-level input sanitization relies on headless state boundaries.
+- The `iced` shell was added in Phase 0 (TD-001); OS adapters and Fluent bundle loading remain deferred (ADR 0009), so OS-level boundary checks still rely on headless state boundaries.
 - Folder editing deferred (TD-312, ADR 0012).
 - Platform code signing/notarization requires release credentials and clean OS hosts; see manual matrix and release checklist.
 - Future updater must follow ADR 0011 before shipping.

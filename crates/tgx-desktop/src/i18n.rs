@@ -1,9 +1,9 @@
-//! Fluent message keys and fallback catalog for the auth flow.
+//! Fluent message keys and fallback catalog for the desktop shell.
 //!
-//! The real `iced`/`fluent-bundle` rendering layer is deferred because those
-//! crates are not available in the offline workspace cache (Phase 0 TD-001).
-//! Views expose [`MessageKey`] values only, so no user-facing auth string is
-//! hardcoded in a view model. The catalog mirrors `locales/en/auth.ftl`.
+//! The `iced` renderer is wired in Phase 0; `fluent-bundle` loading remains
+//! deferred, so the built-in English fallback catalog is used. Views expose
+//! [`MessageKey`] values only, so no user-facing string is hardcoded in a view
+//! model. The catalog mirrors `locales/en/auth.ftl`.
 
 /// Stable Fluent message identifiers used by boot/auth views.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

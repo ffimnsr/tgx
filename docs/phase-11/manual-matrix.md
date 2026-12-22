@@ -11,12 +11,12 @@ no Apple/Windows signing credentials, no live Telegram network).
 | macOS `.app` bundle script | n/a | Script + `Info.plist` added; signing/notarization requires macOS + credentials | n/a | Unsigned dev artifact only; see `scripts/package-macos.sh` |
 | Windows portable/WiX packaging | n/a | n/a | Portable script + WiX source added; signing requires Windows + cert | Unsigned dev artifact only |
 | Dependency audit gate | `deny.toml` + CI cargo-deny configured | CI | CI | `cargo deny` binary not installed on offline host; CI gate is authoritative |
-| Desktop headless flows | Pass (fake backend, store/runtime tests) | Same headless code | Same headless code | `iced` rendering/OS adapters deferred (TD-001/ADR 0009) |
+| Desktop flows | Pass (headless fake backend/store/runtime tests; iced shell binary smoke-launched on Wayland host) | Same headless code | Same headless code | `iced` shell + virtual list prototype added (TD-001/005); OS adapters deferred (ADR 0009) |
 | Passcode lock/encryption | Pass | Same headless code | Same headless code | Session/store DB not encrypted (ADR 0010) |
 | Multi-account switch/removal | Pass | Same headless code | Same headless code | Session files/locks cleaned on removal |
 | Search local/global/in-chat | Pass | Same headless code | Same headless code | Fake backend + store search |
 | Deep links/URL scheme | Headless parser pass; Linux desktop entry registers `tg` | `Info.plist` URL scheme | WiX `tg` ProgId | Live OS forwarding deferred to platform adapters |
-| Live Telegram login/session | Not exercised offline | Not exercised | Not exercised | Fake backend integration only |
+| Live Telegram login/session | Harness implemented; live smoke needs operator credentials | Not exercised | Not exercised | Fake backend integration + `phase0_login` harness |
 | Signing/notarization | Checksum only | Requires Apple credentials | Requires Authenticode cert | Documented in `docs/RELEASE.md` |
 
 ## Sign-off

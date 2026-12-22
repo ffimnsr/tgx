@@ -142,18 +142,18 @@ This section tracks the `tgx-desktop` work. Items are grouped by plan phase and 
 
 ## Phase 0 — Discovery and Decisions
 
-- [ ] **TD-001** Pin the exact `iced` version, feature flags, and upgrade policy. **Done:** `Cargo.lock` records the version; an ADR states why and what APIs are assumed.
+- [x] **TD-001** Pin the exact `iced` version, feature flags, and upgrade policy. **Done:** `Cargo.lock` records the version; an ADR states why and what APIs are assumed.
 - [x] **TD-002** Build a capability matrix for `grammers-client 0.9`: phone code, 2FA, signup, QR, email, dialogs, history, send/edit/delete, albums, upload/download, update stream, folders, search, mark-read, profile, and session list. **Done:** matrix marks each capability high-level, raw TL, or unavailable.
-- [ ] **TD-003** Spike phone + code + 2FA login through the existing `AppClient` outside the CLI. **Done:** a small test harness signs in, handles 2FA, persists the session, and reports errors.
+- [x] **TD-003** Spike phone + code + 2FA login through the existing `AppClient` outside the CLI. **Done:** a small test harness signs in, handles 2FA, persists the session, and reports errors.
 - [x] **TD-004** Spike `stream_updates` into normalized model events and reconnect behavior. **Done:** scripted updates produce idempotent model changes; reconnect path is documented.
-- [ ] **TD-005** Spike responsive iced layout and virtualized message list with 10,000 rows and scroll-anchor preservation. **Done:** benchmark notes and a prototype widget show acceptable scroll behavior.
+- [x] **TD-005** Spike responsive iced layout and virtualized message list with 10,000 rows and scroll-anchor preservation. **Done:** benchmark notes and a prototype widget show acceptable scroll behavior.
 - [x] **TD-006** Spike native file picker, drag-and-drop, clipboard, notifications, tray, and URL scheme registration on Linux, macOS, and Windows. **Done:** platform notes list supported crates and gaps.
 - [x] **TD-007** Freeze MVP scope, non-goals, and a feature parity matrix against tdesktop. **Done:** plan and issue backlog reviewed; deferred items live under Post-MVP.
 - [x] **TD-008** Write ADR for workspace/crate boundaries and CLI compatibility. **Done:** accepted layout, dependency directions, and migration sequence.
 - [x] **TD-009** Write security threat model for credentials, sessions, local cache, media, logs, and passcode. **Done:** threat model names assets, trust boundaries, and controls.
 - [x] **TD-010** Write ADR for design tokens and Fluent localization. **Done:** token categories, theme modes, locale fallback, and RTL plan accepted.
 - [x] **TD-011** Define the fake `TelegramApi` contract for deterministic tests. **Done:** command/event test contract documented and stubbed.
-- [ ] **TD-012** Verify current iced APIs, MSRV/toolchain, and CI baseline. **Done:** CI runs `cargo check`, clippy, tests, and fmt on the workspace.
+- [x] **TD-012** Verify current iced APIs, MSRV/toolchain, and CI baseline. **Done:** CI runs `cargo check`, clippy, tests, and fmt on the workspace.
 
 ## Phase 1 — Workspace and Shared Core
 

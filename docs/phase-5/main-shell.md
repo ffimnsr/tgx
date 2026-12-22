@@ -1,10 +1,10 @@
 # Phase 5 — Main Shell and Chat List
 
 `crates/tgx-desktop` owns the deterministic main-shell state machine and view
-models. The `iced` rendering layer remains deferred because the crate is not
-present in the offline workspace cache (Phase 0 TD-001). Every Phase 5 concern
-is implemented as pure state, wired to `App`, the runtime events, and the store
-actor, and covered by headless tests.
+models. The Phase 0 iced shell renders the main panes, chat list, settings, and
+logout flow over this state; platform/OS adapters remain deferred (ADR 0009).
+Every Phase 5 concern is implemented as pure state, wired to `App`, the runtime
+events, and the store actor, and covered by headless tests.
 
 ## Layout and navigation
 

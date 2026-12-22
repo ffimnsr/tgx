@@ -14,7 +14,7 @@ pub const KNOWN_LIMITATIONS: &[&str] = &[
     "Tray icon and unread badge are deferred (TD-261).",
     "Proxy settings are deferred until grammers support is added (TD-258/TD-413).",
     "Native OS notification and file-dialog adapters require platform crates unavailable offline.",
-    "The iced rendering layer and Fluent bundle loader are deferred (TD-001).",
+    "Fluent .ftl bundle loading remains deferred; the built-in English fallback catalog is used.",
     "Folder editing is deferred; folders are read-only (TD-312).",
     "The passcode encrypts app-owned settings and media cache, not the session/store database (ADR 0010).",
 ];

@@ -12,6 +12,7 @@ resolver = "2"
 name = "tgx"
 version = "0.2.2"
 edition = "2021"
+rust-version = "1.88"
 description = "A CLI tool for downloading Telegram media via MTProto"
 license = "MIT"
 authors = ["Edward Fitz Abucay"]

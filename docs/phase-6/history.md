@@ -1,9 +1,10 @@
 # Phase 6 — Message History
 
 `crates/tgx-desktop/src/message_list/` implements the deterministic message
-history state machine. The `iced` rendering layer remains deferred (Phase 0
-TD-001); every Phase 6 concern is pure state, wired into `MainState`/`App`, and
-covered by unit and headless integration tests.
+history state machine. The Phase 0 iced shell wires the virtualized-list widget
+prototype (`src/widgets/virtual_list.rs`) into chat history rendering; advanced
+media/GPU polish remains a follow-up. Every Phase 6 concern is pure state, wired
+into `MainState`/`App`, and covered by unit and headless integration tests.
 
 ## Module map
 
@@ -58,6 +59,6 @@ covered by unit and headless integration tests.
 
 ## Known follow-ups
 
-- `iced` rendering is deferred with Phase 0 TD-001.
+- Full GPU/layout timing and variable-height message polish remain follow-ups.
 - Runtime media transfer commands remain Phase 8 (`DownloadMedia`/`UploadFile`
   currently report unsupported in the runtime actor).

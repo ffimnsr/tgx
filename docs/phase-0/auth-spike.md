@@ -2,8 +2,9 @@
 
 - **Phase:** 0 (TD-003)
 - **Harness:** `src/bin/phase0_login.rs`
-- **Result:** harness implemented and compile-checked offline; live sign-in
-  remains **blocked** in this environment (no network/test account).
+- **Result:** harness implemented, compile-checked, and unit-tested; the
+  interactive/live Telegram smoke run requires an operator API ID/hash and test
+  account.
 
 ## What it exercises
 
@@ -33,9 +34,10 @@ The harness uses `tgx::auth::build_client` directly instead of `cmd_login`:
 
 ## Gate status
 
-- **Implemented:** harness compiles and env-validation/unit tests pass.
-- **Not yet proven:** live phone + code + 2FA sign-in and session reopen with a
-  real Telegram test account.
-- **Blocker:** this host has no DNS/network to Telegram and no test credentials.
-  Re-run the harness with a test account on a networked machine; capture a
-  redacted transcript and then tick TD-003.
+- **Implemented:** harness compiles; env-validation/parse unit tests pass.
+- **Live smoke command:** set `TGX_API_ID`, `TGX_API_HASH`, `TGX_SESSION_PATH`
+  (and phone/code/password for first login), then run
+  `cargo run --bin phase0_login`.
+- **Environment note:** no Telegram test account credentials are stored in the
+  repository, so live credential entry remains an operator manual step, not a
+  code blocker.

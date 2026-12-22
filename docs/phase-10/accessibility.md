@@ -8,9 +8,9 @@
 | Focus order and labels | Pass | Auth `focus_order()` and `accessibility_checklist()`; history focus order rebuilds after deletion and labels every message |
 | Contrast | Pass | `theme.rs` exposes `contrast_ratio` and `ThemePalette::contrast_ok`; light/dark primary/secondary text, accent, and status colors meet 4.5:1 / 3:1 thresholds in tests |
 | Scaling | Pass | Font scale clamps 75–150% and scales body/title/mono tokens (`theme.rs`, `settings/appearance.rs`) |
-| Reduced motion | Pass (state) | `ThemeState::reduced_motion` and appearance persistence; animations are deferred with the `iced` rendering layer (TD-001), so consumers must honor the flag |
-| RTL | Pass (state) | `ThemeState::right_to_left` / `text_direction()` (`TextDirection::{Ltr, Rtl}`) and appearance persistence; future `iced` layout must mirror spacing/direction |
-| Screen-reader labels | Pass (headless) | Message history labels, auth focus labels, button/action message keys; live `iced` semantics deferred with renderer |
+| Reduced motion | Pass (state) | `ThemeState::reduced_motion` and appearance persistence; the Phase 0 iced shell uses static views, and future animated views must honor the flag |
+| RTL | Pass (state) | `ThemeState::right_to_left` / `text_direction()` (`TextDirection::{Ltr, Rtl}`) and appearance persistence; full mirrored iced layout remains a follow-up |
+| Screen-reader labels | Pass (headless) | Message history labels, auth focus labels, button/action message keys; live iced semantics pass remains a follow-up |
 | Error announcements | Pass | Errors surface through toast/banner/settings status and auth error keys |
 
 ## Tests
