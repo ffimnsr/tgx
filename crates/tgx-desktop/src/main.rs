@@ -10,6 +10,7 @@ use tgx_desktop::window::WindowState;
 use desktop::Desktop;
 
 fn main() -> iced::Result {
+    let _ = dotenvy::dotenv();
     let config_path = resolve_config_path().unwrap_or_else(|_| PathBuf::from("config.toml"));
     let window_state = WindowState::load(&config_path.with_file_name("window-state.json"));
     let (min_width, min_height) = Desktop::min_window_size();

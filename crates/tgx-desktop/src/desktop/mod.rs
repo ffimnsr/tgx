@@ -877,4 +877,20 @@ mod tests {
         assert_eq!(style::truncate_line("hello\nsecond line", 10), "hello");
         assert_eq!(style::truncate_line("abcdefghij", 6), "abcde…");
     }
+
+    #[test]
+    fn boot_with_env_config_skips_config_screen_without_toml() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut app = App::new_booting(dir.path().join("missing-config.toml"));
+        app.complete_boot_with_config(
+            Vec::new(),
+            false,
+            Ok(Some(tgx_core::config::AppConfig {
+                telegram_api_id: 123456,
+                telegram_api_hash: "0123456789abcdef0123456789abcdef".to_string(),
+            })),
+        );
+        assert_eq!(app.screen, Screen::Intro);
+        assert!(app.config.is_some());
+    }
 }

@@ -266,8 +266,18 @@ impl App {
     }
 
     pub fn complete_boot(&mut self, accounts: Vec<AccountRecord>, authorized: bool) {
+        let loaded = load_config(&self.config_path);
+        self.complete_boot_with_config(accounts, authorized, loaded);
+    }
+
+    pub fn complete_boot_with_config(
+        &mut self,
+        accounts: Vec<AccountRecord>,
+        authorized: bool,
+        loaded: anyhow::Result<Option<AppConfig>>,
+    ) {
         self.accounts = accounts;
-        let target = match load_config(&self.config_path) {
+        let target = match loaded {
             Ok(Some(config)) => {
                 self.config = Some(config);
                 self.boot_status = BootStatus::Ready;

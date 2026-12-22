@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use tgx_core::api::{Command, ConnectionState};
-use tgx_core::config::{load_config, AppConfig};
+use tgx_core::config::{load_effective_config, AppConfig};
 use tgx_core::model::{AccountId, FolderId, MessageId, PeerId};
 use tgx_core::session::SessionOptions;
 use tgx_runtime::{spawn_runtime, GrammersBackend, RuntimeConfig, RuntimeHandle};
@@ -43,13 +43,14 @@ pub(crate) async fn bootstrap(mut app: Box<App>, paths: DesktopPaths) -> Box<App
             return app;
         }
     };
-    let config = load_config(&paths.config_path).ok().flatten();
+    let config_result = load_effective_config(&paths.config_path);
+    let config = config_result.as_ref().ok().and_then(|value| value.clone());
     let active_id = accounts
         .iter()
         .find(|account| account.is_active)
         .map(|account| AccountId(account.account_id.to_string()));
     let authorized = config.is_some() && active_id.is_some() && paths.session_path.exists();
-    app.complete_boot(accounts, authorized);
+    app.complete_boot_with_config(accounts, authorized, config_result);
     app.sync_account_switcher();
 
     if let Some(config) = config {
