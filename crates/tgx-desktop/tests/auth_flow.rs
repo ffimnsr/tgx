@@ -242,14 +242,22 @@ async fn password_screen_hint_masked_wrong_retry_flood() {
     let dir = TempDir::new().unwrap();
     let config_path = dir.path().join("config.toml");
     write_config_file(&config_path);
-    let mut app = App::boot(config_path, Vec::new(), false);
+    let mut app = App::boot(config_path.clone(), Vec::new(), false);
     app.start_phone();
     app.auth.on_password_required(Some("pet-name".to_string()));
     assert_eq!(app.auth.screen, AuthScreen::Password);
     let view = app.view_model();
     assert!(view.password_masked);
     assert_eq!(view.subtitle, Some(MessageKey::PasswordHint));
+    assert!(view
+        .error_args
+        .contains(&("hint".to_string(), "pet-name".to_string())));
     assert_eq!(app.auth.hint.as_deref(), Some("pet-name"));
+
+    let mut no_hint = App::boot(config_path, Vec::new(), false);
+    no_hint.start_phone();
+    no_hint.auth.on_password_required(None);
+    assert_eq!(no_hint.view_model().subtitle, None);
 
     app.auth.password = "wrong".to_string();
     let command = app.submit_password().unwrap();
@@ -338,6 +346,34 @@ async fn qr_login_and_email_verification_flows() {
     app.send_command(Command::PollQrLogin).await.unwrap();
     pump_until(&mut app, |app| app.screen == Screen::Main).await;
     assert_eq!(app.active_account, Some(AccountId("42".to_string())));
+
+    // QR login with 2FA password handoff.
+    let fake_password = FakeBackend::new("3");
+    fake_password.push_qr(Ok(tgx_runtime::QrLoginOutcome::PasswordRequired {
+        hint: Some("pet-name".to_string()),
+    }));
+    fake_password.push_password(Ok(tgx_runtime::backend::PasswordOutcome::Authorized {
+        account_id: AccountId("43".to_string()),
+    }));
+    let mut app = App::boot(config_path.clone(), Vec::new(), false);
+    app.attach_runtime(spawn_runtime(
+        fake_password,
+        None,
+        RuntimeConfig::new(AccountId("3".to_string())),
+    ));
+    let cmd = app.start_qr();
+    app.send_command(cmd).await.unwrap();
+    pump_until(&mut app, |app| app.auth.screen == AuthScreen::Password).await;
+    let view = app.view_model();
+    assert_eq!(view.subtitle, Some(MessageKey::PasswordHint));
+    assert!(view
+        .error_args
+        .contains(&("hint".to_string(), "pet-name".to_string())));
+    app.auth.password = "correct".to_string();
+    let cmd = app.submit_password().unwrap();
+    app.send_command(cmd).await.unwrap();
+    pump_until(&mut app, |app| app.screen == Screen::Main).await;
+    assert_eq!(app.active_account, Some(AccountId("43".to_string())));
 
     // Required-email verification flow.
     let fake_email = FakeBackend::new("2");

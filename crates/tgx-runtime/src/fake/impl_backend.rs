@@ -122,6 +122,9 @@ impl RuntimeBackend for FakeBackend {
                 .lock()
                 .map_err(|_| ApiError::Internal("fake lock".into()))?;
             guard.calls.push(FakeCall::CheckPassword);
+            if guard.password_token.is_none() {
+                return Err(ApiError::Auth("password_required".into()));
+            }
             let result = pop(&mut guard.password_results, "CheckPassword");
             match &result {
                 Ok(PasswordOutcome::Authorized { .. }) => {
@@ -131,6 +134,9 @@ impl RuntimeBackend for FakeBackend {
                 }
                 Ok(PasswordOutcome::InvalidPassword) => {}
                 Err(_) => {}
+            }
+            if matches!(result, Ok(PasswordOutcome::InvalidPassword)) {
+                guard.password_token = Some("password-token".into());
             }
             if password.is_empty() {
                 return Err(ApiError::Auth("password_hash_invalid".into()));
@@ -167,14 +173,27 @@ impl RuntimeBackend for FakeBackend {
                 .lock()
                 .map_err(|_| ApiError::Internal("fake lock".into()))?;
             guard.calls.push(FakeCall::RequestQrLogin);
-            if guard.qr_results.is_empty() {
+            let result = if guard.qr_results.is_empty() {
                 Ok(QrLoginOutcome::Token {
                     url: "tg://login?token=ZmFrZS1xci10b2tlbg".to_string(),
                     expires_unix: tgx_core::session::unix_timestamp() as i64 + 30,
                 })
             } else {
                 pop(&mut guard.qr_results, "RequestQrLogin")
+            };
+            match &result {
+                Ok(QrLoginOutcome::PasswordRequired { .. }) => {
+                    guard.auth_token = None;
+                    guard.password_token = Some("password-token".into());
+                }
+                Ok(QrLoginOutcome::Authorized { .. }) => {
+                    guard.authorized = true;
+                    guard.auth_token = None;
+                    guard.password_token = None;
+                }
+                _ => {}
             }
+            result
         })
     }
 

@@ -189,7 +189,9 @@ impl RuntimeBackend for GrammersBackend {
                 tgx_core::api::raw_tl_auth::QrExportOutcome::Authorized { account_id } => {
                     QrLoginOutcome::Authorized { account_id }
                 }
-                tgx_core::api::raw_tl_auth::QrExportOutcome::PasswordRequired { hint } => {
+                tgx_core::api::raw_tl_auth::QrExportOutcome::PasswordRequired(password_token) => {
+                    let hint = password_token.hint().map(str::to_string);
+                    backend.inner.auth.lock().await.password_token = Some(*password_token);
                     QrLoginOutcome::PasswordRequired { hint }
                 }
             })

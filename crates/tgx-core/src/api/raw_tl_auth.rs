@@ -6,17 +6,18 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use grammers_client::client::PasswordToken;
 use grammers_client::{tl, Client};
 
 use crate::model::AccountId;
 use crate::timeout::run_request;
 
 /// Normalized result of one `auth.exportLoginToken` / `auth.importLoginToken` call.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum QrExportOutcome {
     Token { url: String, expires_unix: i64 },
     Authorized { account_id: AccountId },
-    PasswordRequired { hint: Option<String> },
+    PasswordRequired(Box<PasswordToken>),
 }
 
 /// Normalized result of `account.sendVerifyEmailCode`.
@@ -59,9 +60,9 @@ pub async fn export_login_token(
     {
         Ok(resp) => resp,
         Err(error) if is_session_password_needed(&error.to_string()) => {
-            return Ok(QrExportOutcome::PasswordRequired {
-                hint: fetch_password_hint(client, timeout).await,
-            });
+            return Ok(QrExportOutcome::PasswordRequired(Box::new(
+                fetch_password_token(client, timeout).await?,
+            )));
         }
         Err(error) => return Err(error).context("QR login token RPC failed"),
     };
@@ -91,9 +92,9 @@ async fn handle_login_token_response(
             {
                 Ok(resp) => resp,
                 Err(error) if is_session_password_needed(&error.to_string()) => {
-                    return Ok(QrExportOutcome::PasswordRequired {
-                        hint: fetch_password_hint(client, timeout).await,
-                    });
+                    return Ok(QrExportOutcome::PasswordRequired(Box::new(
+                        fetch_password_token(client, timeout).await?,
+                    )));
                 }
                 Err(error) => return Err(error).context("QR login token migration failed"),
             };
@@ -135,17 +136,16 @@ fn extract_authorized_account(
     }
 }
 
-async fn fetch_password_hint(client: &Client, timeout: Option<Duration>) -> Option<String> {
+async fn fetch_password_token(client: &Client, timeout: Option<Duration>) -> Result<PasswordToken> {
     let resp = run_request(
         timeout,
         "2FA password info timed out",
         client.invoke(&tl::functions::account::GetPassword {}),
     )
     .await
-    .ok()?
-    .ok()?;
+    .context("Failed to request 2FA password info")??;
     let tl::enums::account::Password::Password(pw) = resp;
-    pw.hint
+    Ok(PasswordToken::new(pw))
 }
 
 fn is_session_password_needed(message: &str) -> bool {

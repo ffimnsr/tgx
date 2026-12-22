@@ -334,9 +334,6 @@ pub fn auth_view<'a>(app: &'a App, palette: &ThemePalette) -> Element<'a, Messag
             }
         }
         AuthScreen::Password => {
-            if let Some(hint) = &app.auth.hint {
-                form = form.push(text(hint.clone()).size(13).color(secondary));
-            }
             form = form
                 .push(
                     text_input(&app.label(MessageKey::PasswordLabel), &app.auth.password)

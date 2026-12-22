@@ -5,7 +5,9 @@ use std::time::Duration;
 use support::{recv_matching, temp_store};
 use tgx_core::api::{ApiError, AuthState, Command, ConnectionState, Event};
 use tgx_core::model::{AccountId, FolderId, MessageId, PeerId};
-use tgx_runtime::backend::{BackendUpdate, SignInOutcome, UpdateEnvelope};
+use tgx_runtime::backend::{
+    BackendUpdate, PasswordOutcome, QrLoginOutcome, SignInOutcome, UpdateEnvelope,
+};
 use tgx_runtime::{spawn_runtime, FakeBackend, RuntimeConfig};
 
 fn config(account: &str) -> RuntimeConfig {
@@ -123,6 +125,39 @@ async fn auth_code_password_login_and_token_cleanup() {
             }
         )
     })
+    .await;
+    assert!(!fake.has_auth_token());
+    handle.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn qr_password_required_then_check_password_authorizes() {
+    let fake = FakeBackend::new("4");
+    fake.push_qr(Ok(QrLoginOutcome::PasswordRequired {
+        hint: Some("pet".to_string()),
+    }));
+    fake.push_password(Ok(PasswordOutcome::Authorized {
+        account_id: AccountId("44".to_string()),
+    }));
+    let handle = spawn_runtime(fake.clone(), None, config("4"));
+
+    handle.send(Command::RequestQrLogin).await.unwrap();
+    recv_matching(&handle, |event| {
+        matches!(event, Event::PasswordRequired { hint, .. } if hint.as_deref() == Some("pet"))
+    })
+    .await;
+    assert!(fake.has_auth_token());
+
+    handle
+        .send(Command::CheckPassword {
+            password: "secret-password".to_string(),
+        })
+        .await
+        .unwrap();
+    recv_matching(
+        &handle,
+        |event| matches!(event, Event::LoginCompleted { account_id, .. } if account_id.0 == "44"),
+    )
     .await;
     assert!(!fake.has_auth_token());
     handle.shutdown().await.unwrap();

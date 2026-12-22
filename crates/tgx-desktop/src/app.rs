@@ -938,7 +938,10 @@ impl App {
                     }
                     AuthScreen::Password => {
                         model.title = MessageKey::PasswordTitle;
-                        model.subtitle = Some(MessageKey::PasswordHint);
+                        if let Some(hint) = &self.auth.hint {
+                            model.subtitle = Some(MessageKey::PasswordHint);
+                            model.error_args.push(("hint".to_string(), hint.clone()));
+                        }
                         model.labels = vec![MessageKey::PasswordLabel, MessageKey::PasswordSubmit];
                         model.primary_action = Some(MessageKey::PasswordSubmit);
                         model.password_masked = true;
