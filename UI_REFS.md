@@ -377,6 +377,7 @@ Defined in [`crates/tgx-desktop/src/theme.rs`](crates/tgx-desktop/src/theme.rs) 
 | `[SCHED-01..02]` | `crates/tgx-desktop/src/desktop/views_scheduled.rs` | `scheduled_messages_panel`, `schedule_picker_strip` |
 | `[BOT-01..03]` | `crates/tgx-desktop/src/desktop/views_bots.rs` | `composer_bot_overlays`, `bot_commands_popup`, `inline_results_popup`, `reply_keyboard_view`, `callback_alert_banner` |
 | `[PLAYER-01..02]` | `crates/tgx-desktop/src/desktop/views_player.rs` | `bubble_media_card`, `mini_player_bar`, `media_viewer_overlay` |
+| `[CTX-MENU]` / `[SELECT-TEXT]` | `crates/tgx-desktop/src/desktop/views_context_menu.rs` | `selection_action_bar`, `message_context_menu_overlay`, `select_text_modal`, `forward_picker_modal`, `delete_confirm_modal` |
 | `[COMPOSER-01..03]` | `crates/tgx-desktop/src/desktop/views_chat.rs` | `composer_area`, `context_strip` |
 | `[INFO-01..05]` | `crates/tgx-desktop/src/desktop/views_info.rs` | `info_panel`, `meta_row`, `tab_button`, `shared_tab_content` |
 | `[DRAWER-01..04]` | `crates/tgx-desktop/src/desktop/views_drawer.rs` | `drawer_overlay`, `drawer_row`, `night_mode_row` |

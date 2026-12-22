@@ -10,6 +10,7 @@ mod views_auth;
 mod views_bots;
 mod views_chat;
 mod views_chat_list;
+mod views_context_menu;
 mod views_drawer;
 mod views_info;
 mod views_main;
@@ -105,6 +106,8 @@ pub struct Desktop {
     pub(crate) info_tab: InfoTab,
     pub(crate) player: tgx_desktop::media::MediaPlaybackController,
     pub(crate) media_viewer_open: bool,
+    pub(crate) select_text_editor: Option<(MessageId, iced::widget::text_editor::Content)>,
+    pub(crate) forward_message_ids: Option<Vec<MessageId>>,
 }
 
 impl Desktop {
@@ -144,6 +147,8 @@ impl Desktop {
             info_tab: InfoTab::Media,
             player: tgx_desktop::media::MediaPlaybackController::new(),
             media_viewer_open: false,
+            select_text_editor: None,
+            forward_message_ids: None,
         };
         let task = Task::perform(tasks::bootstrap(Box::new(app), paths), |app| {
             Message::Booted(share(app))
@@ -768,158 +773,4 @@ pub(crate) fn next_language(app: &App) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use tgx_desktop::menu::SettingsSection;
-    use tgx_desktop::theme::ThemeMode;
-
-    #[test]
-    fn shared_app_slot_is_single_take_and_cloneable() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let app = App::new_booting(dir.path().join("config.toml"));
-        let shared = share(Box::new(app));
-        let cloned = shared.clone();
-        assert!(take_app(&shared).is_some());
-        assert!(take_app(&cloned).is_none());
-    }
-
-    #[test]
-    fn theme_cycle_matches_persisted_values() {
-        assert_eq!(next_theme("system"), "light");
-        assert_eq!(next_theme("light"), "dark");
-        assert_eq!(next_theme("dark"), "system");
-    }
-
-    #[test]
-    fn ui_overlays_and_escape_stack_unwinds_in_tdesktop_order() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let app = App::new_booting(dir.path().join("config.toml"));
-        let mut desktop = Desktop {
-            app: Some(app),
-            paths: DesktopPaths {
-                config_path: dir.path().join("config.toml"),
-                db_path: dir.path().join("store.db"),
-                session_path: dir.path().join("session"),
-                cache_root: None,
-            },
-            message_scroll: VirtualList::fixed(
-                0,
-                MESSAGE_ROW_HEIGHT,
-                520.0,
-                DEFAULT_MESSAGE_OVERSCAN,
-            ),
-            message_items: Vec::new(),
-            applied_scroll_offset: 0.0,
-            last_chat: None,
-            last_first_message: None,
-            last_screen: None,
-            window_height: INITIAL_WINDOW_HEIGHT,
-            runtime_starting: false,
-            status_error: None,
-            closing: false,
-            drawer_accounts_open: false,
-            settings_home: false,
-            info_tab: InfoTab::Media,
-            player: tgx_desktop::media::MediaPlaybackController::new(),
-            media_viewer_open: false,
-        };
-
-        let _ = desktop.update(Message::ToggleDrawer);
-        assert!(desktop.app().unwrap().main.menu.open);
-        let _ = desktop.update(Message::ToggleNightMode);
-        assert_eq!(desktop.app().unwrap().theme.mode(), ThemeMode::Dark);
-        let _ = desktop.update(Message::OpenSettingsHome);
-        assert!(!desktop.app().unwrap().main.menu.open);
-        assert!(desktop.settings_home());
-        assert!(desktop.app().unwrap().main.settings.is_some());
-
-        let _ = desktop.update(Message::OpenSettings(SettingsSection::Appearance));
-        assert!(!desktop.settings_home());
-        let _ = desktop.update(Message::EscapePressed);
-        assert!(desktop.settings_home());
-        let _ = desktop.update(Message::EscapePressed);
-        assert!(desktop.app().unwrap().main.settings.is_none());
-
-        let _ = desktop.update(Message::ToggleInfoPanel);
-        assert!(desktop.app().unwrap().main.info_panel.is_some());
-        let _ = desktop.update(Message::EscapePressed);
-        assert!(desktop.app().unwrap().main.info_panel.is_none());
-    }
-
-    #[test]
-    fn truncate_line_clamps_multiline_previews() {
-        assert_eq!(style::truncate_line("hello\nsecond line", 10), "hello");
-        assert_eq!(style::truncate_line("abcdefghij", 6), "abcde…");
-    }
-
-    #[test]
-    fn boot_with_env_config_skips_config_screen_without_toml() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let mut app = App::new_booting(dir.path().join("missing-config.toml"));
-        app.complete_boot_with_config(
-            Vec::new(),
-            false,
-            Ok(Some(tgx_core::config::AppConfig {
-                telegram_api_id: 123456,
-                telegram_api_hash: "0123456789abcdef0123456789abcdef".to_string(),
-            })),
-        );
-        assert_eq!(app.screen, Screen::Intro);
-        assert!(app.config.is_some());
-    }
-
-    #[test]
-    fn connection_changed_before_main_screen_is_preserved() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let mut app = App::new_booting(dir.path().join("missing-config.toml"));
-        app.screen = Screen::Intro;
-        let _ = iced::futures::executor::block_on(app.handle_event(
-            tgx_core::api::Event::ConnectionChanged {
-                state: tgx_core::api::ConnectionState::Connected,
-            },
-        ));
-        assert_eq!(
-            app.main.banner.connection(),
-            tgx_core::api::ConnectionState::Connected
-        );
-        assert_eq!(app.main.banner.message_key(), None);
-    }
-
-    #[test]
-    fn switching_chat_keeps_app_mounted_without_splash() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let mut app = App::new_booting(dir.path().join("missing-config.toml"));
-        app.screen = Screen::Main;
-        let mut desktop = Desktop {
-            app: Some(app),
-            paths: DesktopPaths {
-                config_path: dir.path().join("config.toml"),
-                db_path: dir.path().join("store.db"),
-                session_path: dir.path().join("session"),
-                cache_root: None,
-            },
-            message_scroll: VirtualList::fixed(
-                0,
-                MESSAGE_ROW_HEIGHT,
-                520.0,
-                DEFAULT_MESSAGE_OVERSCAN,
-            ),
-            message_items: Vec::new(),
-            applied_scroll_offset: 0.0,
-            last_chat: None,
-            last_first_message: None,
-            last_screen: Some(Screen::Main),
-            window_height: INITIAL_WINDOW_HEIGHT,
-            runtime_starting: false,
-            status_error: None,
-            closing: false,
-            drawer_accounts_open: false,
-            settings_home: false,
-            info_tab: InfoTab::Media,
-            player: tgx_desktop::media::MediaPlaybackController::new(),
-            media_viewer_open: false,
-        };
-        let _ = desktop.update(Message::OpenChat(PeerId(42)));
-        assert!(desktop.app().is_some());
-    }
-}
+mod tests;

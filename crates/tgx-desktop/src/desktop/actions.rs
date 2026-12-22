@@ -186,6 +186,141 @@ impl Desktop {
             Message::CancelReplyOrEdit => {
                 let _ = app.main.composer.cancel_banner();
             }
+            Message::OpenMessageContextMenu(message_id) => {
+                let _ = app.main.chat_pane.open_context_menu(message_id);
+            }
+            Message::CloseMessageContextMenu => {
+                app.main.chat_pane.close_context_menu();
+            }
+            Message::RunMessageContextAction(message_id, action) => {
+                app.main.chat_pane.close_context_menu();
+                let Some(peer_id) = app.main.chat_pane.peer_id else {
+                    return Task::none();
+                };
+                match app
+                    .main
+                    .perform_message_action(peer_id, message_id, action, None)
+                {
+                    tgx_desktop::message_list::MessageActionOutcome::Copy(copied) => {
+                        app.copy_text(copied.clone());
+                        return iced::clipboard::write(copied);
+                    }
+                    tgx_desktop::message_list::MessageActionOutcome::Reply { message_id } => {
+                        app.main.composer.begin_reply(message_id);
+                    }
+                    tgx_desktop::message_list::MessageActionOutcome::Edit { message_id, text } => {
+                        app.main.composer.begin_edit(message_id, text);
+                    }
+                    tgx_desktop::message_list::MessageActionOutcome::Command(command) => {
+                        return self.dispatch_command(command);
+                    }
+                    tgx_desktop::message_list::MessageActionOutcome::NeedsForwardTarget(ids) => {
+                        self.forward_message_ids = Some(ids);
+                    }
+                    tgx_desktop::message_list::MessageActionOutcome::Confirmation { .. }
+                    | tgx_desktop::message_list::MessageActionOutcome::Selected(_)
+                    | tgx_desktop::message_list::MessageActionOutcome::Disabled(_)
+                    | tgx_desktop::message_list::MessageActionOutcome::Error(_) => {}
+                }
+            }
+            Message::OpenSelectText(message_id) => {
+                app.main.chat_pane.close_context_menu();
+                if let Some(msg) = app.main.chat_pane.message(message_id) {
+                    if !msg.text.trim().is_empty() {
+                        self.select_text_editor = Some((
+                            message_id,
+                            iced::widget::text_editor::Content::with_text(&msg.text),
+                        ));
+                    }
+                }
+            }
+            Message::SelectTextEditorAction(action) => {
+                if !action.is_edit() {
+                    if let Some((_, content)) = &mut self.select_text_editor {
+                        content.perform(action);
+                    }
+                }
+            }
+            Message::CopySelectedTextModal => {
+                if let Some((_, content)) = &self.select_text_editor {
+                    let copied = content.selection().unwrap_or_else(|| content.text());
+                    app.copy_text(copied.clone());
+                    self.select_text_editor = None;
+                    return iced::clipboard::write(copied);
+                }
+            }
+            Message::CopyAllTextModal => {
+                if let Some((_, content)) = &self.select_text_editor {
+                    let copied = content.text();
+                    app.copy_text(copied.clone());
+                    self.select_text_editor = None;
+                    return iced::clipboard::write(copied);
+                }
+            }
+            Message::CloseSelectText => {
+                self.select_text_editor = None;
+            }
+            Message::ToggleMessageSelection(message_id) => {
+                app.main.chat_pane.selection.toggle(message_id);
+            }
+            Message::CopySelectedMessages => {
+                let copied = app
+                    .main
+                    .chat_pane
+                    .selection
+                    .copy_selected_text(&app.main.chat_pane.messages);
+                app.main.chat_pane.selection.exit();
+                if !copied.is_empty() {
+                    app.copy_text(copied.clone());
+                    return iced::clipboard::write(copied);
+                }
+            }
+            Message::ForwardSelectedMessages => {
+                let ids = app.main.chat_pane.selection.selected_ids();
+                if !ids.is_empty() {
+                    self.forward_message_ids = Some(ids);
+                }
+            }
+            Message::DeleteSelectedMessages => {
+                if let Some(peer_id) = app.main.chat_pane.peer_id {
+                    let ids = app.main.chat_pane.selection.selected_ids();
+                    if !ids.is_empty() {
+                        app.main.chat_pane.pending_delete =
+                            Some(tgx_desktop::message_list::PendingDelete {
+                                peer_id,
+                                message_ids: ids,
+                            });
+                    }
+                }
+            }
+            Message::ExitMessageSelection => {
+                app.main.chat_pane.selection.exit();
+            }
+            Message::ConfirmDeleteMessages => {
+                app.main.chat_pane.selection.exit();
+                if let Some(command) = app.main.confirm_pending_delete() {
+                    return self.dispatch_command(command);
+                }
+            }
+            Message::CancelDeleteMessages => {
+                app.main.cancel_pending_delete();
+            }
+            Message::ConfirmForwardTo(to_peer) => {
+                let ids = self.forward_message_ids.take().unwrap_or_default();
+                app.main.chat_pane.selection.exit();
+                if let Some(from_peer) = app.main.chat_pane.peer_id {
+                    if !ids.is_empty() {
+                        return self.dispatch_command(tgx_core::api::Command::ForwardMessages {
+                            from_peer,
+                            to_peer,
+                            message_ids: ids,
+                        });
+                    }
+                }
+            }
+            Message::CancelForwardPicker => {
+                self.forward_message_ids = None;
+            }
             Message::PickAttachment => {
                 let _ = app.pick_attachment_files();
             }
@@ -532,7 +667,17 @@ impl Desktop {
                 self.player.stop();
             }
             Message::EscapePressed => {
-                if self.media_viewer_open {
+                if self.select_text_editor.is_some() {
+                    self.select_text_editor = None;
+                } else if self.forward_message_ids.is_some() {
+                    self.forward_message_ids = None;
+                } else if app.main.chat_pane.pending_delete.is_some() {
+                    app.main.cancel_pending_delete();
+                } else if app.main.chat_pane.context_menu.is_some() {
+                    app.main.chat_pane.close_context_menu();
+                } else if app.main.chat_pane.selection.active {
+                    app.main.chat_pane.selection.exit();
+                } else if self.media_viewer_open {
                     self.media_viewer_open = false;
                     if self.player.snapshot().has_video {
                         self.player.pause();

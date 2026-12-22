@@ -2,7 +2,9 @@
 //! search bar, chat canvas with left/right aligned asymmetric bubbles, floating
 //! jump-to-bottom button, and docked borderless composer.
 
-use iced::widget::{button, column, container, row, space, stack, text, text_input, Column, Row};
+use iced::widget::{
+    button, column, container, mouse_area, row, space, stack, text, text_input, Column, Row,
+};
 use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
 use tgx_core::api::ConnectionState;
@@ -19,6 +21,7 @@ use super::icons::{icon, Icon};
 use super::style;
 use super::view::error_text;
 use super::views_bots::{composer_bot_overlays, inline_keyboard_view};
+use super::views_context_menu::selection_action_bar;
 use super::views_player::{bubble_media_card, mini_player_bar};
 use super::views_rich_text::rich_message_body;
 use super::views_scheduled::{formatting_toolbar, schedule_picker_strip, scheduled_messages_panel};
@@ -52,6 +55,11 @@ pub fn chat_pane<'a>(
     let mut pane = Column::new().height(Fill).width(Fill);
     pane = pane.push(chat_header(app, peer_id, palette));
     pane = pane.push(style::divider_h(palette));
+
+    if let Some(select_bar) = selection_action_bar(app, palette) {
+        pane = pane.push(select_bar);
+        pane = pane.push(style::divider_h(palette));
+    }
 
     if app.main.header.search_open {
         pane = pane.push(in_chat_search_bar(app, palette));
@@ -640,12 +648,28 @@ fn bubble_row<'a>(
         ));
     }
 
+    let is_selected = app.main.chat_pane.selection.is_selected(bubble.message_id);
+    let selection_active = app.main.chat_pane.selection.active;
+
     let bubble_card = container(col)
         .padding(Padding::from([7.0, 11.0]))
         .max_width(style::MAX_BUBBLE_WIDTH)
-        .style(move |_| style::bubble(&palette, outbound));
+        .style(move |_| {
+            let mut st = style::bubble(&palette, outbound);
+            if is_selected {
+                st.border = st.border.color(accent).width(2.0);
+            }
+            st
+        });
 
-    align_bubble(bubble_card.into(), bubble, outbound, show_sender)
+    let mut interactive = mouse_area(bubble_card)
+        .on_right_press(Message::OpenMessageContextMenu(bubble.message_id))
+        .on_double_click(Message::OpenSelectText(bubble.message_id));
+    if selection_active {
+        interactive = interactive.on_press(Message::ToggleMessageSelection(bubble.message_id));
+    }
+
+    align_bubble(interactive.into(), bubble, outbound, show_sender)
 }
 
 fn align_bubble<'a>(
@@ -724,6 +748,12 @@ fn bubble_footer<'a>(
         button(icon(Icon::Reply, 11.0, reply_tint))
             .on_press(Message::ReplyTo(bubble.message_id))
             .padding(2.0)
+            .style(move |_, status| style::icon_button(&palette, status)),
+    )
+    .push(
+        button(text("⋯").size(11).color(reply_tint))
+            .on_press(Message::OpenMessageContextMenu(bubble.message_id))
+            .padding(Padding::from([0.0, 3.0]))
             .style(move |_, status| style::icon_button(&palette, status)),
     )
     .into()

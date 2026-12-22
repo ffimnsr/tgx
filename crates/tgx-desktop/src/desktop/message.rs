@@ -6,6 +6,7 @@ use tgx_core::model::{AccountId, FolderId, MessageId, PeerId};
 use tgx_desktop::composer::formatting::{FormatStyle, SchedulePreset};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::menu::SettingsSection;
+use tgx_desktop::message_list::MessageContextAction;
 use tgx_desktop::theme::{SystemTheme, ThemeMode};
 
 use super::{InfoTab, SharedApp};
@@ -74,6 +75,23 @@ pub enum Message {
     SendComposer,
     ReplyTo(MessageId),
     CancelReplyOrEdit,
+    OpenMessageContextMenu(MessageId),
+    CloseMessageContextMenu,
+    RunMessageContextAction(MessageId, MessageContextAction),
+    OpenSelectText(MessageId),
+    SelectTextEditorAction(iced::widget::text_editor::Action),
+    CopySelectedTextModal,
+    CopyAllTextModal,
+    CloseSelectText,
+    ToggleMessageSelection(MessageId),
+    CopySelectedMessages,
+    ForwardSelectedMessages,
+    DeleteSelectedMessages,
+    ExitMessageSelection,
+    ConfirmDeleteMessages,
+    CancelDeleteMessages,
+    ConfirmForwardTo(PeerId),
+    CancelForwardPicker,
     PickAttachment,
     RemoveAttachment(usize),
     ToggleFormattingToolbar,

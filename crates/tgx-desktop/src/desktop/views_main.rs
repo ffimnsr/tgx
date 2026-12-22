@@ -12,8 +12,8 @@ use tgx_desktop::App;
 use super::style;
 use super::view::error_text;
 use super::{
-    views_chat, views_chat_list, views_drawer, views_info, views_overlays, views_player,
-    views_rail, views_settings, Desktop, Message,
+    views_chat, views_chat_list, views_context_menu, views_drawer, views_info, views_overlays,
+    views_player, views_rail, views_settings, Desktop, Message,
 };
 
 pub fn main_view<'a>(
@@ -110,6 +110,22 @@ pub fn main_view<'a>(
 
     if let Some(player_overlay) = views_player::media_viewer_overlay(state, palette) {
         layers.push(player_overlay);
+    }
+
+    if let Some(ctx_menu) = views_context_menu::message_context_menu_overlay(app, palette) {
+        layers.push(ctx_menu);
+    }
+
+    if let Some(select_modal) = views_context_menu::select_text_modal(state, palette) {
+        layers.push(select_modal);
+    }
+
+    if let Some(fwd_modal) = views_context_menu::forward_picker_modal(state, app, palette) {
+        layers.push(fwd_modal);
+    }
+
+    if let Some(del_modal) = views_context_menu::delete_confirm_modal(app, palette) {
+        layers.push(del_modal);
     }
 
     if let Some(toasts) = views_overlays::toast_overlay(app, palette) {
