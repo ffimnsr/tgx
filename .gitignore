@@ -35,6 +35,7 @@ downloads/
 /*.md
 !README.md
 !ISSUES.md
+!UI_REFS.md
 
 
 /examples/
