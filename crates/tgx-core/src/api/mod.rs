@@ -6,6 +6,10 @@ use thiserror::Error;
 pub mod commands;
 pub mod events;
 pub mod raw_tl;
+pub mod raw_tl_auth;
+pub mod raw_tl_bots;
+pub mod raw_tl_scheduled;
+pub mod raw_tl_stream;
 
 pub use commands::{Command, CommandEnvelope, HistoryDirection};
 pub use events::{AuthState, ConnectionState, Event};

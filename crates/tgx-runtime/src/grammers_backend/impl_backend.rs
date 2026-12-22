@@ -1,197 +1,4 @@
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
-use grammers_client::client::{LoginToken, PasswordToken, UpdatesConfiguration};
-use grammers_client::media::InputMedia;
-use grammers_client::message::InputMessage;
-use grammers_client::peer::Peer as GrammersPeer;
-use grammers_client::Client;
-use grammers_session::types::{PeerId as SessionPeerId, PeerRef};
-use tokio::sync::mpsc;
-
-use tgx_core::api::{ApiError, ConnectionState, HistoryDirection};
-use tgx_core::auth::SessionOptions;
-use tgx_core::client::ResilientClient;
-use tgx_core::error::CoreError;
-use tgx_core::model::{AccountId, Folder, FolderId, Message, MessageId, Peer, PeerId};
-
-use crate::avatars::{
-    avatar_cache_dir, avatar_file_path, cached_avatar_path, peer_photo_id, spawn_avatar_downloads,
-    user_photo_id, AvatarDownloadJob,
-};
-use crate::backend::{
-    BackendUpdate, BoxFuture, DialogPage, HistoryPage, PasswordOutcome, RuntimeBackend,
-    SessionInfo, SignInOutcome, UpdateEnvelope,
-};
-use crate::convert::{
-    account_id_from_user, convert_dialog, convert_message, convert_peer, convert_update,
-    convert_user, dialog_preview,
-};
-
-const REQUEST_TIMEOUT: Option<Duration> = Some(Duration::from_secs(30));
-
-#[derive(Default)]
-struct AuthTokens {
-    login_token: Option<LoginToken>,
-    password_token: Option<PasswordToken>,
-}
-
-struct GrammersInner {
-    api_id: i32,
-    api_hash: String,
-    session_path: PathBuf,
-    session_options: SessionOptions,
-    resilient: tokio::sync::Mutex<Option<Arc<ResilientClient>>>,
-    auth: tokio::sync::Mutex<AuthTokens>,
-    updates_rx: tokio::sync::Mutex<Option<mpsc::Receiver<UpdateEnvelope>>>,
-    updates_tx: mpsc::Sender<UpdateEnvelope>,
-    peer_cache: Mutex<HashMap<i64, PeerRef>>,
-}
-
-/// Live grammers-backed implementation of [`RuntimeBackend`].
-#[derive(Clone)]
-pub struct GrammersBackend {
-    account_id: AccountId,
-    inner: Arc<GrammersInner>,
-}
-
-impl GrammersBackend {
-    pub fn new(
-        account_id: impl Into<AccountId>,
-        api_id: i32,
-        api_hash: impl Into<String>,
-        session_path: PathBuf,
-        session_options: SessionOptions,
-    ) -> Self {
-        let (updates_tx, updates_rx) = mpsc::channel(tgx_core::api::EVENT_CHANNEL_CAPACITY);
-        Self {
-            account_id: account_id.into(),
-            inner: Arc::new(GrammersInner {
-                api_id,
-                api_hash: api_hash.into(),
-                session_path,
-                session_options,
-                resilient: tokio::sync::Mutex::new(None),
-                auth: tokio::sync::Mutex::new(AuthTokens::default()),
-                updates_rx: tokio::sync::Mutex::new(Some(updates_rx)),
-                updates_tx,
-                peer_cache: Mutex::new(HashMap::new()),
-            }),
-        }
-    }
-
-    pub fn account_id(&self) -> &AccountId {
-        &self.account_id
-    }
-
-    async fn resilient(&self) -> Result<Arc<ResilientClient>, ApiError> {
-        let mut guard = self.inner.resilient.lock().await;
-        if let Some(resilient) = guard.as_ref() {
-            return Ok(Arc::clone(resilient));
-        }
-        let resilient = ResilientClient::new(
-            self.inner.api_id,
-            self.inner.session_path.clone(),
-            self.inner.session_options,
-        )
-        .await
-        .map_err(anyhow_error)?;
-        let resilient = Arc::new(resilient);
-        *guard = Some(Arc::clone(&resilient));
-        Ok(resilient)
-    }
-
-    async fn client(&self) -> Result<Client, ApiError> {
-        Ok(self.resilient().await?.client().await)
-    }
-
-    async fn resolve_peer_ref(&self, peer_id: PeerId) -> Result<PeerRef, ApiError> {
-        if let Ok(cache) = self.inner.peer_cache.lock() {
-            if let Some(peer_ref) = cache.get(&peer_id.0) {
-                return Ok(*peer_ref);
-            }
-        }
-        let resilient = self.resilient().await?;
-        let mut candidates = Vec::new();
-        if let Some(id) = SessionPeerId::user(peer_id.0) {
-            candidates.push(id);
-        }
-        if let Some(id) = SessionPeerId::channel(peer_id.0) {
-            candidates.push(id);
-        }
-        if let Some(id) = SessionPeerId::chat(peer_id.0.abs()) {
-            candidates.push(id);
-        }
-        for candidate in candidates {
-            if let Some(peer_ref) = resilient.peer_ref(candidate).await {
-                if let Ok(mut cache) = self.inner.peer_cache.lock() {
-                    cache.insert(peer_id.0, peer_ref);
-                }
-                return Ok(peer_ref);
-            }
-        }
-        Err(ApiError::NotFound(format!("peer {} not found", peer_id)))
-    }
-
-    fn cache_peer_ref(&self, peer_id: PeerId, peer_ref: PeerRef) {
-        if let Ok(mut cache) = self.inner.peer_cache.lock() {
-            cache.insert(peer_id.0, peer_ref);
-        }
-    }
-
-    async fn spawn_update_stream(
-        &self,
-        client: Client,
-        updates: mpsc::UnboundedReceiver<grammers_session::updates::UpdatesLike>,
-    ) {
-        let tx = self.inner.updates_tx.clone();
-        tokio::spawn(async move {
-            let mut stream = client
-                .stream_updates(updates, UpdatesConfiguration::default())
-                .await;
-            loop {
-                match stream.next().await {
-                    Ok(update) => {
-                        if let Some(payload) = convert_update(update) {
-                            let envelope = UpdateEnvelope {
-                                cursor: None,
-                                payload,
-                            };
-                            if tx.send(envelope).await.is_err() {
-                                break;
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        let is_transport_drop = matches!(
-                            error,
-                            grammers_client::InvocationError::Io(_)
-                                | grammers_client::InvocationError::Dropped
-                        );
-                        if !is_transport_drop {
-                            tracing::warn!(
-                                error = %error,
-                                "ignoring non-transport update stream error"
-                            );
-                            tokio::time::sleep(Duration::from_millis(500)).await;
-                            continue;
-                        }
-                        tracing::warn!(error = %error, "update stream disconnected, reconnecting");
-                        let _ = tx
-                            .send(UpdateEnvelope {
-                                cursor: None,
-                                payload: BackendUpdate::Connection(ConnectionState::Reconnecting),
-                            })
-                            .await;
-                        break;
-                    }
-                }
-            }
-        });
-    }
-}
+use super::*;
 
 impl RuntimeBackend for GrammersBackend {
     fn subscribe_updates(&self) -> BoxFuture<Result<mpsc::Receiver<UpdateEnvelope>, ApiError>> {
@@ -241,6 +48,7 @@ impl RuntimeBackend for GrammersBackend {
                 let mut auth = backend.inner.auth.lock().await;
                 auth.login_token = None;
                 auth.password_token = None;
+                auth.phone_number = None;
             }
             let mut guard = backend.inner.resilient.lock().await;
             *guard = None;
@@ -277,7 +85,9 @@ impl RuntimeBackend for GrammersBackend {
                 .request_login_code(&phone, &backend.inner.api_hash)
                 .await
                 .map_err(invocation_error)?;
-            backend.inner.auth.lock().await.login_token = Some(token);
+            let mut auth = backend.inner.auth.lock().await;
+            auth.login_token = Some(token);
+            auth.phone_number = Some(phone);
             Ok(())
         })
     }
@@ -360,8 +170,83 @@ impl RuntimeBackend for GrammersBackend {
         })
     }
 
-    fn request_qr_login(&self) -> BoxFuture<Result<(), ApiError>> {
-        Box::pin(async move { Err(ApiError::unsupported("QR login is deferred (ADR 0005)")) })
+    fn request_qr_login(&self) -> BoxFuture<Result<QrLoginOutcome, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            let client = backend.client().await?;
+            let outcome = tgx_core::api::raw_tl_auth::export_login_token(
+                &client,
+                backend.inner.api_id,
+                &backend.inner.api_hash,
+                REQUEST_TIMEOUT,
+            )
+            .await
+            .map_err(anyhow_error)?;
+            Ok(match outcome {
+                tgx_core::api::raw_tl_auth::QrExportOutcome::Token { url, expires_unix } => {
+                    QrLoginOutcome::Token { url, expires_unix }
+                }
+                tgx_core::api::raw_tl_auth::QrExportOutcome::Authorized { account_id } => {
+                    QrLoginOutcome::Authorized { account_id }
+                }
+                tgx_core::api::raw_tl_auth::QrExportOutcome::PasswordRequired { hint } => {
+                    QrLoginOutcome::PasswordRequired { hint }
+                }
+            })
+        })
+    }
+
+    fn request_email_code(&self, email: String) -> BoxFuture<Result<EmailCodeInfo, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            let client = backend.client().await?;
+            let phone = backend
+                .inner
+                .auth
+                .lock()
+                .await
+                .phone_number
+                .clone()
+                .unwrap_or_default();
+            let sent = tgx_core::api::raw_tl_auth::send_verify_email_code(
+                &client,
+                &phone,
+                "",
+                &email,
+                REQUEST_TIMEOUT,
+            )
+            .await
+            .map_err(anyhow_error)?;
+            Ok(EmailCodeInfo {
+                email_pattern: sent.email_pattern,
+                length: sent.length,
+            })
+        })
+    }
+
+    fn verify_email_code(&self, code: String) -> BoxFuture<Result<String, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            let client = backend.client().await?;
+            let phone = backend
+                .inner
+                .auth
+                .lock()
+                .await
+                .phone_number
+                .clone()
+                .unwrap_or_default();
+            let verified = tgx_core::api::raw_tl_auth::verify_email_code(
+                &client,
+                &phone,
+                "",
+                &code,
+                REQUEST_TIMEOUT,
+            )
+            .await
+            .map_err(anyhow_error)?;
+            Ok(verified.email)
+        })
     }
 
     fn cancel_auth(&self) -> BoxFuture<Result<(), ApiError>> {
@@ -370,6 +255,7 @@ impl RuntimeBackend for GrammersBackend {
             let mut auth = backend.inner.auth.lock().await;
             auth.login_token = None;
             auth.password_token = None;
+            auth.phone_number = None;
             Ok(())
         })
     }
@@ -381,6 +267,7 @@ impl RuntimeBackend for GrammersBackend {
                 let mut auth = backend.inner.auth.lock().await;
                 auth.login_token = None;
                 auth.password_token = None;
+                auth.phone_number = None;
             }
             let client = backend.client().await?;
             client.sign_out().await.map_err(invocation_error)?;
@@ -462,7 +349,19 @@ impl RuntimeBackend for GrammersBackend {
             let limit = limit.max(1) as usize;
             let mut messages = Vec::new();
             while let Some(message) = iter.next().await.map_err(invocation_error)? {
-                messages.push(convert_message(&message));
+                let converted = convert_message(&message);
+                if let Some(raw_markup) = message.reply_markup() {
+                    let markup = tgx_core::api::raw_tl_bots::convert_reply_markup(&raw_markup);
+                    let _ = backend.inner.updates_tx.try_send(UpdateEnvelope {
+                        cursor: None,
+                        payload: BackendUpdate::MessageMarkup {
+                            peer_id: converted.peer_id,
+                            message_id: converted.id,
+                            markup,
+                        },
+                    });
+                }
+                messages.push(converted);
                 if messages.len() > limit {
                     break;
                 }
@@ -522,18 +421,96 @@ impl RuntimeBackend for GrammersBackend {
         text: String,
         reply_to: Option<MessageId>,
     ) -> BoxFuture<Result<Message, ApiError>> {
+        self.send_formatted_text(peer_id, text, Vec::new(), reply_to, None)
+    }
+
+    fn send_formatted_text(
+        &self,
+        peer_id: PeerId,
+        text: String,
+        entities: Vec<tgx_core::model::MessageEntity>,
+        reply_to: Option<MessageId>,
+        schedule_date: Option<i64>,
+    ) -> BoxFuture<Result<Message, ApiError>> {
         let backend = self.clone();
         Box::pin(async move {
             let client = backend.client().await?;
             let peer_ref = backend.resolve_peer_ref(peer_id).await?;
-            let input = InputMessage::new()
+            let mut input = InputMessage::new()
                 .text(text)
                 .reply_to(reply_to.map(|id| id.0));
+            let tl_entities = tgx_core::api::raw_tl_scheduled::to_tl_entities(&entities);
+            if !tl_entities.is_empty() {
+                input = input.fmt_entities(tl_entities);
+            }
+            if let Some(ts) = schedule_date {
+                input =
+                    input.schedule_date(tgx_core::api::raw_tl_scheduled::schedule_system_time(ts));
+            }
             let message = client
                 .send_message(peer_ref, input)
                 .await
                 .map_err(invocation_error)?;
             Ok(convert_message(&message))
+        })
+    }
+
+    fn load_scheduled_messages(
+        &self,
+        peer_id: PeerId,
+    ) -> BoxFuture<Result<Vec<Message>, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            let client = backend.client().await?;
+            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
+            tgx_core::api::raw_tl_scheduled::get_scheduled_history(
+                &client,
+                peer_id,
+                peer_ref,
+                REQUEST_TIMEOUT,
+            )
+            .await
+            .map_err(anyhow_error)
+        })
+    }
+
+    fn send_scheduled_now(
+        &self,
+        peer_id: PeerId,
+        message_ids: Vec<MessageId>,
+    ) -> BoxFuture<Result<(), ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            let client = backend.client().await?;
+            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
+            tgx_core::api::raw_tl_scheduled::send_scheduled_messages(
+                &client,
+                peer_ref,
+                &message_ids,
+                REQUEST_TIMEOUT,
+            )
+            .await
+            .map_err(anyhow_error)
+        })
+    }
+
+    fn delete_scheduled_messages(
+        &self,
+        peer_id: PeerId,
+        message_ids: Vec<MessageId>,
+    ) -> BoxFuture<Result<(), ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            let client = backend.client().await?;
+            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
+            tgx_core::api::raw_tl_scheduled::delete_scheduled_messages(
+                &client,
+                peer_ref,
+                &message_ids,
+                REQUEST_TIMEOUT,
+            )
+            .await
+            .map_err(anyhow_error)
         })
     }
 
@@ -846,12 +823,112 @@ impl RuntimeBackend for GrammersBackend {
             Ok(())
         })
     }
-}
 
-fn invocation_error(error: impl std::fmt::Display) -> ApiError {
-    ApiError::from(CoreError::from_message(error.to_string()))
-}
+    fn load_bot_commands(
+        &self,
+        peer_id: PeerId,
+    ) -> BoxFuture<Result<Vec<tgx_core::model::BotCommand>, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            let client = backend.client().await?;
+            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
+            tgx_core::api::raw_tl_bots::get_bot_commands(&client, peer_ref, REQUEST_TIMEOUT)
+                .await
+                .map_err(anyhow_error)
+        })
+    }
 
-fn anyhow_error(error: anyhow::Error) -> ApiError {
-    ApiError::from(CoreError::from_message(error.to_string()))
+    fn query_inline_bot(
+        &self,
+        peer_id: PeerId,
+        bot_username: String,
+        query: String,
+        offset: String,
+    ) -> BoxFuture<Result<tgx_core::model::InlineBotResults, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            let client = backend.client().await?;
+            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
+            tgx_core::api::raw_tl_bots::get_inline_bot_results(
+                &client,
+                &bot_username,
+                peer_ref,
+                &query,
+                &offset,
+                REQUEST_TIMEOUT,
+            )
+            .await
+            .map_err(anyhow_error)
+        })
+    }
+
+    fn send_inline_bot_result(
+        &self,
+        peer_id: PeerId,
+        query_id: i64,
+        result_id: String,
+        reply_to: Option<MessageId>,
+    ) -> BoxFuture<Result<(), ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            let client = backend.client().await?;
+            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
+            tgx_core::api::raw_tl_bots::send_inline_bot_result(
+                &client,
+                peer_ref,
+                query_id,
+                &result_id,
+                reply_to,
+                REQUEST_TIMEOUT,
+            )
+            .await
+            .map_err(anyhow_error)
+        })
+    }
+
+    fn press_bot_callback(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        data: Vec<u8>,
+    ) -> BoxFuture<Result<tgx_core::model::BotCallbackAnswer, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            let client = backend.client().await?;
+            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
+            tgx_core::api::raw_tl_bots::get_bot_callback_answer(
+                &client,
+                peer_ref,
+                message_id,
+                data,
+                REQUEST_TIMEOUT,
+            )
+            .await
+            .map_err(anyhow_error)
+        })
+    }
+
+    fn stream_media_chunk(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        offset: u64,
+        limit: u32,
+    ) -> BoxFuture<Result<tgx_core::api::raw_tl_stream::StreamChunk, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            let client = backend.client().await?;
+            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
+            tgx_core::api::raw_tl_stream::fetch_media_chunk(
+                &client,
+                peer_ref,
+                message_id,
+                offset,
+                limit as usize,
+                REQUEST_TIMEOUT,
+            )
+            .await
+            .map_err(anyhow_error)
+        })
+    }
 }

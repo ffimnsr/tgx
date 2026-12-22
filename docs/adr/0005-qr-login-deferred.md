@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (MVP).
+Superseded for QR Login (TD-400) and Required-Email Verification (TD-401). Account sign-up remains deferred to official clients.
 
 ## Context
 

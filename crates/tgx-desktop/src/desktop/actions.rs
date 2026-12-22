@@ -24,6 +24,12 @@ impl Desktop {
                 app.start_phone();
                 self.status_error = None;
             }
+            Message::QrFallbackPhone => {
+                app.start_phone();
+                self.status_error = None;
+            }
+            Message::EmailInput(value) => app.auth.set_email_input(value),
+            Message::EmailCodeInput(value) => app.auth.set_email_code(value),
             Message::CycleTheme => {
                 let next = next_theme(&app.intro.theme);
                 let language = app.intro.language.clone();
@@ -142,7 +148,35 @@ impl Desktop {
                 app.cancel_search_and_clear();
             }
             Message::ComposerInput(value) => {
-                if let Some(command) = app.set_composer_text(value, Instant::now()) {
+                let typing_cmd = app.set_composer_text(value.clone(), Instant::now());
+                let mut extra_cmd = None;
+                if let Some(peer_id) = app.main.chat_pane.peer_id {
+                    if let Some((bot_username, query)) =
+                        tgx_desktop::bots::detect_inline_query(&value)
+                    {
+                        let key = (peer_id, bot_username.clone(), query.clone());
+                        if app.main.bots.last_inline_query.as_ref() != Some(&key) {
+                            app.main.bots.last_inline_query = Some(key);
+                            extra_cmd = Some(tgx_core::api::Command::QueryInlineBot {
+                                peer_id,
+                                bot_username,
+                                query,
+                                offset: String::new(),
+                            });
+                        }
+                    } else {
+                        app.main.bots.clear_inline_results();
+                        if tgx_desktop::bots::detect_command_prefix(&value).is_some()
+                            && !app.main.bots.commands_by_peer.contains_key(&peer_id)
+                        {
+                            extra_cmd = Some(tgx_core::api::Command::LoadBotCommands { peer_id });
+                        }
+                    }
+                }
+                if let Some(cmd) = extra_cmd {
+                    return self.dispatch_command(cmd);
+                }
+                if let Some(command) = typing_cmd {
                     return self.dispatch_command(command);
                 }
             }
@@ -248,8 +282,262 @@ impl Desktop {
             Message::DismissToast(id) => {
                 let _ = app.dismiss_toast(id);
             }
+            Message::ToggleFormattingToolbar => {
+                app.main.scheduled.toolbar_open = !app.main.scheduled.toolbar_open;
+            }
+            Message::ApplyFormat(fmt) => {
+                let next = tgx_desktop::composer::formatting::apply_format_to_text(
+                    &app.main.composer.text,
+                    fmt,
+                );
+                let _ = app.main.composer.set_text(next, Instant::now());
+            }
+            Message::ToggleSchedulePicker => {
+                app.main.scheduled.picker_open = !app.main.scheduled.picker_open;
+            }
+            Message::SetSchedulePreset(preset) => {
+                let now = tgx_core::session::unix_timestamp() as i64;
+                app.main.composer.schedule_date = Some(
+                    tgx_desktop::composer::formatting::compute_schedule_timestamp(now, preset),
+                );
+                app.main.scheduled.picker_open = false;
+                app.main.scheduled.toolbar_open = true;
+            }
+            Message::ScheduleCustomMinutesInput(val) => {
+                app.main.scheduled.custom_minutes_input = val
+                    .chars()
+                    .filter(|ch| ch.is_ascii_digit())
+                    .take(5)
+                    .collect();
+            }
+            Message::ApplyCustomScheduleMinutes => {
+                if let Ok(mins) = app.main.scheduled.custom_minutes_input.parse::<i64>() {
+                    let now = tgx_core::session::unix_timestamp() as i64;
+                    let ts = now.saturating_add(mins.max(1) * 60);
+                    app.main.composer.schedule_date = Some(ts);
+                    app.main.scheduled.picker_open = false;
+                    app.main.scheduled.toolbar_open = true;
+                }
+            }
+            Message::ClearScheduleDate => {
+                app.main.composer.schedule_date = None;
+            }
+            Message::ToggleScheduledPanel => {
+                app.main.scheduled.panel_open = !app.main.scheduled.panel_open;
+                if app.main.scheduled.panel_open {
+                    if let Some(peer_id) = app.main.chat_pane.peer_id {
+                        return self.dispatch_command(
+                            tgx_core::api::Command::LoadScheduledMessages { peer_id },
+                        );
+                    }
+                }
+            }
+            Message::RefreshScheduledMessages => {
+                if let Some(peer_id) = app.main.chat_pane.peer_id {
+                    return self.dispatch_command(tgx_core::api::Command::LoadScheduledMessages {
+                        peer_id,
+                    });
+                }
+            }
+            Message::SendScheduledNow(message_id) => {
+                if let Some(peer_id) = app.main.chat_pane.peer_id {
+                    return self.dispatch_command(tgx_core::api::Command::SendScheduledNow {
+                        peer_id,
+                        message_ids: vec![message_id],
+                    });
+                }
+            }
+            Message::DeleteScheduled(message_id) => {
+                if let Some(peer_id) = app.main.chat_pane.peer_id {
+                    return self.dispatch_command(
+                        tgx_core::api::Command::DeleteScheduledMessages {
+                            peer_id,
+                            message_ids: vec![message_id],
+                        },
+                    );
+                }
+            }
+            Message::ToggleSpoiler(message_id) => {
+                if !app.main.revealed_spoilers.remove(&message_id) {
+                    app.main.revealed_spoilers.insert(message_id);
+                }
+            }
+            Message::PressInlineCallback {
+                peer_id,
+                message_id,
+                data,
+            } => {
+                return self.dispatch_command(tgx_core::api::Command::PressBotCallback {
+                    peer_id,
+                    message_id,
+                    data,
+                });
+            }
+            Message::OpenBotUrl(url) => {
+                app.main.bots.callback_alert = Some(format!("Link: {url}"));
+                let _ = tgx_desktop::platform::open_external_url(&url);
+            }
+            Message::SwitchInlineQuery(query) => {
+                let text = if query.is_empty() {
+                    "@".to_string()
+                } else {
+                    format!("@bot {query}")
+                };
+                let _ = app.main.composer.set_text(text, Instant::now());
+            }
+            Message::PressReplyKey(label) => {
+                if let Some(peer_id) = app.main.chat_pane.peer_id {
+                    return self.dispatch_command(tgx_core::api::Command::SendText {
+                        peer_id,
+                        text: label,
+                        reply_to: None,
+                    });
+                }
+            }
+            Message::DismissReplyKeyboard => {
+                if let Some(peer_id) = app.main.chat_pane.peer_id {
+                    app.main.bots.reply_keyboard_hidden.insert(peer_id);
+                }
+            }
+            Message::SelectBotCommand(cmd) => {
+                let _ = app
+                    .main
+                    .composer
+                    .set_text(format!("/{cmd} "), Instant::now());
+            }
+            Message::SendInlineResult {
+                query_id,
+                result_id,
+            } => {
+                if let Some(peer_id) = app.main.chat_pane.peer_id {
+                    let reply_to = app.main.composer.reply_to;
+                    app.main.bots.clear_inline_results();
+                    app.main.composer.clear_after_send(Instant::now());
+                    return self.dispatch_command(tgx_core::api::Command::SendInlineBotResult {
+                        peer_id,
+                        query_id,
+                        result_id,
+                        reply_to,
+                    });
+                }
+            }
+            Message::CloseInlineResults => {
+                app.main.bots.clear_inline_results();
+            }
+            Message::DismissCallbackAlert => {
+                app.main.bots.callback_alert = None;
+            }
+            Message::PlayMedia(message_id) => {
+                let Some(peer_id) = app.main.chat_pane.peer_id else {
+                    return Task::none();
+                };
+                if self.player.is_active_for(peer_id, message_id) {
+                    self.player.toggle_play_pause();
+                    if self.player.snapshot().has_video {
+                        self.media_viewer_open = true;
+                    }
+                    return Task::none();
+                }
+                let Some(msg) = app.main.chat_pane.message(message_id).cloned() else {
+                    return Task::none();
+                };
+                let Some(media) = msg.media.clone() else {
+                    return Task::none();
+                };
+                let title = media
+                    .file_name
+                    .clone()
+                    .unwrap_or_else(|| format!("{:?} #{}", media.kind, message_id.0));
+                let target = tgx_desktop::media::MediaPlaybackTarget {
+                    peer_id,
+                    message_id,
+                    kind: media.kind,
+                    title,
+                    source_path: None,
+                    total_bytes: media.size,
+                    duration_secs: media.duration.map(f64::from),
+                };
+                let is_video = target.is_video();
+                let downloaded_path = app
+                    .main
+                    .chat_pane
+                    .media
+                    .get(message_id)
+                    .and_then(|s| match &s.phase {
+                        tgx_desktop::message_list::MediaPhase::Downloaded { path } => {
+                            Some(std::path::PathBuf::from(path))
+                        }
+                        _ => None,
+                    })
+                    .filter(|p| p.exists());
+                if let Some(path) = downloaded_path {
+                    self.player.play_local_file(target, path);
+                    if is_video {
+                        self.media_viewer_open = true;
+                    }
+                } else {
+                    let cache_root = self
+                        .paths
+                        .cache_root
+                        .clone()
+                        .unwrap_or_else(|| std::env::temp_dir().join("tgx-stream"));
+                    let backing = cache_root
+                        .join("streams")
+                        .join(format!("stream_{}_{}.bin", peer_id.0, message_id.0));
+                    let offsets = self.player.start_progressive_stream(target, backing);
+                    if is_video {
+                        self.media_viewer_open = true;
+                    }
+                    let tasks: Vec<Task<Message>> = offsets
+                        .into_iter()
+                        .map(|offset| {
+                            self.dispatch_command(tgx_core::api::Command::StreamMediaChunk {
+                                peer_id,
+                                message_id,
+                                offset,
+                                limit: tgx_core::api::raw_tl_stream::MEDIA_STREAM_CHUNK_SIZE as u32,
+                            })
+                        })
+                        .collect();
+                    return Task::batch(tasks);
+                }
+            }
+            Message::PlayerTogglePlayPause => {
+                self.player.toggle_play_pause();
+            }
+            Message::PlayerSeekFraction(frac) => {
+                self.player.seek_fraction(frac);
+            }
+            Message::PlayerSeekRelative(delta) => {
+                self.player.seek_relative(delta);
+            }
+            Message::PlayerToggleMute => {
+                self.player.toggle_mute();
+            }
+            Message::PlayerAdjustVolume(delta) => {
+                let next = self.player.snapshot().volume + delta;
+                self.player.set_volume(next);
+            }
+            Message::PlayerOpenViewer => {
+                self.media_viewer_open = true;
+            }
+            Message::PlayerCloseViewer => {
+                self.media_viewer_open = false;
+                if self.player.snapshot().has_video {
+                    self.player.pause();
+                }
+            }
+            Message::PlayerStop => {
+                self.media_viewer_open = false;
+                self.player.stop();
+            }
             Message::EscapePressed => {
-                if app.viewer().is_some() {
+                if self.media_viewer_open {
+                    self.media_viewer_open = false;
+                    if self.player.snapshot().has_video {
+                        self.player.pause();
+                    }
+                } else if app.viewer().is_some() {
                     app.viewer_close();
                 } else if app.logout.visible {
                     app.cancel_logout();

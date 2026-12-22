@@ -13,8 +13,8 @@ use tgx_core::api::{
 };
 use tgx_core::client::CancellationToken;
 use tgx_core::model::{
-    AccountId, AccountInfo, Dialog, Folder, LocalMessageId, Message, MessageId, Peer, PeerId,
-    SendState,
+    AccountId, AccountInfo, BotCallbackAnswer, BotCommand, Dialog, Folder, InlineBotResults,
+    LocalMessageId, Message, MessageId, Peer, PeerId, SendState,
 };
 use tgx_core::retry::{flood_wait_seconds, is_invalid_session_error};
 use tgx_store::accounts::AccountRecord;
@@ -23,8 +23,8 @@ use tgx_store::chats::{DialogRecord, FolderRecord, PeerRecord};
 use tgx_store::messages::NewMessage;
 
 use crate::backend::{
-    BackendUpdate, DialogPage, HistoryPage, PasswordOutcome, RuntimeBackend, SessionInfo,
-    SignInOutcome, UpdateEnvelope,
+    BackendUpdate, DialogPage, EmailCodeInfo, HistoryPage, PasswordOutcome, QrLoginOutcome,
+    RuntimeBackend, SessionInfo, SignInOutcome, UpdateEnvelope,
 };
 use crate::channel::{RuntimeHandle, RuntimeMessage};
 use crate::state::{PendingRead, PendingSend, RuntimeState};
@@ -91,16 +91,27 @@ enum RequestKind {
     CheckPassword,
     SignUp,
     RequestQrLogin,
+    RequestEmailCode,
+    SubmitEmailCode,
     CancelAuth,
     LoadDialogs,
     LoadFolders,
     LoadHistory,
     LoadMessage,
     SendText,
+    SendFormattedText,
+    LoadScheduledMessages,
+    SendScheduledNow,
+    DeleteScheduledMessages,
+    LoadBotCommands,
+    QueryInlineBot,
+    SendInlineBotResult,
+    PressBotCallback,
     SendMedia,
     SendAlbum,
     UploadFile,
     DownloadMedia,
+    StreamMediaChunk,
     EditMessage,
     DeleteMessages,
     ForwardMessages,
@@ -126,6 +137,9 @@ enum ActorReply {
     },
     SignIn(SignInOutcome),
     Password(PasswordOutcome),
+    QrLogin(QrLoginOutcome),
+    EmailCode(EmailCodeInfo),
+    EmailVerified(String),
     Dialogs(DialogPage),
     History {
         peer_id: PeerId,
@@ -133,12 +147,42 @@ enum ActorReply {
     },
     Message(Option<Message>),
     Sent(Message),
+    ScheduledSent {
+        peer_id: PeerId,
+        message: Message,
+    },
+    ScheduledLoaded {
+        peer_id: PeerId,
+        messages: Vec<Message>,
+    },
+    ScheduledDeleted {
+        peer_id: PeerId,
+        message_ids: Vec<MessageId>,
+    },
+    BotCommands {
+        peer_id: PeerId,
+        commands: Vec<BotCommand>,
+    },
+    InlineBotResults {
+        peer_id: PeerId,
+        results: InlineBotResults,
+    },
+    BotCallback {
+        peer_id: PeerId,
+        message_id: MessageId,
+        answer: BotCallbackAnswer,
+    },
     SentMany(Vec<Message>),
     Downloaded {
         peer_id: PeerId,
         message_id: MessageId,
         path: String,
         bytes: Option<u64>,
+    },
+    StreamChunk {
+        peer_id: PeerId,
+        message_id: MessageId,
+        chunk: tgx_core::api::raw_tl_stream::StreamChunk,
     },
     Deleted {
         peer_id: PeerId,

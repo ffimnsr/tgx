@@ -5,7 +5,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         match completion {
             Completion::Cancelled { request_id, kind } => {
                 self.tokens.remove(&request_id);
-                if kind == RequestKind::SendText {
+                if matches!(kind, RequestKind::SendText | RequestKind::SendFormattedText) {
                     if let Some(local_id) = self.send_requests.remove(&request_id) {
                         self.state.mark_send_failed(&local_id);
                         self.emit(Event::MessageSendFailed {
@@ -131,12 +131,40 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             (RequestKind::SignUp, ActorReply::SignIn(outcome)) => {
                 self.handle_sign_in_outcome(request_id, outcome).await;
             }
-            (RequestKind::RequestQrLogin, ActorReply::Unit) => {
-                self.emit(Event::AuthFailed {
+            (RequestKind::RequestQrLogin, ActorReply::QrLogin(outcome)) => match outcome {
+                QrLoginOutcome::Token { url, expires_unix } => {
+                    self.state.auth_state = AuthState::WaitingForCode;
+                    self.emit(Event::QrLoginToken {
+                        request_id,
+                        url,
+                        expires_unix,
+                    })
+                    .await;
+                }
+                QrLoginOutcome::Authorized { account_id } => {
+                    self.complete_login(request_id, account_id).await;
+                }
+                QrLoginOutcome::PasswordRequired { hint } => {
+                    self.state.auth_state = AuthState::WaitingForPassword;
+                    self.emit(Event::PasswordRequired { request_id, hint })
+                        .await;
+                    self.emit(Event::AuthStateChanged {
+                        request_id,
+                        state: AuthState::WaitingForPassword,
+                    })
+                    .await;
+                }
+            },
+            (RequestKind::RequestEmailCode, ActorReply::EmailCode(info)) => {
+                self.emit(Event::EmailCodeSent {
                     request_id,
-                    error: ApiError::unsupported("QR login is deferred"),
+                    email_pattern: info.email_pattern,
+                    length: info.length,
                 })
                 .await;
+            }
+            (RequestKind::SubmitEmailCode, ActorReply::EmailVerified(email)) => {
+                self.emit(Event::EmailVerified { request_id, email }).await;
             }
             (RequestKind::CancelAuth, ActorReply::Unit) => {
                 self.state.auth_state = AuthState::LoggedOut;
@@ -208,7 +236,10 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 )
                 .await;
             }
-            (RequestKind::SendText, ActorReply::Sent(mut message)) => {
+            (
+                RequestKind::SendText | RequestKind::SendFormattedText,
+                ActorReply::Sent(mut message),
+            ) => {
                 let local_id = self.send_requests.remove(&request_id).or_else(|| {
                     self.state
                         .pending_sends
@@ -229,6 +260,91 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     self.persist_message(&message).await;
                     self.emit(Event::MessageUpserted { message }).await;
                 }
+            }
+            (RequestKind::SendFormattedText, ActorReply::ScheduledSent { peer_id, message }) => {
+                self.emit(Event::ScheduledMessagesLoaded {
+                    request_id,
+                    peer_id,
+                    messages: vec![message],
+                })
+                .await;
+            }
+            (
+                RequestKind::LoadScheduledMessages,
+                ActorReply::ScheduledLoaded { peer_id, messages },
+            ) => {
+                self.emit(Event::ScheduledMessagesLoaded {
+                    request_id,
+                    peer_id,
+                    messages,
+                })
+                .await;
+            }
+            (
+                RequestKind::SendScheduledNow | RequestKind::DeleteScheduledMessages,
+                ActorReply::ScheduledDeleted {
+                    peer_id,
+                    message_ids,
+                },
+            ) => {
+                self.emit(Event::ScheduledMessagesDeleted {
+                    request_id,
+                    peer_id,
+                    message_ids,
+                })
+                .await;
+            }
+            (RequestKind::LoadBotCommands, ActorReply::BotCommands { peer_id, commands }) => {
+                self.emit(Event::BotCommandsLoaded {
+                    request_id,
+                    peer_id,
+                    commands,
+                })
+                .await;
+            }
+            (RequestKind::QueryInlineBot, ActorReply::InlineBotResults { peer_id, results }) => {
+                self.emit(Event::InlineBotResultsLoaded {
+                    request_id,
+                    peer_id,
+                    results,
+                })
+                .await;
+            }
+            (RequestKind::SendInlineBotResult, ActorReply::Unit) => {}
+            (
+                RequestKind::PressBotCallback,
+                ActorReply::BotCallback {
+                    peer_id,
+                    message_id,
+                    answer,
+                },
+            ) => {
+                self.emit(Event::BotCallbackAnswered {
+                    request_id,
+                    peer_id,
+                    message_id,
+                    answer,
+                })
+                .await;
+            }
+            (
+                RequestKind::StreamMediaChunk,
+                ActorReply::StreamChunk {
+                    peer_id,
+                    message_id,
+                    chunk,
+                },
+            ) => {
+                self.emit(Event::MediaChunkLoaded {
+                    request_id,
+                    peer_id,
+                    message_id,
+                    offset: chunk.offset,
+                    bytes: chunk.bytes,
+                    total_size: chunk.total_size,
+                    eof: chunk.eof,
+                })
+                .await;
             }
             (RequestKind::SendMedia, ActorReply::Sent(message)) => {
                 self.state.upsert_message(message.clone());
@@ -406,6 +522,13 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 })
                 .await;
             }
+            SignInOutcome::EmailRequired { email_pattern } => {
+                self.emit(Event::EmailRequired {
+                    request_id,
+                    email_pattern,
+                })
+                .await;
+            }
             SignInOutcome::SignUpRequired => {
                 self.state.auth_state = AuthState::LoggedOut;
                 self.state.auth_attempt = None;
@@ -505,6 +628,8 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             | RequestKind::CheckPassword
             | RequestKind::SignUp
             | RequestKind::RequestQrLogin
+            | RequestKind::RequestEmailCode
+            | RequestKind::SubmitEmailCode
             | RequestKind::CancelAuth => {
                 self.emit(Event::AuthFailed { request_id, error }).await;
             }

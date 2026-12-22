@@ -186,14 +186,49 @@ async fn auth_failure_cancel_signup_and_qr_unsupported() {
     ));
 
     handle.send(Command::RequestQrLogin).await.unwrap();
-    let failed = recv_matching(&handle, |event| matches!(event, Event::AuthFailed { .. })).await;
+    let qr_token =
+        recv_matching(&handle, |event| matches!(event, Event::QrLoginToken { .. })).await;
     assert!(matches!(
-        failed,
-        Event::AuthFailed {
-            error: ApiError::Unsupported(_),
-            ..
-        }
+        qr_token,
+        Event::QrLoginToken { ref url, .. } if url.starts_with("tg://login?token=")
     ));
+
+    fake.push_qr(Ok(tgx_runtime::QrLoginOutcome::Authorized {
+        account_id: AccountId("77".to_string()),
+    }));
+    handle.send(Command::PollQrLogin).await.unwrap();
+    let completed = recv_matching(&handle, |event| {
+        matches!(event, Event::LoginCompleted { .. })
+    })
+    .await;
+    assert!(matches!(
+        completed,
+        Event::LoginCompleted { ref account_id, .. } if account_id.0 == "77"
+    ));
+
+    handle
+        .send(Command::RequestEmailCode {
+            email: "user@example.com".to_string(),
+        })
+        .await
+        .unwrap();
+    let sent = recv_matching(&handle, |event| {
+        matches!(event, Event::EmailCodeSent { .. })
+    })
+    .await;
+    assert!(matches!(sent, Event::EmailCodeSent { length: 6, .. }));
+
+    handle
+        .send(Command::SubmitEmailCode {
+            code: "123456".to_string(),
+        })
+        .await
+        .unwrap();
+    let verified = recv_matching(&handle, |event| {
+        matches!(event, Event::EmailVerified { .. })
+    })
+    .await;
+    assert!(matches!(verified, Event::EmailVerified { .. }));
     handle.shutdown().await.unwrap();
 }
 

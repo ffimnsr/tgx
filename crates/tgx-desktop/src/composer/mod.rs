@@ -3,6 +3,7 @@
 
 pub mod attachments;
 pub mod draft;
+pub mod formatting;
 pub mod keyboard;
 pub mod outbox;
 pub mod send_boundary;
@@ -58,6 +59,7 @@ pub enum ComposerSendPlan {
         text: String,
         entities: Vec<tgx_core::model::MessageEntity>,
         reply_to: Option<MessageId>,
+        schedule_date: Option<i64>,
     },
     Edit {
         peer_id: PeerId,
@@ -82,13 +84,26 @@ impl ComposerSendPlan {
             Self::SendText {
                 peer_id,
                 text,
+                entities,
                 reply_to,
-                ..
-            } => Command::SendText {
-                peer_id: *peer_id,
-                text: text.clone(),
-                reply_to: *reply_to,
-            },
+                schedule_date,
+            } => {
+                if !entities.is_empty() || schedule_date.is_some() {
+                    Command::SendFormattedText {
+                        peer_id: *peer_id,
+                        text: text.clone(),
+                        entities: entities.clone(),
+                        reply_to: *reply_to,
+                        schedule_date: *schedule_date,
+                    }
+                } else {
+                    Command::SendText {
+                        peer_id: *peer_id,
+                        text: text.clone(),
+                        reply_to: *reply_to,
+                    }
+                }
+            }
             Self::Edit {
                 peer_id,
                 message_id,
@@ -148,6 +163,7 @@ pub struct ComposerState {
     pub reply_to: Option<MessageId>,
     pub edit_target: Option<MessageId>,
     pub edit_original: Option<String>,
+    pub schedule_date: Option<i64>,
     pub send_behavior: SendBehavior,
     pub ime_composing: bool,
     pub focused: bool,
@@ -378,6 +394,7 @@ impl ComposerState {
             text: prepared.text,
             entities: prepared.entities,
             reply_to: self.reply_to,
+            schedule_date: self.schedule_date,
         })
     }
 
@@ -385,6 +402,7 @@ impl ComposerState {
         let was_edit = self.edit_target.take().is_some();
         self.reply_to = None;
         self.edit_original = None;
+        self.schedule_date = None;
         self.error = None;
         self.sending = false;
         self.typing.stop();
@@ -529,24 +547,37 @@ mod tests {
         assert!(entities.iter().any(|entity| entity.kind == "bold"));
         assert!(entities.iter().any(|entity| entity.kind == "mention"));
         assert_eq!(reply_to, None);
-        assert_eq!(
+        assert!(matches!(
             plan.to_command(),
-            Command::SendText {
+            Command::SendFormattedText {
                 peer_id: PeerId(10),
-                text: "hi @ada".into(),
+                ref text,
+                ref entities,
                 reply_to: None,
-            }
-        );
+                schedule_date: None,
+            } if text == "hi @ada" && !entities.is_empty()
+        ));
 
         composer.begin_reply(MessageId(3));
-        assert_eq!(
+        assert!(matches!(
             composer.build_send_plan(true).unwrap().to_command(),
-            Command::SendText {
+            Command::SendFormattedText {
                 peer_id: PeerId(10),
-                text: "hi @ada".into(),
+                ref text,
                 reply_to: Some(MessageId(3)),
+                schedule_date: None,
+                ..
+            } if text == "hi @ada"
+        ));
+        composer.schedule_date = Some(1_700_003_600);
+        assert!(matches!(
+            composer.build_send_plan(true).unwrap().to_command(),
+            Command::SendFormattedText {
+                schedule_date: Some(1_700_003_600),
+                ..
             }
-        );
+        ));
+        composer.schedule_date = None;
         composer.begin_edit(MessageId(4), "original");
         assert_eq!(
             composer.build_send_plan(true).unwrap().to_command(),

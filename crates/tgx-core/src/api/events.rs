@@ -1,7 +1,7 @@
 use crate::api::ApiError;
 use crate::model::{
-    AccountId, AccountInfo, Dialog, Folder, LocalMessageId, Message, MessageId, Peer, PeerId,
-    RequestId,
+    AccountId, AccountInfo, BotCallbackAnswer, BotCommand, Dialog, Folder, InlineBotResults,
+    LocalMessageId, Message, MessageId, Peer, PeerId, ReplyMarkup, RequestId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +39,24 @@ pub enum Event {
     PasswordRequired {
         request_id: RequestId,
         hint: Option<String>,
+    },
+    QrLoginToken {
+        request_id: RequestId,
+        url: String,
+        expires_unix: i64,
+    },
+    EmailRequired {
+        request_id: RequestId,
+        email_pattern: Option<String>,
+    },
+    EmailCodeSent {
+        request_id: RequestId,
+        email_pattern: String,
+        length: usize,
+    },
+    EmailVerified {
+        request_id: RequestId,
+        email: String,
     },
     LoginCompleted {
         request_id: RequestId,
@@ -111,6 +129,37 @@ pub enum Event {
         local_id: LocalMessageId,
         error: ApiError,
     },
+    ScheduledMessagesLoaded {
+        request_id: RequestId,
+        peer_id: PeerId,
+        messages: Vec<Message>,
+    },
+    ScheduledMessagesDeleted {
+        request_id: RequestId,
+        peer_id: PeerId,
+        message_ids: Vec<MessageId>,
+    },
+    BotCommandsLoaded {
+        request_id: RequestId,
+        peer_id: PeerId,
+        commands: Vec<BotCommand>,
+    },
+    InlineBotResultsLoaded {
+        request_id: RequestId,
+        peer_id: PeerId,
+        results: InlineBotResults,
+    },
+    BotCallbackAnswered {
+        request_id: RequestId,
+        peer_id: PeerId,
+        message_id: MessageId,
+        answer: BotCallbackAnswer,
+    },
+    MessageMarkupUpdated {
+        peer_id: PeerId,
+        message_id: MessageId,
+        markup: ReplyMarkup,
+    },
 
     // Presence / read
     UnreadChanged {
@@ -141,6 +190,15 @@ pub enum Event {
     DownloadFinished {
         request_id: RequestId,
         path: Option<String>,
+    },
+    MediaChunkLoaded {
+        request_id: RequestId,
+        peer_id: PeerId,
+        message_id: MessageId,
+        offset: u64,
+        bytes: Vec<u8>,
+        total_size: Option<u64>,
+        eof: bool,
     },
     UploadProgress {
         request_id: RequestId,

@@ -2,18 +2,25 @@
 
 mod actions;
 mod icons;
+mod message;
 mod style;
 mod tasks;
 mod view;
 mod views_auth;
+mod views_bots;
 mod views_chat;
 mod views_chat_list;
 mod views_drawer;
 mod views_info;
 mod views_main;
 mod views_overlays;
+mod views_player;
 mod views_rail;
+mod views_rich_text;
+mod views_scheduled;
 mod views_settings;
+
+pub use message::Message;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -25,18 +32,16 @@ use iced::widget::operation::scroll_to;
 use iced::widget::scrollable::AbsoluteOffset;
 use iced::{Subscription, Task, Theme};
 
-use tgx_core::api::{ApiError, Command, RequestId};
-use tgx_core::model::{AccountId, FolderId, MessageId, PeerId};
+use tgx_core::api::Command;
+use tgx_core::model::{AccountId, MessageId, PeerId};
 use tgx_core::session::{resolve_config_path, resolve_session_path};
-use tgx_runtime::RuntimeHandle;
 use tgx_store::paths::{database_path, media_cache_dir};
 
 use tgx_desktop::i18n::MessageKey;
-use tgx_desktop::menu::SettingsSection;
 use tgx_desktop::message_list::{
     MessageListItem, VirtualList, DEFAULT_MESSAGE_ESTIMATE, DEFAULT_MESSAGE_OVERSCAN,
 };
-use tgx_desktop::theme::{SystemTheme, ThemeMode};
+use tgx_desktop::theme::SystemTheme;
 use tgx_desktop::{App, KeyAction, Screen};
 
 use view::view;
@@ -64,7 +69,7 @@ pub(crate) struct DesktopPaths {
     pub(crate) cache_root: Option<PathBuf>,
 }
 
-type SharedApp = Arc<Mutex<Option<Box<App>>>>;
+pub(crate) type SharedApp = Arc<Mutex<Option<Box<App>>>>;
 
 fn share(app: Box<App>) -> SharedApp {
     Arc::new(Mutex::new(Some(app)))
@@ -80,99 +85,6 @@ fn take_app(shared: &SharedApp) -> Option<App> {
 
 fn map_app_result((app, error): (Box<App>, Option<MessageKey>)) -> Message {
     Message::AppReturned(share(app), error)
-}
-
-#[derive(Clone)]
-pub enum Message {
-    Booted(SharedApp),
-    AppReturned(SharedApp, Option<MessageKey>),
-    RuntimeReady(RuntimeHandle),
-    AuthCommandReady(Result<RequestId, ApiError>),
-    CommandReady(Result<RequestId, ApiError>),
-    Tick,
-    Noop,
-    WindowResized(u32, u32),
-    CloseRequested,
-    Exit,
-    EscapePressed,
-    OsThemeChanged(SystemTheme),
-    ConfigApiId(String),
-    ConfigApiHash(String),
-    SaveConfig,
-    IntroContinue,
-    CycleTheme,
-    CycleLanguage,
-    CycleCountry,
-    PhoneInput(String),
-    CodeInput(String),
-    PasswordInput(String),
-    SubmitAuth,
-    ResendCode,
-    AuthBack,
-    SwitchExistingAccount,
-    LockedInput(String),
-    LockedSubmit,
-    ToggleDrawer,
-    CloseDrawer,
-    ToggleDrawerAccounts,
-    ToggleNightMode,
-    SelectAccount(AccountId),
-    ChooseFolder(Option<FolderId>),
-    ChatSearch(String),
-    ClearChatSearch,
-    RefreshChats,
-    ReconnectRuntime,
-    OpenChat(PeerId),
-    ChatListScrolled(f32, f32),
-    ToggleInfoPanel,
-    CloseInfoPanel,
-    SelectInfoTab(InfoTab),
-    ToggleChatSearch,
-    ChatSearchQuery(String),
-    ChatSearchNext,
-    ChatSearchPrev,
-    CloseChatSearch,
-    ScrollMessages(f32),
-    JumpToBottom,
-    MainBack,
-    LoadOlder,
-    ComposerInput(String),
-    SendComposer,
-    ReplyTo(MessageId),
-    CancelReplyOrEdit,
-    PickAttachment,
-    RemoveAttachment(usize),
-    DownloadMedia(MessageId),
-    OpenPhotoViewer(MessageId),
-    ViewerNext,
-    ViewerPrev,
-    ViewerZoomIn,
-    ViewerZoomOut,
-    ViewerClose,
-    OpenSettingsHome,
-    OpenSettings(SettingsSection),
-    SettingsBack,
-    CloseSettings,
-    SetThemeMode(ThemeMode),
-    SetAccent(Option<u32>),
-    SetWallpaper(Option<String>),
-    SetFontScale(u32),
-    ToggleReducedMotion,
-    ToggleNotificationsEnabled,
-    ToggleNotificationsPreviews,
-    ToggleNotificationsSound,
-    ToggleNotificationsMuted,
-    SelectLanguage(String),
-    RequestClearCache,
-    CancelClearCache,
-    ConfirmClearCache,
-    LogoutPrompt,
-    LogoutCancel,
-    LogoutToggleClearData,
-    LogoutConfirm,
-    DismissToast(u64),
-    RecoverRetry,
-    RecoverClearCache,
 }
 
 pub struct Desktop {
@@ -191,6 +103,8 @@ pub struct Desktop {
     pub(crate) drawer_accounts_open: bool,
     pub(crate) settings_home: bool,
     pub(crate) info_tab: InfoTab,
+    pub(crate) player: tgx_desktop::media::MediaPlaybackController,
+    pub(crate) media_viewer_open: bool,
 }
 
 impl Desktop {
@@ -228,6 +142,8 @@ impl Desktop {
             drawer_accounts_open: false,
             settings_home: false,
             info_tab: InfoTab::Media,
+            player: tgx_desktop::media::MediaPlaybackController::new(),
+            media_viewer_open: false,
         };
         let task = Task::perform(tasks::bootstrap(Box::new(app), paths), |app| {
             Message::Booted(share(app))
@@ -329,6 +245,20 @@ impl Desktop {
             Message::CloseRequested => self.close(),
             Message::Exit => iced::exit(),
             Message::SaveConfig => self.save_config(),
+            Message::StartQrLogin => {
+                let command = self.app.as_mut().map(|app| app.start_qr());
+                match command {
+                    Some(command) => self.launch_auth_command(command),
+                    None => Task::none(),
+                }
+            }
+            Message::RefreshQrLogin => {
+                let command = self.app.as_mut().map(|app| app.auth.start_qr());
+                match command {
+                    Some(command) => self.launch_auth_command(command),
+                    None => Task::none(),
+                }
+            }
             Message::SubmitAuth => self.submit_auth(),
             Message::CodeInput(value) => self.code_input(value),
             Message::ResendCode => self.resend_code(),
@@ -398,13 +328,27 @@ impl Desktop {
 
     fn tick(&mut self) -> Task<Message> {
         let now = Instant::now();
+        let now_unix = tgx_core::session::unix_timestamp() as i64;
         let mut events_seen = false;
         let mut screen_changed = false;
+        let mut qr_command = None;
+        let mut stream_commands = Vec::new();
         if let Some(app) = self.app.as_mut() {
             app.tick_main();
             app.auth.tick_flood();
             app.tick_passcode(now);
             let _ = app.tick_toasts(now);
+            if app.screen == Screen::Auth && app.runtime.is_some() {
+                match app.auth.tick_qr(now_unix) {
+                    tgx_desktop::auth::QrTickAction::Poll => {
+                        qr_command = Some(Command::PollQrLogin);
+                    }
+                    tgx_desktop::auth::QrTickAction::RefreshExpired => {
+                        qr_command = Some(Command::RequestQrLogin);
+                    }
+                    tgx_desktop::auth::QrTickAction::None => {}
+                }
+            }
 
             loop {
                 match iced::futures::executor::block_on(app.poll_event()) {
@@ -418,9 +362,38 @@ impl Desktop {
                     Err(_) => break,
                 }
             }
+            for chunk in std::mem::take(&mut app.main.incoming_stream_chunks) {
+                let next_offsets = self.player.on_stream_chunk(
+                    chunk.peer_id,
+                    chunk.message_id,
+                    chunk.offset,
+                    chunk.bytes,
+                    chunk.total_size,
+                    chunk.eof,
+                );
+                for next_offset in next_offsets {
+                    stream_commands.push(Command::StreamMediaChunk {
+                        peer_id: chunk.peer_id,
+                        message_id: chunk.message_id,
+                        offset: next_offset,
+                        limit: tgx_core::api::raw_tl_stream::MEDIA_STREAM_CHUNK_SIZE as u32,
+                    });
+                }
+            }
             let _ = iced::futures::executor::block_on(app.tick_composer_draft(now));
             let _ = iced::futures::executor::block_on(app.run_message_search_tick(now));
             screen_changed = self.last_screen != Some(app.screen);
+        }
+        self.player.poll();
+        if !stream_commands.is_empty() {
+            let tasks: Vec<Task<Message>> = stream_commands
+                .into_iter()
+                .map(|cmd| self.dispatch_command(cmd))
+                .collect();
+            return Task::batch(tasks);
+        }
+        if let Some(command) = qr_command {
+            return self.launch_auth_command(command);
         }
         if screen_changed {
             return self.after_app_change();
@@ -452,6 +425,7 @@ impl Desktop {
             return Task::none();
         }
         self.closing = true;
+        self.player.stop();
         let Some(app) = self.app.as_mut() else {
             return iced::exit();
         };
@@ -796,6 +770,8 @@ pub(crate) fn next_language(app: &App) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tgx_desktop::menu::SettingsSection;
+    use tgx_desktop::theme::ThemeMode;
 
     #[test]
     fn shared_app_slot_is_single_take_and_cloneable() {
@@ -844,6 +820,8 @@ mod tests {
             drawer_accounts_open: false,
             settings_home: false,
             info_tab: InfoTab::Media,
+            player: tgx_desktop::media::MediaPlaybackController::new(),
+            media_viewer_open: false,
         };
 
         let _ = desktop.update(Message::ToggleDrawer);
@@ -938,6 +916,8 @@ mod tests {
             drawer_accounts_open: false,
             settings_home: false,
             info_tab: InfoTab::Media,
+            player: tgx_desktop::media::MediaPlaybackController::new(),
+            media_viewer_open: false,
         };
         let _ = desktop.update(Message::OpenChat(PeerId(42)));
         assert!(desktop.app().is_some());

@@ -1,4 +1,4 @@
-use crate::model::{AccountId, FolderId, MessageId, PeerId, RequestId};
+use crate::model::{AccountId, FolderId, MessageEntity, MessageId, PeerId, RequestId};
 use serde::{Deserialize, Serialize};
 
 /// Command paired with its correlation id.
@@ -51,6 +51,13 @@ pub enum Command {
         last_name: String,
     },
     RequestQrLogin,
+    PollQrLogin,
+    RequestEmailCode {
+        email: String,
+    },
+    SubmitEmailCode {
+        code: String,
+    },
 
     // Dialogs
     LoadDialogs {
@@ -80,6 +87,44 @@ pub enum Command {
         peer_id: PeerId,
         text: String,
         reply_to: Option<MessageId>,
+    },
+    SendFormattedText {
+        peer_id: PeerId,
+        text: String,
+        entities: Vec<MessageEntity>,
+        reply_to: Option<MessageId>,
+        schedule_date: Option<i64>,
+    },
+    LoadScheduledMessages {
+        peer_id: PeerId,
+    },
+    SendScheduledNow {
+        peer_id: PeerId,
+        message_ids: Vec<MessageId>,
+    },
+    DeleteScheduledMessages {
+        peer_id: PeerId,
+        message_ids: Vec<MessageId>,
+    },
+    LoadBotCommands {
+        peer_id: PeerId,
+    },
+    QueryInlineBot {
+        peer_id: PeerId,
+        bot_username: String,
+        query: String,
+        offset: String,
+    },
+    SendInlineBotResult {
+        peer_id: PeerId,
+        query_id: i64,
+        result_id: String,
+        reply_to: Option<MessageId>,
+    },
+    PressBotCallback {
+        peer_id: PeerId,
+        message_id: MessageId,
+        data: Vec<u8>,
     },
     SendMedia {
         peer_id: PeerId,
@@ -112,6 +157,12 @@ pub enum Command {
     DownloadMedia {
         peer_id: PeerId,
         message_id: MessageId,
+    },
+    StreamMediaChunk {
+        peer_id: PeerId,
+        message_id: MessageId,
+        offset: u64,
+        limit: u32,
     },
     CancelDownload {
         request_id: RequestId,
@@ -155,10 +206,7 @@ pub enum Command {
 impl Command {
     /// Commands explicitly deferred in the MVP contract.
     pub fn is_deferred_mvp(&self) -> bool {
-        matches!(
-            self,
-            Self::SignUp { .. } | Self::RequestQrLogin | Self::UpdateFolderFilter { .. }
-        )
+        matches!(self, Self::SignUp { .. } | Self::UpdateFolderFilter { .. })
     }
 
     pub fn name(&self) -> &'static str {
@@ -175,6 +223,9 @@ impl Command {
             Self::CancelAuth => "CancelAuth",
             Self::SignUp { .. } => "SignUp",
             Self::RequestQrLogin => "RequestQrLogin",
+            Self::PollQrLogin => "PollQrLogin",
+            Self::RequestEmailCode { .. } => "RequestEmailCode",
+            Self::SubmitEmailCode { .. } => "SubmitEmailCode",
             Self::LoadDialogs { .. } => "LoadDialogs",
             Self::RefreshDialogs => "RefreshDialogs",
             Self::LoadFolders => "LoadFolders",
@@ -182,6 +233,14 @@ impl Command {
             Self::LoadMessage { .. } => "LoadMessage",
             Self::MarkRead { .. } => "MarkRead",
             Self::SendText { .. } => "SendText",
+            Self::SendFormattedText { .. } => "SendFormattedText",
+            Self::LoadScheduledMessages { .. } => "LoadScheduledMessages",
+            Self::SendScheduledNow { .. } => "SendScheduledNow",
+            Self::DeleteScheduledMessages { .. } => "DeleteScheduledMessages",
+            Self::LoadBotCommands { .. } => "LoadBotCommands",
+            Self::QueryInlineBot { .. } => "QueryInlineBot",
+            Self::SendInlineBotResult { .. } => "SendInlineBotResult",
+            Self::PressBotCallback { .. } => "PressBotCallback",
             Self::SendMedia { .. } => "SendMedia",
             Self::SendAlbum { .. } => "SendAlbum",
             Self::EditMessage { .. } => "EditMessage",
@@ -189,6 +248,7 @@ impl Command {
             Self::ForwardMessages { .. } => "ForwardMessages",
             Self::SendTyping { .. } => "SendTyping",
             Self::DownloadMedia { .. } => "DownloadMedia",
+            Self::StreamMediaChunk { .. } => "StreamMediaChunk",
             Self::CancelDownload { .. } => "CancelDownload",
             Self::UploadFile { .. } => "UploadFile",
             Self::CancelUpload { .. } => "CancelUpload",
@@ -228,7 +288,8 @@ mod tests {
             last_name: "b".into()
         }
         .is_deferred_mvp());
-        assert!(Command::RequestQrLogin.is_deferred_mvp());
+        assert!(!Command::RequestQrLogin.is_deferred_mvp());
+        assert!(!Command::PollQrLogin.is_deferred_mvp());
         assert!(Command::UpdateFolderFilter { folder_id: None }.is_deferred_mvp());
         assert!(!Command::LoadDialogs { folder_id: None }.is_deferred_mvp());
     }

@@ -1,11 +1,12 @@
 //! Clean borderless Telegram Desktop Boot, Config, Intro, Auth, Lock, and
 //! Recovery views.
 
-use iced::widget::{button, column, container, row, space, text, text_input, Column};
-use iced::{Alignment, Color, Element, Fill, Length, Padding};
+use iced::widget::{button, column, container, row, space, svg, text, text_input, Column};
+use iced::{Alignment, Border, Color, Element, Fill, Length, Padding};
 
 use tgx_desktop::auth::AuthScreen;
 use tgx_desktop::i18n::MessageKey;
+use tgx_desktop::qr::encode_qr_svg;
 use tgx_desktop::theme::ThemePalette;
 use tgx_desktop::App;
 
@@ -160,9 +161,19 @@ pub fn intro_view<'a>(app: &'a App, palette: &ThemePalette) -> Element<'a, Messa
             .style(move |_, status| style::primary_button(&palette, status)),
         )
         .push(
-            text(app.label(MessageKey::QrDeferred))
-                .size(12)
-                .color(secondary),
+            button(
+                container(
+                    text("Log in by QR Code")
+                        .size(14)
+                        .font(style::font_semibold()),
+                )
+                .center_x(Fill)
+                .width(Fill),
+            )
+            .on_press(Message::StartQrLogin)
+            .padding(Padding::from([11.0, 20.0]))
+            .width(Fill)
+            .style(move |_, status| style::secondary_button(&palette, status)),
         );
 
     if let Some(error) = app.intro.qr_error {
@@ -359,24 +370,132 @@ pub fn auth_view<'a>(app: &'a App, palette: &ThemePalette) -> Element<'a, Messag
             );
         }
         AuthScreen::Email => {
-            form = form.push(
-                text(app.label(MessageKey::EmailDeferred))
-                    .size(13)
-                    .color(secondary),
-            );
-        }
-        AuthScreen::Qr => {
-            form = form
-                .push(
-                    text(app.label(MessageKey::QrDeferred))
-                        .size(13)
-                        .color(secondary),
-                )
-                .push(
-                    text(app.label(MessageKey::QrFallbackPhone))
+            if let Some(pattern) = &app.auth.email_pattern {
+                form = form.push(
+                    text(format!("Verification email: {pattern}"))
                         .size(13)
                         .color(secondary),
                 );
+            }
+            if app.auth.email_code_sent {
+                form = form
+                    .push(
+                        text("Enter the verification code sent to your email.")
+                            .size(13)
+                            .color(secondary),
+                    )
+                    .push(
+                        text_input("Email verification code", &app.auth.email_code)
+                            .on_input(Message::EmailCodeInput)
+                            .on_submit(Message::SubmitAuth)
+                            .padding(Padding::from([11.0, 14.0]))
+                            .style(move |_, status| style::input(&palette, status)),
+                    )
+                    .push(
+                        button(
+                            container(text("Verify Email").size(14).font(style::font_semibold()))
+                                .center_x(Fill)
+                                .width(Fill),
+                        )
+                        .on_press_maybe((!busy).then_some(Message::SubmitAuth))
+                        .padding(Padding::from([12.0, 16.0]))
+                        .width(Fill)
+                        .style(move |_, status| style::primary_button(&palette, status)),
+                    );
+            } else {
+                form = form
+                    .push(
+                        text("Enter your email address to receive a login verification code.")
+                            .size(13)
+                            .color(secondary),
+                    )
+                    .push(
+                        text_input("you@example.com", &app.auth.email_input)
+                            .on_input(Message::EmailInput)
+                            .on_submit(Message::SubmitAuth)
+                            .padding(Padding::from([11.0, 14.0]))
+                            .style(move |_, status| style::input(&palette, status)),
+                    )
+                    .push(
+                        button(
+                            container(
+                                text("Send Verification Code")
+                                    .size(14)
+                                    .font(style::font_semibold()),
+                            )
+                            .center_x(Fill)
+                            .width(Fill),
+                        )
+                        .on_press_maybe((!busy).then_some(Message::SubmitAuth))
+                        .padding(Padding::from([12.0, 16.0]))
+                        .width(Fill)
+                        .style(move |_, status| style::primary_button(&palette, status)),
+                    );
+            }
+        }
+        AuthScreen::Qr => {
+            if let Some(url) = &app.auth.qr_url {
+                if let Some(svg_markup) = encode_qr_svg(url) {
+                    let qr_widget = svg(svg::Handle::from_memory(svg_markup.into_bytes()))
+                        .width(Length::Fixed(216.0))
+                        .height(Length::Fixed(216.0));
+                    form =
+                        form.push(
+                            container(qr_widget)
+                                .padding(12.0)
+                                .style(|_| container::Style {
+                                    background: Some(iced::Background::Color(Color::WHITE)),
+                                    border: Border {
+                                        color: Color::from_rgba(0.0, 0.0, 0.0, 0.08),
+                                        width: 1.0,
+                                        radius: 14.0.into(),
+                                    },
+                                    ..Default::default()
+                                }),
+                        );
+                }
+                form = form
+                    .push(
+                        text("1. Open Telegram on your phone\n2. Go to Settings > Devices > Link Desktop Device\n3. Point your phone at this screen to confirm login")
+                            .size(13)
+                            .color(secondary),
+                    )
+                    .push(
+                        text(format!(
+                            "QR expires in {}s",
+                            app.auth.qr_remaining_secs
+                        ))
+                        .size(12)
+                        .color(secondary),
+                    )
+                    .push(
+                        button(text("Refresh QR Code").size(13))
+                            .on_press_maybe((!busy).then_some(Message::RefreshQrLogin))
+                            .padding(Padding::from([8.0, 14.0]))
+                            .style(move |_, status| style::secondary_button(&palette, status)),
+                    );
+            } else {
+                form = form.push(
+                    text("Generating QR login code...")
+                        .size(13)
+                        .color(secondary),
+                );
+            }
+            form = form.push(
+                button(
+                    container(
+                        text(app.label(MessageKey::QrFallbackPhone))
+                            .size(13)
+                            .font(style::font_semibold()),
+                    )
+                    .center_x(Fill)
+                    .width(Fill),
+                )
+                .on_press(Message::QrFallbackPhone)
+                .padding(Padding::from([10.0, 14.0]))
+                .width(Fill)
+                .style(move |_, status| style::secondary_button(&palette, status)),
+            );
         }
     }
 

@@ -1,4 +1,5 @@
 pub mod account;
+pub mod bots;
 pub mod dialog;
 pub mod folder;
 pub mod ids;
@@ -7,6 +8,9 @@ pub mod message;
 pub mod peer;
 
 pub use account::AccountInfo;
+pub use bots::{
+    BotCallbackAnswer, BotCommand, InlineBotResult, InlineBotResults, KeyboardButton, ReplyMarkup,
+};
 pub use dialog::Dialog;
 pub use folder::{Folder, FolderRule};
 pub use ids::{AccountId, FolderId, LocalMessageId, MediaId, MessageId, PeerId, RequestId};

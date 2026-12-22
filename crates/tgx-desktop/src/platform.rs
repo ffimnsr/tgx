@@ -126,6 +126,49 @@ pub fn url_scheme_descriptor() -> UrlSchemeDescriptor {
     }
 }
 
+/// Validate an external URL (strictly `http://` or `https://` with no control
+/// characters or whitespace) and spawn the OS handler without a shell.
+pub fn open_external_url(url: &str) -> Result<(), String> {
+    validate_external_url(url)?;
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(url);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", url]);
+        c
+    };
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Strictly validate that an external URL uses `http://` or `https://` and has
+/// no whitespace or control characters.
+pub fn validate_external_url(url: &str) -> Result<(), String> {
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+        return Err("Only http:// and https:// URLs may be opened externally.".to_string());
+    }
+    if url.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+        return Err("URL contains invalid whitespace or control characters.".to_string());
+    }
+    Ok(())
+}
+
 /// Parse command-line arguments into deep-link candidates. Non-link arguments
 /// are ignored; malformed/unsafe links remain `Unsupported` and never navigate.
 pub fn parse_launch_args(args: &[String]) -> Vec<DeepLinkAction> {

@@ -6,12 +6,11 @@ use iced::widget::{button, column, container, row, space, stack, text, text_inpu
 use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
 use tgx_core::api::ConnectionState;
-use tgx_core::model::{MediaKind, PeerKind, SendState};
+use tgx_core::model::{PeerKind, SendState};
 use tgx_desktop::composer::SendButtonState;
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::layout::LayoutMode;
-use tgx_desktop::media::format_size;
-use tgx_desktop::message_list::{ChatStatus, MediaPhase, MessageBubble, MessageListItem};
+use tgx_desktop::message_list::{ChatStatus, MessageBubble, MessageListItem};
 use tgx_desktop::theme::ThemePalette;
 use tgx_desktop::widgets::virtual_list;
 use tgx_desktop::App;
@@ -19,6 +18,10 @@ use tgx_desktop::App;
 use super::icons::{icon, Icon};
 use super::style;
 use super::view::error_text;
+use super::views_bots::{composer_bot_overlays, inline_keyboard_view};
+use super::views_player::{bubble_media_card, mini_player_bar};
+use super::views_rich_text::rich_message_body;
+use super::views_scheduled::{formatting_toolbar, schedule_picker_strip, scheduled_messages_panel};
 use super::{Desktop, Message};
 
 pub fn chat_pane<'a>(
@@ -55,6 +58,16 @@ pub fn chat_pane<'a>(
         pane = pane.push(style::divider_h(palette));
     }
 
+    if app.main.scheduled.panel_open {
+        pane = pane.push(scheduled_messages_panel(app, peer_id, palette));
+        pane = pane.push(style::divider_h(palette));
+    }
+
+    if let Some(player_bar) = mini_player_bar(state.player.snapshot(), palette) {
+        pane = pane.push(player_bar);
+        pane = pane.push(style::divider_h(palette));
+    }
+
     let items = state.message_items();
     let history_area: Element<'_, Message> = if items.is_empty() {
         let empty_pill = container(
@@ -76,7 +89,7 @@ pub fn chat_pane<'a>(
         let mut message_stack_items: Vec<Element<'_, Message>> = Vec::new();
         let list = virtual_list::view(
             state.message_scroll(),
-            |index| message_item(items, index, app, palette),
+            |index| message_item(state, items, index, app, palette),
             Message::ScrollMessages,
         );
         message_stack_items.push(container(list).height(Fill).width(Fill).into());
@@ -240,6 +253,18 @@ fn chat_header<'a>(
     header = header.push(title_block);
     header = header.push(space().width(Fill));
 
+    let sched_tint = if app.main.scheduled.panel_open {
+        accent
+    } else {
+        secondary
+    };
+    header = header.push(
+        button(icon(Icon::Clock, 18.0, sched_tint))
+            .on_press(Message::ToggleScheduledPanel)
+            .padding(8.0)
+            .style(move |_, status| style::icon_button(&palette, status)),
+    );
+
     let search_tint = if app.main.header.search_open {
         accent
     } else {
@@ -328,6 +353,7 @@ fn in_chat_search_bar<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
 }
 
 fn message_item<'a>(
+    state: &'a Desktop,
     items: &'a [MessageListItem],
     index: usize,
     app: &'a App,
@@ -373,7 +399,7 @@ fn message_item<'a>(
                 .peer_id
                 .and_then(|id| app.main.chat_list.peer(id))
                 .is_some_and(|peer| peer.kind == PeerKind::Group);
-            bubble_row(bubble, app, palette, show_sender)
+            bubble_row(state, bubble, app, palette, show_sender)
         }
         Some(MessageListItem::Album { bubbles, .. }) => {
             let show_sender = app
@@ -476,6 +502,7 @@ fn album_row<'a>(
 }
 
 fn bubble_row<'a>(
+    state: &'a Desktop,
     bubble: &'a MessageBubble,
     app: &'a App,
     palette: ThemePalette,
@@ -541,11 +568,25 @@ fn bubble_row<'a>(
     }
 
     if let Some(media) = &bubble.media {
-        col = col.push(media_card(bubble.message_id, media, app, palette));
+        col = col.push(bubble_media_card(
+            state,
+            bubble.message_id,
+            media,
+            app,
+            palette,
+        ));
     }
 
     let body = bubble.rich_text.plain_text();
+    let entities = app
+        .main
+        .chat_pane
+        .message(bubble.message_id)
+        .map(|m| m.entities.as_slice())
+        .unwrap_or(&[]);
+    let spoiler_revealed = app.main.revealed_spoilers.contains(&bubble.message_id);
     let inline_compact = !body.is_empty()
+        && entities.is_empty()
         && body.chars().count() <= 40
         && !body.contains('\n')
         && bubble.media.is_none()
@@ -562,7 +603,19 @@ fn bubble_row<'a>(
         );
     } else {
         if !body.is_empty() {
-            col = col.push(text(body).size(palette.font_body as f32));
+            if entities.is_empty() {
+                col = col.push(text(body).size(palette.font_body as f32));
+            } else if let Some(msg) = app.main.chat_pane.message(bubble.message_id) {
+                col = col.push(rich_message_body(
+                    bubble.message_id,
+                    &msg.text,
+                    &msg.entities,
+                    spoiler_revealed,
+                    palette,
+                ));
+            } else {
+                col = col.push(text(body).size(palette.font_body as f32));
+            }
         }
         if let Some(error) = &bubble.send_error {
             col = col.push(
@@ -572,6 +625,19 @@ fn bubble_row<'a>(
             );
         }
         col = col.push(bubble_footer(bubble, app, palette));
+    }
+
+    if let Some(rows) = app
+        .main
+        .bots
+        .inline_markup(bubble.peer_id, bubble.message_id)
+    {
+        col = col.push(inline_keyboard_view(
+            bubble.peer_id,
+            bubble.message_id,
+            rows,
+            palette,
+        ));
     }
 
     let bubble_card = container(col)
@@ -663,66 +729,6 @@ fn bubble_footer<'a>(
     .into()
 }
 
-fn media_card<'a>(
-    message_id: tgx_core::model::MessageId,
-    media: &'a tgx_desktop::message_list::MediaViewState,
-    app: &'a App,
-    palette: ThemePalette,
-) -> Element<'a, Message> {
-    let secondary = style::color(palette.colors.text_secondary);
-    let is_photo = media.kind == MediaKind::Photo;
-
-    let badge_icon = match (&media.phase, is_photo) {
-        (MediaPhase::Downloaded { .. }, true) => Icon::Photo,
-        (MediaPhase::Downloaded { .. }, false) => Icon::Document,
-        (MediaPhase::Downloading { .. }, _) => Icon::Clock,
-        _ => Icon::Download,
-    };
-
-    let on_click = if is_photo {
-        Message::OpenPhotoViewer(message_id)
-    } else {
-        Message::DownloadMedia(message_id)
-    };
-
-    let circle_btn = button(
-        container(icon(badge_icon, 18.0, Color::WHITE))
-            .center_x(Length::Fixed(38.0))
-            .center_y(Length::Fixed(38.0))
-            .style(move |_| style::avatar_circle(palette.colors.accent, 38.0)),
-    )
-    .on_press(on_click)
-    .padding(0)
-    .style(|_, _| button::Style::default());
-
-    let title = media
-        .file_name
-        .clone()
-        .unwrap_or_else(|| app.label(media.status_key()));
-
-    let mut sub = format_size(media.size);
-    if let Some(progress) = media.progress() {
-        sub.push_str(&format!(" · {:.0}%", progress * 100.0));
-    } else {
-        sub.push_str(&format!(" · {}", app.label(media.status_key())));
-    }
-
-    row![
-        circle_btn,
-        column![
-            text(style::truncate_line(&title, 28))
-                .size(13)
-                .font(style::font_medium()),
-            text(sub).size(11).color(secondary),
-        ]
-        .spacing(2.0),
-    ]
-    .spacing(10.0)
-    .align_y(Alignment::Center)
-    .padding(Padding::from([4.0, 0.0]))
-    .into()
-}
-
 fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> {
     let accent = style::color(palette.colors.accent);
     let secondary = style::color(palette.colors.text_secondary);
@@ -798,6 +804,22 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
         );
     }
 
+    if let Some(bot_ui) = composer_bot_overlays(app, palette) {
+        stack_col = stack_col.push(bot_ui);
+    }
+
+    if app.main.scheduled.toolbar_open || app.main.composer.schedule_date.is_some() {
+        stack_col = stack_col
+            .push(formatting_toolbar(app, palette))
+            .push(style::divider_h(palette));
+    }
+
+    if app.main.scheduled.picker_open {
+        stack_col = stack_col
+            .push(schedule_picker_strip(app, palette))
+            .push(style::divider_h(palette));
+    }
+
     let online = app.main.chat_list.connection() == ConnectionState::Connected;
     let send_state = app.main.composer.send_button_state(online);
     let send_enabled = send_state == SendButtonState::Enabled;
@@ -805,6 +827,32 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
     let attach_btn = button(icon(Icon::Attach, 20.0, secondary))
         .on_press(Message::PickAttachment)
         .padding(10.0)
+        .style(move |_, status| style::icon_button(&palette, status));
+
+    let fmt_tint = if app.main.scheduled.toolbar_open {
+        accent
+    } else {
+        secondary
+    };
+    let fmt_btn = button(
+        text("Aa")
+            .size(13)
+            .font(style::font_semibold())
+            .color(fmt_tint),
+    )
+    .on_press(Message::ToggleFormattingToolbar)
+    .padding(Padding::from([8.0, 8.0]))
+    .style(move |_, status| style::icon_button(&palette, status));
+
+    let schedule_tint =
+        if app.main.scheduled.picker_open || app.main.composer.schedule_date.is_some() {
+            accent
+        } else {
+            secondary
+        };
+    let schedule_btn = button(icon(Icon::Clock, 18.0, schedule_tint))
+        .on_press(Message::ToggleSchedulePicker)
+        .padding(8.0)
         .style(move |_, status| style::icon_button(&palette, status));
 
     let input = text_input(
@@ -824,7 +872,7 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
         .padding(10.0)
         .style(move |_, status| style::send_circle_button(&palette, send_enabled, status));
 
-    let mut bar = row![attach_btn, input]
+    let mut bar = row![attach_btn, fmt_btn, input, schedule_btn]
         .spacing(4.0)
         .align_y(Alignment::Center)
         .width(Fill);

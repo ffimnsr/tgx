@@ -183,7 +183,9 @@ fn convert_entity(entity: &grammers_client::tl::enums::MessageEntity) -> Option<
         Entity::Url(value) => ("url", value.offset, value.length, None),
         Entity::Mention(value) => ("mention", value.offset, value.length, None),
         Entity::Hashtag(value) => ("hashtag", value.offset, value.length, None),
+        Entity::BotCommand(value) => ("bot_command", value.offset, value.length, None),
         Entity::Spoiler(value) => ("spoiler", value.offset, value.length, None),
+        Entity::Blockquote(value) => ("blockquote", value.offset, value.length, None),
         _ => return None,
     };
     Some(MessageEntity {
@@ -195,30 +197,112 @@ fn convert_entity(entity: &grammers_client::tl::enums::MessageEntity) -> Option<
 }
 
 fn convert_media(media: &GrammersMedia) -> Option<Media> {
-    let kind = match media {
-        GrammersMedia::Photo(_) => MediaKind::Photo,
-        GrammersMedia::Document(_) => MediaKind::Document,
-        GrammersMedia::Sticker(_) => MediaKind::Sticker,
-        GrammersMedia::Contact(_) => MediaKind::Document,
-        GrammersMedia::Poll(_) => MediaKind::Document,
-        GrammersMedia::Geo(_) => MediaKind::Document,
-        GrammersMedia::Dice(_) => MediaKind::Document,
-        GrammersMedia::Venue(_) => MediaKind::Document,
-        GrammersMedia::GeoLive(_) => MediaKind::Document,
-        GrammersMedia::WebPage(_) => MediaKind::Document,
-        _ => MediaKind::Unknown,
-    };
-    Some(Media {
-        id: MediaId("grammers".to_string()),
-        kind,
-        mime_type: None,
-        size: None,
-        file_name: None,
-        width: None,
-        height: None,
-        duration: None,
-        downloadable: !matches!(kind, MediaKind::Unknown),
-    })
+    match media {
+        GrammersMedia::Photo(photo) => Some(Media {
+            id: MediaId(format!("photo:{}", photo.id())),
+            kind: MediaKind::Photo,
+            mime_type: Some("image/jpeg".to_string()),
+            size: photo.size().map(|s| s as u64),
+            file_name: None,
+            width: None,
+            height: None,
+            duration: None,
+            downloadable: true,
+        }),
+        GrammersMedia::Document(doc) => {
+            let mime = doc.mime_type().map(str::to_string);
+            let mime_lower = mime.as_deref().unwrap_or("").to_ascii_lowercase();
+            let mut is_voice = false;
+            let mut is_round_video = false;
+            if let Some(grammers_client::tl::enums::Document::Document(raw_doc)) = &doc.raw.document
+            {
+                for attr in &raw_doc.attributes {
+                    match attr {
+                        grammers_client::tl::enums::DocumentAttribute::Audio(a) if a.voice => {
+                            is_voice = true;
+                        }
+                        grammers_client::tl::enums::DocumentAttribute::Video(v)
+                            if v.round_message =>
+                        {
+                            is_round_video = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let kind = if is_voice {
+                MediaKind::Voice
+            } else if is_round_video {
+                MediaKind::VideoNote
+            } else if doc.is_animated() {
+                MediaKind::Animation
+            } else if mime_lower.starts_with("video/") {
+                MediaKind::Video
+            } else if mime_lower.starts_with("audio/") {
+                MediaKind::Audio
+            } else {
+                MediaKind::Document
+            };
+            let (width, height) = doc
+                .resolution()
+                .map(|(w, h)| (Some(w.max(0) as u32), Some(h.max(0) as u32)))
+                .unwrap_or((None, None));
+            let file_name = doc
+                .name()
+                .map(str::to_string)
+                .or_else(|| doc.audio_title().map(str::to_string));
+            Some(Media {
+                id: MediaId(format!("doc:{}", doc.id())),
+                kind,
+                mime_type: mime,
+                size: doc.size().map(|s| s as u64),
+                file_name,
+                width,
+                height,
+                duration: doc.duration().map(|d| d.max(0.0).round() as u32),
+                downloadable: true,
+            })
+        }
+        GrammersMedia::Sticker(sticker) => Some(Media {
+            id: MediaId(format!("sticker:{}", sticker.document.id())),
+            kind: MediaKind::Sticker,
+            mime_type: sticker.document.mime_type().map(str::to_string),
+            size: sticker.document.size().map(|s| s as u64),
+            file_name: sticker.document.name().map(str::to_string),
+            width: None,
+            height: None,
+            duration: None,
+            downloadable: true,
+        }),
+        GrammersMedia::Contact(_)
+        | GrammersMedia::Poll(_)
+        | GrammersMedia::Geo(_)
+        | GrammersMedia::Dice(_)
+        | GrammersMedia::Venue(_)
+        | GrammersMedia::GeoLive(_)
+        | GrammersMedia::WebPage(_) => Some(Media {
+            id: MediaId("grammers".to_string()),
+            kind: MediaKind::Document,
+            mime_type: None,
+            size: None,
+            file_name: None,
+            width: None,
+            height: None,
+            duration: None,
+            downloadable: true,
+        }),
+        _ => Some(Media {
+            id: MediaId("grammers".to_string()),
+            kind: MediaKind::Unknown,
+            mime_type: None,
+            size: None,
+            file_name: None,
+            width: None,
+            height: None,
+            duration: None,
+            downloadable: false,
+        }),
+    }
 }
 
 pub(crate) fn convert_update(update: GrammersUpdate) -> Option<BackendUpdate> {

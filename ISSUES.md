@@ -358,9 +358,12 @@ This section tracks the `tgx-desktop` work. Items are grouped by plan phase and 
 
 ## Post-MVP / Deferred
 
-- [ ] **TD-400** QR login if deferred by TD-072.
-- [ ] **TD-401** Required-email verification flow if deferred by TD-097.
-- [ ] **TD-402** Audio/video playback, streaming, and media viewer playback controls. Deferred by TD-229; see `docs/adr/0008-media-playback-deferred.md`.
+- [x] **TD-400** QR login if deferred by TD-072. **Done:** `auth.exportLoginToken` / `importLoginToken`, pure-Rust QR SVG renderer, expiry countdown/poll/refresh, cross-DC & 2FA handoff, phone fallback, runtime + desktop tests; ADR-0005 superseded.
+- [x] **TD-401** Required-email verification flow if deferred by TD-097. **Done:** `account.sendVerifyEmailCode` / `account.verifyEmail`, two-step email verification UI and auth flow state machine, runtime + desktop tests; ADR-0005 superseded.
+- [x] **TD-410** Inline bots, bot keyboards, and bot commands. **Done:** `raw_tl_bots` (`users.getFullUser`/`bots.getBotCommands`, `messages.getInlineBotResults`/`sendInlineBotResult`/`getBotCallbackAnswer`, `ReplyMarkup` extraction), runtime + fake backend wiring, `/` command autocomplete, `@bot` inline result strip, inline & reply keyboards, callback alert banner, safe external URL opening, and runtime/desktop tests.
+- [x] **TD-402** Audio/video playback, streaming, and media viewer playback controls. **Done:** native GStreamer audio/video pipeline (`gstreamer`/`gstreamer-app`/`gstreamer-video`), RGBA video frame rendering in Media Viewer lightbox, inline audio/voice/video cards + docked mini-player bar, play/pause/seek/volume/mute/clean shutdown, ADR-0008 superseded.
+- [x] **TD-415** Media streaming and progressive playback. **Done:** `raw_tl_stream` (`upload.getFile` 256 KiB aligned range reads), `ProgressiveMediaBuffer` bounded LRU + sparse disk backing with seek/prefetch/cancel, runtime `StreamMediaChunk` / `MediaChunkLoaded` wiring and tests, ADR-0008 superseded.
+- [x] **TD-411** Scheduled messages, rich message editor, and advanced formatting. **Done:** rich markdown/UTF-16 entity extraction (`bold`, `italic`, `underline`, `strike`, `code`, `pre`, `text_url`, `spoiler`, `blockquote`), formatting toolbar + rich bubble rendering + click-to-reveal spoilers, scheduled send (`schedule_date`) + `messages.getScheduledHistory`/`sendScheduledMessages`/`deleteScheduledMessages` panel & runtime tests.
 - [ ] **TD-403** Voice message recording and waveform rendering.
 - [ ] **TD-404** Stickers, Lottie, custom emoji, reactions, and animated emoji.
 - [ ] **TD-405** Calls, group calls, screen sharing, and WebRTC.
@@ -368,12 +371,9 @@ This section tracks the `tgx-desktop` work. Items are grouped by plan phase and 
 - [ ] **TD-407** Stories.
 - [ ] **TD-408** TON wallet, Premium, Stars, gifts, and payments.
 - [ ] **TD-409** Mini apps and embedded web views.
-- [ ] **TD-410** Inline bots, bot keyboards, and bot commands.
-- [ ] **TD-411** Scheduled messages, rich message editor, and advanced formatting.
 - [ ] **TD-412** Multiple independent windows and detached account windows.
 - [ ] **TD-413** Proxy support if grammers capability requires work.
 - [ ] **TD-414** Signed auto-update channels.
-- [ ] **TD-415** Media streaming and progressive playback. Deferred by TD-229; see `docs/adr/0008-media-playback-deferred.md`.
 - [ ] **TD-416** Contacts management, invite links, and group creation.
 - [ ] **TD-417** Channel/group administration, statistics, and moderation tools.
 - [ ] **TD-418** Message translation and Instant View.

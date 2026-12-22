@@ -149,6 +149,18 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 self.emit(Event::DialogPreviewUpdated { peer_id, preview })
                     .await;
             }
+            BackendUpdate::MessageMarkup {
+                peer_id,
+                message_id,
+                markup,
+            } => {
+                self.emit(Event::MessageMarkupUpdated {
+                    peer_id,
+                    message_id,
+                    markup,
+                })
+                .await;
+            }
             BackendUpdate::ReactionsIgnored { .. } => {}
         }
     }

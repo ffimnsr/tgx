@@ -65,12 +65,28 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     Ok(ActorReply::SignIn(outcome))
                 });
             }
-            Command::RequestQrLogin => {
+            Command::RequestQrLogin | Command::PollQrLogin => {
                 self.auth_request = Some(request_id);
                 let backend = self.backend.clone();
                 self.spawn_request(request_id, RequestKind::RequestQrLogin, async move {
-                    backend.request_qr_login().await?;
-                    Ok(ActorReply::Unit)
+                    let outcome = backend.request_qr_login().await?;
+                    Ok(ActorReply::QrLogin(outcome))
+                });
+            }
+            Command::RequestEmailCode { email } => {
+                self.auth_request = Some(request_id);
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::RequestEmailCode, async move {
+                    let info = backend.request_email_code(email).await?;
+                    Ok(ActorReply::EmailCode(info))
+                });
+            }
+            Command::SubmitEmailCode { code } => {
+                self.auth_request = Some(request_id);
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::SubmitEmailCode, async move {
+                    let email = backend.verify_email_code(code).await?;
+                    Ok(ActorReply::EmailVerified(email))
                 });
             }
             Command::CancelAuth => {
@@ -183,6 +199,144 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     Ok(ActorReply::Sent(sent))
                 });
             }
+            Command::SendFormattedText {
+                peer_id,
+                text,
+                entities,
+                reply_to,
+                schedule_date,
+            } => {
+                if schedule_date.is_some() {
+                    let backend = self.backend.clone();
+                    self.spawn_request(request_id, RequestKind::SendFormattedText, async move {
+                        let sent = backend
+                            .send_formatted_text(peer_id, text, entities, reply_to, schedule_date)
+                            .await?;
+                        Ok(ActorReply::ScheduledSent {
+                            peer_id,
+                            message: sent,
+                        })
+                    });
+                } else {
+                    let (local_id, mut message) =
+                        self.state.new_local_message(peer_id, text, reply_to);
+                    message.entities = entities.clone();
+                    self.state.pending_sends.insert(
+                        local_id.clone(),
+                        PendingSend {
+                            request_id,
+                            message: message.clone(),
+                            attempts: 0,
+                        },
+                    );
+                    self.send_requests.insert(request_id, local_id.clone());
+                    self.emit(Event::MessageUpserted {
+                        message: message.clone(),
+                    })
+                    .await;
+                    let backend = self.backend.clone();
+                    let text = message.text.clone();
+                    self.spawn_request(request_id, RequestKind::SendFormattedText, async move {
+                        let sent = backend
+                            .send_formatted_text(peer_id, text, entities, reply_to, None)
+                            .await?;
+                        Ok(ActorReply::Sent(sent))
+                    });
+                }
+            }
+            Command::LoadScheduledMessages { peer_id } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LoadScheduledMessages, async move {
+                    let messages = backend.load_scheduled_messages(peer_id).await?;
+                    Ok(ActorReply::ScheduledLoaded { peer_id, messages })
+                });
+            }
+            Command::SendScheduledNow {
+                peer_id,
+                message_ids,
+            } => {
+                let backend = self.backend.clone();
+                let ids_for_call = message_ids.clone();
+                self.spawn_request(request_id, RequestKind::SendScheduledNow, async move {
+                    backend.send_scheduled_now(peer_id, ids_for_call).await?;
+                    Ok(ActorReply::ScheduledDeleted {
+                        peer_id,
+                        message_ids,
+                    })
+                });
+            }
+            Command::DeleteScheduledMessages {
+                peer_id,
+                message_ids,
+            } => {
+                let backend = self.backend.clone();
+                let ids_for_call = message_ids.clone();
+                self.spawn_request(
+                    request_id,
+                    RequestKind::DeleteScheduledMessages,
+                    async move {
+                        backend
+                            .delete_scheduled_messages(peer_id, ids_for_call)
+                            .await?;
+                        Ok(ActorReply::ScheduledDeleted {
+                            peer_id,
+                            message_ids,
+                        })
+                    },
+                );
+            }
+            Command::LoadBotCommands { peer_id } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LoadBotCommands, async move {
+                    let commands = backend.load_bot_commands(peer_id).await?;
+                    Ok(ActorReply::BotCommands { peer_id, commands })
+                });
+            }
+            Command::QueryInlineBot {
+                peer_id,
+                bot_username,
+                query,
+                offset,
+            } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::QueryInlineBot, async move {
+                    let results = backend
+                        .query_inline_bot(peer_id, bot_username, query, offset)
+                        .await?;
+                    Ok(ActorReply::InlineBotResults { peer_id, results })
+                });
+            }
+            Command::SendInlineBotResult {
+                peer_id,
+                query_id,
+                result_id,
+                reply_to,
+            } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::SendInlineBotResult, async move {
+                    backend
+                        .send_inline_bot_result(peer_id, query_id, result_id, reply_to)
+                        .await?;
+                    Ok(ActorReply::Unit)
+                });
+            }
+            Command::PressBotCallback {
+                peer_id,
+                message_id,
+                data,
+            } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::PressBotCallback, async move {
+                    let answer = backend
+                        .press_bot_callback(peer_id, message_id, data)
+                        .await?;
+                    Ok(ActorReply::BotCallback {
+                        peer_id,
+                        message_id,
+                        answer,
+                    })
+                });
+            }
             Command::SendMedia {
                 peer_id,
                 media_path,
@@ -247,6 +401,24 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 self.spawn_request(request_id, RequestKind::SendTyping, async move {
                     backend.send_typing(peer_id).await?;
                     Ok(ActorReply::Typing { peer_id })
+                });
+            }
+            Command::StreamMediaChunk {
+                peer_id,
+                message_id,
+                offset,
+                limit,
+            } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::StreamMediaChunk, async move {
+                    let chunk = backend
+                        .stream_media_chunk(peer_id, message_id, offset, limit)
+                        .await?;
+                    Ok(ActorReply::StreamChunk {
+                        peer_id,
+                        message_id,
+                        chunk,
+                    })
                 });
             }
             Command::DownloadMedia {

@@ -280,6 +280,50 @@ Sub-pages (`[SETTINGS-04]`):
 [AUTH-03] Config (API_ID / API_HASH form)              │     ┌────────────────────────────────┐     │
 [AUTH-04] Passcode Lock (72px lock badge + input)      │     │            Continue            │     │
 [AUTH-05] Startup Recovery (error box + Retry/Clear)   └────────────────────────────────────────────┘
+[AUTH-06] QR Login (`216px` crisp SVG card, countdown, Refresh QR, fallback phone)
+[AUTH-07] Email Verification (2-step email address -> email code submit)
+```
+
+### 3.5 Post-MVP Chat Enhancements (`[RICH-*]`, `[SCHED-*]`, `[BOT-*]`, `[PLAYER-*]`)
+
+```text
+[PLAYER-01] Docked Mini-Player Bar (top of [CHAT-03] when audio/video active)
+┌─────────────────────────────────────────────────────────────────────────┐
+│ ▶/❚❚  Track Title [████████░░░░░░░░]  01:12 / 03:45     [Vol] [Open] ✕ │
+└─────────────────────────────────────────────────────────────────────────┘
+
+[SCHED-01] Scheduled Messages Panel (clock toggle in [CHAT-01])
+┌─────────────────────────────────────────────────────────────────────────┐
+│ 🕒 Scheduled Messages (2)                                      ↻    ✕   │
+│  ┌───────────────────────────────────────────────────────────────────┐  │
+│  │ Reminder note · 2026-12-23 09:00 UTC              [Send Now]  ✕  │  │
+│  └───────────────────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────────────────┘
+
+[BUBBLE-07] Inline Bot Keyboard (below [BUBBLE-01]/[BUBBLE-02] body)
+  ┌─────────────────────┬─────────────────────┐
+  │    Approve          │    Docs ↗           │
+  └─────────────────────┴─────────────────────┘
+
+[BOT-01..03] Composer Bot Overlays (above [COMPOSER-01])
+  • Callback Alert Banner (`callback_alert_banner`)
+  • Inline Results Popup (`@bot query` -> `inline_results_popup`)
+  • Slash Commands Popup (`/cmd` -> `bot_commands_popup`)
+  • Custom Reply Keyboard (`reply_keyboard_view`)
+
+[RICH-01] Formatting Toolbar (`Aa` toggle above [COMPOSER-01])
+  [ B ] [ I ] [ U ] [ S ] [ </> ] [ { } ] [ || ] [ > ] [ Link ]   [🕒 Scheduled]
+
+[SCHED-02] Schedule Picker Strip (clock toggle in [COMPOSER-01])
+  🕒 Schedule send:  [+15m]  [+1h]  [Tomorrow 09:00]  [mins] [Set]        ✕
+
+[PLAYER-02] Media Viewer Video/Audio Overlay (full-window dark scrim)
+┌─────────────────────────────────────────────────────────────────────────┐
+│ video.mp4                                           Buffered 84%    ✕   │
+│                     [ Live RGBA Video Frame ]                           │
+│           [████████████░░░░░░░░░░░░░░░░░░░░] (20-seg scrubber)          │
+│     [-10s]   [ Play/Pause ]   [+10s]   00:18 / 01:40   [Vol-] 100% [+]  │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -327,13 +371,18 @@ Defined in [`crates/tgx-desktop/src/theme.rs`](crates/tgx-desktop/src/theme.rs) 
 | `[CHAT-01]` | `crates/tgx-desktop/src/desktop/views_chat.rs` | `chat_header` |
 | `[CHAT-02]` | `crates/tgx-desktop/src/desktop/views_chat.rs` | `in_chat_search_bar` |
 | `[CHAT-03..04]` | `crates/tgx-desktop/src/desktop/views_chat.rs` | `chat_pane`, `message_item` |
-| `[BUBBLE-01..06]` | `crates/tgx-desktop/src/desktop/views_chat.rs` | `bubble_row`, `align_bubble`, `bubble_footer`, `media_card`, `album_row` |
+| `[BUBBLE-01..06]` | `crates/tgx-desktop/src/desktop/views_chat.rs` | `bubble_row`, `align_bubble`, `bubble_footer`, `album_row` |
+| `[BUBBLE-07]` | `crates/tgx-desktop/src/desktop/views_bots.rs` | `inline_keyboard_view` |
+| `[RICH-01]` | `crates/tgx-desktop/src/desktop/views_rich_text.rs`, `views_scheduled.rs` | `rich_message_body`, `formatting_toolbar` |
+| `[SCHED-01..02]` | `crates/tgx-desktop/src/desktop/views_scheduled.rs` | `scheduled_messages_panel`, `schedule_picker_strip` |
+| `[BOT-01..03]` | `crates/tgx-desktop/src/desktop/views_bots.rs` | `composer_bot_overlays`, `bot_commands_popup`, `inline_results_popup`, `reply_keyboard_view`, `callback_alert_banner` |
+| `[PLAYER-01..02]` | `crates/tgx-desktop/src/desktop/views_player.rs` | `bubble_media_card`, `mini_player_bar`, `media_viewer_overlay` |
 | `[COMPOSER-01..03]` | `crates/tgx-desktop/src/desktop/views_chat.rs` | `composer_area`, `context_strip` |
 | `[INFO-01..05]` | `crates/tgx-desktop/src/desktop/views_info.rs` | `info_panel`, `meta_row`, `tab_button`, `shared_tab_content` |
 | `[DRAWER-01..04]` | `crates/tgx-desktop/src/desktop/views_drawer.rs` | `drawer_overlay`, `drawer_row`, `night_mode_row` |
 | `[SETTINGS-01..04]` | `crates/tgx-desktop/src/desktop/views_settings.rs` | `settings_modal`, `settings_home_body`, `settings_section_body` |
 | `[OVERLAY-01..03]` | `crates/tgx-desktop/src/desktop/views_overlays.rs` | `logout_modal`, `clear_cache_modal`, `photo_viewer_overlay`, `toast_overlay` |
-| `[AUTH-01..05]` | `crates/tgx-desktop/src/desktop/views_auth.rs` | `intro_view`, `auth_view`, `config_view`, `locked_view`, `recovery_view` |
+| `[AUTH-01..07]` | `crates/tgx-desktop/src/desktop/views_auth.rs`, `src/qr.rs` | `intro_view`, `auth_view`, `config_view`, `locked_view`, `recovery_view`, `encode_qr_svg` |
 | `[ICONS]` | `crates/tgx-desktop/src/desktop/icons.rs` | `Icon`, `icon` |
 | `[STYLE]` | `crates/tgx-desktop/src/desktop/style.rs` | `avatar_widget`, `bubble`, `chat_row_button`, `search_pill`, `thin_scrollable` |
 | `[ACTIONS]` | `crates/tgx-desktop/src/desktop/actions.rs` | `Desktop::handle_sync_message` |

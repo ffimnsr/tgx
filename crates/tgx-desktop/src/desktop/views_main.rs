@@ -12,8 +12,8 @@ use tgx_desktop::App;
 use super::style;
 use super::view::error_text;
 use super::{
-    views_chat, views_chat_list, views_drawer, views_info, views_overlays, views_rail,
-    views_settings, Desktop, Message,
+    views_chat, views_chat_list, views_drawer, views_info, views_overlays, views_player,
+    views_rail, views_settings, Desktop, Message,
 };
 
 pub fn main_view<'a>(
@@ -106,6 +106,10 @@ pub fn main_view<'a>(
 
     if let Some(viewer) = views_overlays::photo_viewer_overlay(app, palette) {
         layers.push(viewer);
+    }
+
+    if let Some(player_overlay) = views_player::media_viewer_overlay(state, palette) {
+        layers.push(player_overlay);
     }
 
     if let Some(toasts) = views_overlays::toast_overlay(app, palette) {

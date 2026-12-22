@@ -1,0 +1,229 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use grammers_client::client::{LoginToken, PasswordToken, UpdatesConfiguration};
+use grammers_client::media::InputMedia;
+use grammers_client::message::InputMessage;
+use grammers_client::peer::Peer as GrammersPeer;
+use grammers_client::Client;
+use grammers_session::types::{PeerId as SessionPeerId, PeerRef};
+use tokio::sync::mpsc;
+
+use tgx_core::api::{ApiError, ConnectionState, HistoryDirection};
+use tgx_core::auth::SessionOptions;
+use tgx_core::client::ResilientClient;
+use tgx_core::error::CoreError;
+use tgx_core::model::{AccountId, Folder, FolderId, Message, MessageId, Peer, PeerId};
+
+use crate::avatars::{
+    avatar_cache_dir, avatar_file_path, cached_avatar_path, peer_photo_id, spawn_avatar_downloads,
+    user_photo_id, AvatarDownloadJob,
+};
+use crate::backend::{
+    BackendUpdate, BoxFuture, DialogPage, EmailCodeInfo, HistoryPage, PasswordOutcome,
+    QrLoginOutcome, RuntimeBackend, SessionInfo, SignInOutcome, UpdateEnvelope,
+};
+use crate::convert::{
+    account_id_from_user, convert_dialog, convert_message, convert_peer, convert_update,
+    convert_user, dialog_preview,
+};
+
+const REQUEST_TIMEOUT: Option<Duration> = Some(Duration::from_secs(30));
+
+#[derive(Default)]
+struct AuthTokens {
+    login_token: Option<LoginToken>,
+    password_token: Option<PasswordToken>,
+    phone_number: Option<String>,
+}
+
+struct GrammersInner {
+    api_id: i32,
+    api_hash: String,
+    session_path: PathBuf,
+    session_options: SessionOptions,
+    resilient: tokio::sync::Mutex<Option<Arc<ResilientClient>>>,
+    auth: tokio::sync::Mutex<AuthTokens>,
+    updates_rx: tokio::sync::Mutex<Option<mpsc::Receiver<UpdateEnvelope>>>,
+    updates_tx: mpsc::Sender<UpdateEnvelope>,
+    peer_cache: Mutex<HashMap<i64, PeerRef>>,
+}
+
+/// Live grammers-backed implementation of [`RuntimeBackend`].
+#[derive(Clone)]
+pub struct GrammersBackend {
+    account_id: AccountId,
+    inner: Arc<GrammersInner>,
+}
+
+impl GrammersBackend {
+    pub fn new(
+        account_id: impl Into<AccountId>,
+        api_id: i32,
+        api_hash: impl Into<String>,
+        session_path: PathBuf,
+        session_options: SessionOptions,
+    ) -> Self {
+        let (updates_tx, updates_rx) = mpsc::channel(tgx_core::api::EVENT_CHANNEL_CAPACITY);
+        Self {
+            account_id: account_id.into(),
+            inner: Arc::new(GrammersInner {
+                api_id,
+                api_hash: api_hash.into(),
+                session_path,
+                session_options,
+                resilient: tokio::sync::Mutex::new(None),
+                auth: tokio::sync::Mutex::new(AuthTokens::default()),
+                updates_rx: tokio::sync::Mutex::new(Some(updates_rx)),
+                updates_tx,
+                peer_cache: Mutex::new(HashMap::new()),
+            }),
+        }
+    }
+
+    pub fn account_id(&self) -> &AccountId {
+        &self.account_id
+    }
+
+    async fn resilient(&self) -> Result<Arc<ResilientClient>, ApiError> {
+        let mut guard = self.inner.resilient.lock().await;
+        if let Some(resilient) = guard.as_ref() {
+            return Ok(Arc::clone(resilient));
+        }
+        let resilient = ResilientClient::new(
+            self.inner.api_id,
+            self.inner.session_path.clone(),
+            self.inner.session_options,
+        )
+        .await
+        .map_err(anyhow_error)?;
+        let resilient = Arc::new(resilient);
+        *guard = Some(Arc::clone(&resilient));
+        Ok(resilient)
+    }
+
+    async fn client(&self) -> Result<Client, ApiError> {
+        Ok(self.resilient().await?.client().await)
+    }
+
+    async fn resolve_peer_ref(&self, peer_id: PeerId) -> Result<PeerRef, ApiError> {
+        if let Ok(cache) = self.inner.peer_cache.lock() {
+            if let Some(peer_ref) = cache.get(&peer_id.0) {
+                return Ok(*peer_ref);
+            }
+        }
+        let resilient = self.resilient().await?;
+        let mut candidates = Vec::new();
+        if let Some(id) = SessionPeerId::user(peer_id.0) {
+            candidates.push(id);
+        }
+        if let Some(id) = SessionPeerId::channel(peer_id.0) {
+            candidates.push(id);
+        }
+        if let Some(id) = SessionPeerId::chat(peer_id.0.abs()) {
+            candidates.push(id);
+        }
+        for candidate in candidates {
+            if let Some(peer_ref) = resilient.peer_ref(candidate).await {
+                if let Ok(mut cache) = self.inner.peer_cache.lock() {
+                    cache.insert(peer_id.0, peer_ref);
+                }
+                return Ok(peer_ref);
+            }
+        }
+        Err(ApiError::NotFound(format!("peer {} not found", peer_id)))
+    }
+
+    fn cache_peer_ref(&self, peer_id: PeerId, peer_ref: PeerRef) {
+        if let Ok(mut cache) = self.inner.peer_cache.lock() {
+            cache.insert(peer_id.0, peer_ref);
+        }
+    }
+
+    async fn spawn_update_stream(
+        &self,
+        client: Client,
+        updates: mpsc::UnboundedReceiver<grammers_session::updates::UpdatesLike>,
+    ) {
+        let tx = self.inner.updates_tx.clone();
+        tokio::spawn(async move {
+            let mut stream = client
+                .stream_updates(updates, UpdatesConfiguration::default())
+                .await;
+            loop {
+                match stream.next().await {
+                    Ok(update) => {
+                        let extra_markup = match &update {
+                            grammers_client::update::Update::NewMessage(msg)
+                            | grammers_client::update::Update::MessageEdited(msg) => {
+                                msg.reply_markup().map(|raw| {
+                                    let converted = convert_message(msg);
+                                    BackendUpdate::MessageMarkup {
+                                        peer_id: converted.peer_id,
+                                        message_id: converted.id,
+                                        markup: tgx_core::api::raw_tl_bots::convert_reply_markup(
+                                            &raw,
+                                        ),
+                                    }
+                                })
+                            }
+                            _ => None,
+                        };
+                        if let Some(payload) = convert_update(update) {
+                            let envelope = UpdateEnvelope {
+                                cursor: None,
+                                payload,
+                            };
+                            if tx.send(envelope).await.is_err() {
+                                break;
+                            }
+                        }
+                        if let Some(payload) = extra_markup {
+                            let _ = tx
+                                .send(UpdateEnvelope {
+                                    cursor: None,
+                                    payload,
+                                })
+                                .await;
+                        }
+                    }
+                    Err(error) => {
+                        let is_transport_drop = matches!(
+                            error,
+                            grammers_client::InvocationError::Io(_)
+                                | grammers_client::InvocationError::Dropped
+                        );
+                        if !is_transport_drop {
+                            tracing::warn!(
+                                error = %error,
+                                "ignoring non-transport update stream error"
+                            );
+                            tokio::time::sleep(Duration::from_millis(500)).await;
+                            continue;
+                        }
+                        tracing::warn!(error = %error, "update stream disconnected, reconnecting");
+                        let _ = tx
+                            .send(UpdateEnvelope {
+                                cursor: None,
+                                payload: BackendUpdate::Connection(ConnectionState::Reconnecting),
+                            })
+                            .await;
+                        break;
+                    }
+                }
+            }
+        });
+    }
+}
+
+mod impl_backend;
+
+pub(super) fn invocation_error(error: impl std::fmt::Display) -> ApiError {
+    ApiError::from(CoreError::from_message(error.to_string()))
+}
+
+pub(super) fn anyhow_error(error: anyhow::Error) -> ApiError {
+    ApiError::from(CoreError::from_message(error.to_string()))
+}

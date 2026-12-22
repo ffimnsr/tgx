@@ -22,8 +22,8 @@ mod state;
 pub use accounts::{AccountEntryInfo, AccountManager};
 pub use actor::{spawn_runtime, RuntimeConfig};
 pub use backend::{
-    BackendUpdate, BoxFuture, DialogPage, HistoryPage, PasswordOutcome, RuntimeBackend,
-    SessionInfo, SignInOutcome, UpdateCursor, UpdateEnvelope,
+    BackendUpdate, BoxFuture, DialogPage, EmailCodeInfo, HistoryPage, PasswordOutcome,
+    QrLoginOutcome, RuntimeBackend, SessionInfo, SignInOutcome, UpdateCursor, UpdateEnvelope,
 };
 pub use channel::RuntimeHandle;
 pub use fake::{FakeBackend, FakeCall};

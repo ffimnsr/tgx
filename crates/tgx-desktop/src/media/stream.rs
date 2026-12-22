@@ -1,0 +1,345 @@
+//! Progressive chunked media stream buffer & bounded LRU range cache (TD-415).
+//!
+//! Reuses `media::cache` key sanitization and `media::security` contracts while
+//! supporting aligned `upload.getFile` chunk prefetching, arbitrary seeking,
+//! cancellation of stale in-flight ranges, and bounded in-memory chunk storage.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+use tgx_core::api::raw_tl_stream::{align_stream_offset, MEDIA_STREAM_CHUNK_SIZE};
+use tgx_core::model::{MessageId, PeerId};
+
+/// Result of attempting to read a byte range from [`ProgressiveMediaBuffer`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamRead {
+    /// Requested bytes are already buffered and returned immediately.
+    Ready(Vec<u8>),
+    /// One or more aligned chunk offsets must be fetched before reading.
+    NeedChunks(Vec<u64>),
+    /// End of stream reached.
+    Eof,
+    /// Stream was cancelled by the caller.
+    Cancelled,
+}
+
+/// Bounded progressive byte-range buffer for a single Telegram media item.
+#[derive(Debug, Clone)]
+pub struct ProgressiveMediaBuffer {
+    pub peer_id: PeerId,
+    pub message_id: MessageId,
+    pub chunk_size: usize,
+    pub total_size: Option<u64>,
+    pub max_cached_chunks: usize,
+    pub prefetch_chunks: usize,
+    pub read_cursor: u64,
+    pub cancelled: bool,
+    pub eof_offset: Option<u64>,
+    chunks: BTreeMap<u64, Vec<u8>>,
+    lru: VecDeque<u64>,
+    in_flight: BTreeSet<u64>,
+    disk_backing: Option<PathBuf>,
+    written_disk_chunks: BTreeSet<u64>,
+}
+
+impl ProgressiveMediaBuffer {
+    pub fn new(peer_id: PeerId, message_id: MessageId, total_size: Option<u64>) -> Self {
+        Self {
+            peer_id,
+            message_id,
+            chunk_size: MEDIA_STREAM_CHUNK_SIZE,
+            total_size,
+            max_cached_chunks: 24, // 24 * 256 KiB = 6 MiB bounded RAM ring
+            prefetch_chunks: 2,
+            read_cursor: 0,
+            cancelled: false,
+            eof_offset: total_size,
+            chunks: BTreeMap::new(),
+            lru: VecDeque::new(),
+            in_flight: BTreeSet::new(),
+            disk_backing: None,
+            written_disk_chunks: BTreeSet::new(),
+        }
+    }
+
+    pub fn with_chunk_size(mut self, chunk_size: usize) -> Self {
+        self.chunk_size = chunk_size.max(4096);
+        self
+    }
+
+    pub fn with_max_cached_chunks(mut self, max_chunks: usize) -> Self {
+        self.max_cached_chunks = max_chunks.max(2);
+        self
+    }
+
+    /// Attach a sparse local cache file (must live inside the validated media
+    /// cache root) so evicted RAM chunks remain seekable locally without
+    /// re-fetching over MTProto.
+    pub fn with_disk_backing(mut self, path: PathBuf) -> Self {
+        self.disk_backing = Some(path);
+        self
+    }
+
+    pub fn disk_backing_path(&self) -> Option<&Path> {
+        self.disk_backing.as_deref()
+    }
+
+    /// Cancel all pending prefetch work and prevent further reads.
+    pub fn cancel(&mut self) {
+        self.cancelled = true;
+        self.in_flight.clear();
+    }
+
+    /// Seek to an arbitrary byte offset, dropping stale out-of-window
+    /// in-flight markers and returning the chunk offsets to fetch immediately.
+    pub fn seek(&mut self, offset: u64) -> Vec<u64> {
+        if self.cancelled {
+            return Vec::new();
+        }
+        let clamped = self.eof_offset.map_or(offset, |eof| offset.min(eof));
+        self.read_cursor = clamped;
+        let base = align_stream_offset(clamped, self.chunk_size);
+        let window_end = base.saturating_add(
+            (self.chunk_size as u64).saturating_mul((self.prefetch_chunks + 2) as u64),
+        );
+        self.in_flight
+            .retain(|&off| off >= base && off < window_end);
+        self.missing_chunks_for_window(base)
+    }
+
+    /// Insert a downloaded chunk into the progressive buffer (and optional
+    /// sparse cache file) and mark it no longer in-flight.
+    pub fn ingest_chunk(
+        &mut self,
+        offset: u64,
+        bytes: Vec<u8>,
+        total_size: Option<u64>,
+        eof: bool,
+    ) {
+        if self.cancelled {
+            return;
+        }
+        let aligned = align_stream_offset(offset, self.chunk_size);
+        self.in_flight.remove(&aligned);
+        if let Some(total) = total_size {
+            self.total_size = Some(total);
+            self.eof_offset = Some(total);
+        }
+        if eof {
+            let end = aligned.saturating_add(bytes.len() as u64);
+            self.eof_offset = Some(self.eof_offset.map_or(end, |prev| prev.min(end)));
+        }
+        if let Some(path) = &self.disk_backing {
+            if write_sparse_chunk(path, aligned, &bytes).is_ok() {
+                self.written_disk_chunks.insert(aligned);
+            }
+        }
+        self.chunks.insert(aligned, bytes);
+        self.touch_lru(aligned);
+        self.evict_if_needed();
+    }
+
+    /// Read up to `len` bytes starting at `offset` (or return missing aligned
+    /// chunk offsets that should be requested from the runtime).
+    pub fn read_at(&mut self, offset: u64, len: usize) -> StreamRead {
+        if self.cancelled {
+            return StreamRead::Cancelled;
+        }
+        if len == 0 {
+            return StreamRead::Ready(Vec::new());
+        }
+        if let Some(eof) = self.eof_offset {
+            if offset >= eof {
+                return StreamRead::Eof;
+            }
+        }
+        let aligned = align_stream_offset(offset, self.chunk_size);
+        if let Some(chunk) = self.get_or_reload_chunk(aligned) {
+            let within = (offset - aligned) as usize;
+            if within >= chunk.len() {
+                return StreamRead::Eof;
+            }
+            let avail = chunk.len() - within;
+            let take = avail.min(len);
+            let data = chunk[within..within + take].to_vec();
+            self.read_cursor = offset.saturating_add(take as u64);
+            return StreamRead::Ready(data);
+        }
+        let missing = self.missing_chunks_for_window(aligned);
+        StreamRead::NeedChunks(missing)
+    }
+
+    /// Return aligned chunk offsets ahead of the current `read_cursor` that
+    /// should be prefetched in the background.
+    pub fn prefetch_offsets(&mut self) -> Vec<u64> {
+        if self.cancelled {
+            return Vec::new();
+        }
+        let base = align_stream_offset(self.read_cursor, self.chunk_size);
+        self.missing_chunks_for_window(base)
+    }
+
+    /// Mark an aligned offset as actively requested so duplicate commands are
+    /// not emitted while it is in flight.
+    pub fn mark_in_flight(&mut self, offset: u64) {
+        if !self.cancelled {
+            self.in_flight.insert(offset);
+        }
+    }
+
+    /// Fraction of known total bytes currently buffered (`0.0..=1.0`).
+    pub fn buffered_ratio(&self) -> f32 {
+        let Some(total) = self.total_size.filter(|&t| t > 0) else {
+            return if self.chunks.is_empty() { 0.0 } else { 0.25 };
+        };
+        let buffered_bytes: u64 = self
+            .chunks
+            .values()
+            .map(|c| c.len() as u64)
+            .sum::<u64>()
+            .max(self.written_disk_chunks.len() as u64 * self.chunk_size as u64);
+        (buffered_bytes as f64 / total as f64).clamp(0.0, 1.0) as f32
+    }
+
+    /// True when every chunk from `0` through `total_size` has been persisted
+    /// to `disk_backing`.
+    pub fn is_fully_buffered(&self) -> bool {
+        let Some(total) = self.total_size.filter(|&t| t > 0) else {
+            return false;
+        };
+        let needed = total.div_ceil(self.chunk_size as u64);
+        (0..needed).all(|idx| {
+            let off = idx * self.chunk_size as u64;
+            self.chunks.contains_key(&off) || self.written_disk_chunks.contains(&off)
+        })
+    }
+
+    fn missing_chunks_for_window(&mut self, base: u64) -> Vec<u64> {
+        let mut missing = Vec::new();
+        for step in 0..=self.prefetch_chunks {
+            let off = base.saturating_add((step * self.chunk_size) as u64);
+            if let Some(eof) = self.eof_offset {
+                if off >= eof {
+                    break;
+                }
+            }
+            if !self.chunks.contains_key(&off)
+                && !self.written_disk_chunks.contains(&off)
+                && !self.in_flight.contains(&off)
+            {
+                missing.push(off);
+            }
+        }
+        missing
+    }
+
+    fn get_or_reload_chunk(&mut self, aligned: u64) -> Option<Vec<u8>> {
+        if let Some(bytes) = self.chunks.get(&aligned).cloned() {
+            self.touch_lru(aligned);
+            return Some(bytes);
+        }
+        if self.written_disk_chunks.contains(&aligned) {
+            if let Some(path) = &self.disk_backing {
+                if let Ok(bytes) = read_sparse_chunk(path, aligned, self.chunk_size) {
+                    self.chunks.insert(aligned, bytes.clone());
+                    self.touch_lru(aligned);
+                    self.evict_if_needed();
+                    return Some(bytes);
+                }
+            }
+        }
+        None
+    }
+
+    fn touch_lru(&mut self, offset: u64) {
+        if let Some(pos) = self.lru.iter().position(|&x| x == offset) {
+            self.lru.remove(pos);
+        }
+        self.lru.push_back(offset);
+    }
+
+    fn evict_if_needed(&mut self) {
+        while self.chunks.len() > self.max_cached_chunks {
+            if let Some(oldest) = self.lru.pop_front() {
+                self.chunks.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+fn write_sparse_chunk(path: &Path, offset: u64, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)?;
+    file.seek(SeekFrom::Start(offset))?;
+    file.write_all(bytes)?;
+    Ok(())
+}
+
+fn read_sparse_chunk(path: &Path, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
+    let mut file = File::open(path)?;
+    file.seek(SeekFrom::Start(offset))?;
+    let mut buf = vec![0u8; len];
+    let n = file.read(&mut buf)?;
+    buf.truncate(n);
+    Ok(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progressive_buffer_reads_prefetches_seeks_and_evicts_cleanly() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let backing = dir.path().join("stream.bin");
+        let chunk = 4096usize;
+        let total = (chunk * 4) as u64;
+        let mut buf = ProgressiveMediaBuffer::new(PeerId(1), MessageId(2), Some(total))
+            .with_chunk_size(chunk)
+            .with_max_cached_chunks(2)
+            .with_disk_backing(backing);
+
+        // Initial read requests chunk 0 + prefetch lookahead chunks.
+        let StreamRead::NeedChunks(needed) = buf.read_at(0, 128) else {
+            panic!("expected NeedChunks");
+        };
+        assert_eq!(needed[0], 0);
+        for &off in &needed {
+            buf.mark_in_flight(off);
+        }
+
+        // Ingest chunk 0, 1, 2 -> chunk 0 evicted from RAM but preserved on disk.
+        buf.ingest_chunk(0, vec![0xAA; chunk], Some(total), false);
+        buf.ingest_chunk(chunk as u64, vec![0xBB; chunk], Some(total), false);
+        buf.ingest_chunk((chunk * 2) as u64, vec![0xCC; chunk], Some(total), false);
+
+        // Reading chunk 0 reloads seamlessly from sparse disk cache!
+        assert_eq!(buf.read_at(16, 4), StreamRead::Ready(vec![0xAA; 4]));
+
+        // Seek to final chunk -> requests only missing chunk 3.
+        let seek_needed = buf.seek((chunk * 3) as u64 + 10);
+        assert_eq!(seek_needed, vec![(chunk * 3) as u64]);
+        buf.ingest_chunk((chunk * 3) as u64, vec![0xDD; chunk], Some(total), true);
+        assert!(buf.is_fully_buffered());
+        assert_eq!(buf.buffered_ratio(), 1.0);
+        assert_eq!(
+            buf.read_at((chunk * 3) as u64, 4),
+            StreamRead::Ready(vec![0xDD; 4])
+        );
+        assert_eq!(buf.read_at(total, 4), StreamRead::Eof);
+
+        buf.cancel();
+        assert_eq!(buf.read_at(0, 4), StreamRead::Cancelled);
+    }
+}

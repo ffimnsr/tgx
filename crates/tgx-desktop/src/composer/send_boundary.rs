@@ -48,10 +48,42 @@ fn extract_entities(input: &str) -> (String, Vec<MessageEntity>) {
     let mut entities = Vec::new();
     let mut index = 0;
     while index < chars.len() {
-        if chars[index] == '*' && chars.get(index + 1) == Some(&'*') {
-            if let Some(end) = find_pair(&chars, index + 2, '*', '*') {
+        let at_line_start = index == 0 || chars[index - 1] == '\n';
+        if at_line_start && chars[index] == '>' && chars.get(index + 1) == Some(&' ') {
+            let line_end = find_char(&chars, index + 2, '\n').unwrap_or(chars.len());
+            let inner: String = chars[index + 2..line_end].iter().collect();
+            push_entity(&mut out, &mut entities, &inner, "blockquote", None);
+            if line_end < chars.len() {
+                out.push('\n');
+                index = line_end + 1;
+            } else {
+                index = line_end;
+            }
+            continue;
+        }
+        if chars[index] == '`'
+            && chars.get(index + 1) == Some(&'`')
+            && chars.get(index + 2) == Some(&'`')
+        {
+            if let Some(end) = find_triple(&chars, index + 3, '`') {
+                let raw_inner: String = chars[index + 3..end].iter().collect();
+                let trimmed = raw_inner.trim_matches('\n');
+                push_entity(&mut out, &mut entities, trimmed, "pre", None);
+                index = end + 3;
+                continue;
+            }
+        }
+        if let Some((kind, delim)) = match (chars[index], chars.get(index + 1).copied()) {
+            ('*', Some('*')) => Some(("bold", '*')),
+            ('_', Some('_')) => Some(("italic", '_')),
+            ('+', Some('+')) => Some(("underline", '+')),
+            ('~', Some('~')) => Some(("strike", '~')),
+            ('|', Some('|')) => Some(("spoiler", '|')),
+            _ => None,
+        } {
+            if let Some(end) = find_pair(&chars, index + 2, delim, delim) {
                 let inner: String = chars[index + 2..end].iter().collect();
-                push_entity(&mut out, &mut entities, &inner, "bold", None);
+                push_entity(&mut out, &mut entities, &inner, kind, None);
                 index = end + 2;
                 continue;
             }
@@ -81,6 +113,17 @@ fn extract_entities(input: &str) -> (String, Vec<MessageEntity>) {
     add_auto_entities(&out, &mut entities);
     entities.sort_by_key(|entity| entity.offset);
     (out, entities)
+}
+
+fn find_triple(chars: &[char], from: usize, needle: char) -> Option<usize> {
+    let mut index = from;
+    while index + 2 < chars.len() {
+        if chars[index] == needle && chars[index + 1] == needle && chars[index + 2] == needle {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
 }
 
 fn push_entity(
@@ -228,6 +271,24 @@ mod tests {
             .any(|entity| entity.kind == "bot_command"));
         let plain_url = prepare_outgoing_text("visit https://example.com").unwrap();
         assert!(plain_url.entities.iter().any(|entity| entity.kind == "url"));
+
+        let rich =
+            prepare_outgoing_text("> quoted line\n__it__ ++un++ ~~st~~ ||hid|| ```fn main(){}```")
+                .unwrap();
+        assert_eq!(rich.text, "quoted line\nit un st hid fn main(){}");
+        for expected in [
+            "blockquote",
+            "italic",
+            "underline",
+            "strike",
+            "spoiler",
+            "pre",
+        ] {
+            assert!(
+                rich.entities.iter().any(|e| e.kind == expected),
+                "missing entity kind {expected}"
+            );
+        }
     }
 
     #[test]

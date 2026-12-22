@@ -293,21 +293,93 @@ async fn password_screen_hint_masked_wrong_retry_flood() {
 }
 
 #[tokio::test]
-async fn signup_email_and_qr_deferred_states() {
+async fn qr_login_and_email_verification_flows() {
     let dir = TempDir::new().unwrap();
     let config_path = dir.path().join("config.toml");
     write_config_file(&config_path);
+
+    let fake = FakeBackend::new("1");
+    fake.push_qr(Ok(tgx_runtime::QrLoginOutcome::Token {
+        url: "tg://login?token=AQIDBAUG".to_string(),
+        expires_unix: 1000,
+    }));
+    fake.push_qr(Ok(tgx_runtime::QrLoginOutcome::Authorized {
+        account_id: AccountId("42".to_string()),
+    }));
+    let runtime = spawn_runtime(
+        fake.clone(),
+        None,
+        RuntimeConfig::new(AccountId("1".to_string())),
+    );
+    let mut app = App::boot(config_path.clone(), Vec::new(), false);
+    app.attach_runtime(runtime.clone());
+
+    let cmd = app.start_qr();
+    assert_eq!(cmd, Command::RequestQrLogin);
+    assert_eq!(app.screen, Screen::Auth);
+    assert_eq!(app.auth.screen, AuthScreen::Qr);
+    app.send_command(cmd).await.unwrap();
+    pump_until(&mut app, |app| app.auth.qr_url.is_some()).await;
+    assert!(app
+        .auth
+        .qr_url
+        .as_deref()
+        .unwrap()
+        .starts_with("tg://login?token="));
+    assert!(tgx_desktop::qr::encode_qr_svg(app.auth.qr_url.as_deref().unwrap()).is_some());
+
+    // Expiry triggers refresh action.
+    assert_eq!(
+        app.auth.tick_qr(1001),
+        tgx_desktop::auth::QrTickAction::RefreshExpired
+    );
+
+    // Polling succeeds and logs in.
+    app.send_command(Command::PollQrLogin).await.unwrap();
+    pump_until(&mut app, |app| app.screen == Screen::Main).await;
+    assert_eq!(app.active_account, Some(AccountId("42".to_string())));
+
+    // Required-email verification flow.
+    let fake_email = FakeBackend::new("2");
+    fake_email.push_login_code(Ok(()));
+    fake_email.push_sign_in(Ok(SignInOutcome::EmailRequired {
+        email_pattern: Some("u***@example.com".to_string()),
+    }));
+    fake_email.push_email_code(Ok(tgx_runtime::EmailCodeInfo {
+        email_pattern: "user@example.com".to_string(),
+        length: 6,
+    }));
+    fake_email.push_email_verify(Ok("user@example.com".to_string()));
+    let email_rt = spawn_runtime(
+        fake_email,
+        None,
+        RuntimeConfig::new(AccountId("2".to_string())),
+    );
     let mut app = App::boot(config_path, Vec::new(), false);
-
-    assert_eq!(app.request_qr(), Err(MessageKey::QrDeferred));
-    assert!(app.intro.qr_deferred);
-    assert_eq!(app.intro.qr_error, Some(MessageKey::QrDeferred));
-    assert_eq!(app.screen, Screen::Intro);
-    assert!(app.view_model().labels.contains(&MessageKey::IntroPhone));
-
+    app.attach_runtime(email_rt);
     app.start_phone();
-    assert!(!app.auth.email_available());
-    assert_eq!(app.auth.email_decision(), MessageKey::EmailDeferred);
+    assert!(app.auth.email_available());
+    app.set_phone_input("5551234567");
+    let cmd = app.submit_phone().unwrap();
+    app.send_command(cmd).await.unwrap();
+    pump_until(&mut app, |app| app.auth.screen == AuthScreen::Code).await;
+    app.auth.code = "12345".to_string();
+    let cmd = app.submit_code().unwrap();
+    app.send_command(cmd).await.unwrap();
+    pump_until(&mut app, |app| app.auth.screen == AuthScreen::Email).await;
+    app.auth.set_email_input("user@example.com");
+    let cmd = app.submit_email().unwrap();
+    app.send_command(cmd).await.unwrap();
+    pump_until(&mut app, |app| app.auth.email_code_sent).await;
+    app.auth.set_email_code("123456");
+    let cmd = app.submit_email().unwrap();
+    app.send_command(cmd).await.unwrap();
+    pump_until(&mut app, |app| {
+        app.auth.email_verified.as_deref() == Some("user@example.com")
+    })
+    .await;
+
+    // Sign-up still reports unsupported cleanly.
     app.auth.start_signup();
     assert_eq!(app.auth.screen, AuthScreen::Signup);
     assert_eq!(app.submit_signup(), Err(MessageKey::SignupUnsupported));

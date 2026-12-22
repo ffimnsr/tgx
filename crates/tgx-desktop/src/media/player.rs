@@ -1,0 +1,634 @@
+//! Native audio/video playback engine (GStreamer) and deterministic playback
+//! controller state machine (TD-402 / TD-415).
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use gstreamer as gst;
+use gstreamer::prelude::*;
+use gstreamer_app as gst_app;
+use gstreamer_video as gst_video;
+use tgx_core::model::{MediaKind, MessageId, PeerId};
+
+use super::stream::ProgressiveMediaBuffer;
+
+static GST_INIT: OnceLock<Result<(), String>> = OnceLock::new();
+
+fn ensure_gst_initialized() -> Result<(), String> {
+    GST_INIT
+        .get_or_init(|| gst::init().map_err(|e| format!("GStreamer init failed: {e}")))
+        .clone()
+}
+
+/// High-level playback lifecycle state.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum PlaybackStatus {
+    #[default]
+    Idle,
+    Buffering,
+    Playing,
+    Paused,
+    Ended,
+    Error(String),
+}
+
+/// Metadata identifying the currently active audio or video item.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MediaPlaybackTarget {
+    pub peer_id: PeerId,
+    pub message_id: MessageId,
+    pub kind: MediaKind,
+    pub title: String,
+    pub source_path: Option<PathBuf>,
+    pub total_bytes: Option<u64>,
+    pub duration_secs: Option<f64>,
+}
+
+impl MediaPlaybackTarget {
+    pub fn is_video(&self) -> bool {
+        matches!(
+            self.kind,
+            MediaKind::Video | MediaKind::Animation | MediaKind::VideoNote
+        )
+    }
+
+    pub fn is_audio(&self) -> bool {
+        matches!(self.kind, MediaKind::Audio | MediaKind::Voice)
+    }
+}
+
+/// Decoded RGBA video frame ready for `iced::widget::image::Handle::from_rgba`.
+#[derive(Debug, Clone)]
+pub struct VideoFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+    pub seq: u64,
+}
+
+/// Immutable UI snapshot polled by the iced view layer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlaybackSnapshot {
+    pub target: Option<MediaPlaybackTarget>,
+    pub status: PlaybackStatus,
+    pub position_secs: f64,
+    pub duration_secs: f64,
+    pub volume: f64,
+    pub muted: bool,
+    pub buffered_ratio: f32,
+    pub has_video: bool,
+}
+
+impl Default for PlaybackSnapshot {
+    fn default() -> Self {
+        Self {
+            target: None,
+            status: PlaybackStatus::Idle,
+            position_secs: 0.0,
+            duration_secs: 0.0,
+            volume: 1.0,
+            muted: false,
+            buffered_ratio: 0.0,
+            has_video: false,
+        }
+    }
+}
+
+/// Native GStreamer playback pipeline supporting local audio/video files with
+/// RGBA frame extraction for in-app iced rendering.
+struct GstPipelineHandle {
+    playbin: gst::Element,
+    latest_frame: Arc<Mutex<Option<VideoFrame>>>,
+}
+
+impl GstPipelineHandle {
+    fn open_file(path: &Path, with_video: bool) -> Result<Self, String> {
+        ensure_gst_initialized()?;
+        let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let uri = file_path_to_uri(&abs)?;
+        let playbin = gst::ElementFactory::make("playbin")
+            .property("uri", &uri)
+            .build()
+            .map_err(|e| format!("Failed to construct GStreamer playbin: {e}"))?;
+
+        let latest_frame: Arc<Mutex<Option<VideoFrame>>> = Arc::new(Mutex::new(None));
+
+        if with_video {
+            let appsink = gst_app::AppSink::builder()
+                .caps(
+                    &gst_video::VideoCapsBuilder::new()
+                        .format(gst_video::VideoFormat::Rgba)
+                        .build(),
+                )
+                .drop(true)
+                .max_buffers(2)
+                .sync(true)
+                .build();
+
+            let frame_slot = Arc::clone(&latest_frame);
+            let seq = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            appsink.set_callbacks(
+                gst_app::AppSinkCallbacks::builder()
+                    .new_sample(move |sink| {
+                        let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                        let caps = sample.caps().ok_or(gst::FlowError::Error)?;
+                        let info = gst_video::VideoInfo::from_caps(caps)
+                            .map_err(|_| gst::FlowError::Error)?;
+                        let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
+                        let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
+                        let width = info.width();
+                        let height = info.height();
+                        let stride = info.stride()[0] as usize;
+                        let row_bytes = (width as usize) * 4;
+                        let mut rgba = Vec::with_capacity(row_bytes * height as usize);
+                        let raw = map.as_slice();
+                        for row in 0..height as usize {
+                            let start = row * stride;
+                            let end = start + row_bytes;
+                            if end <= raw.len() {
+                                rgba.extend_from_slice(&raw[start..end]);
+                            }
+                        }
+                        if rgba.len() == row_bytes * height as usize {
+                            let next_seq =
+                                seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                            if let Ok(mut guard) = frame_slot.lock() {
+                                *guard = Some(VideoFrame {
+                                    width,
+                                    height,
+                                    rgba,
+                                    seq: next_seq,
+                                });
+                            }
+                        }
+                        Ok(gst::FlowSuccess::Ok)
+                    })
+                    .build(),
+            );
+            playbin.set_property("video-sink", &appsink);
+        } else if let Ok(fakesink) = gst::ElementFactory::make("fakesink").build() {
+            playbin.set_property("video-sink", &fakesink);
+        }
+
+        playbin
+            .set_state(gst::State::Playing)
+            .map_err(|e| format!("Failed to start GStreamer playback: {e:?}"))?;
+
+        Ok(Self {
+            playbin,
+            latest_frame,
+        })
+    }
+
+    fn set_playing(&self, playing: bool) -> Result<(), String> {
+        let target = if playing {
+            gst::State::Playing
+        } else {
+            gst::State::Paused
+        };
+        self.playbin
+            .set_state(target)
+            .map(|_| ())
+            .map_err(|e| format!("Failed to change playback state: {e:?}"))
+    }
+
+    fn seek_secs(&self, secs: f64) {
+        let clamped = secs.max(0.0);
+        let ns = (clamped * 1_000_000_000.0) as u64;
+        let _ = self.playbin.seek_simple(
+            gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
+            gst::ClockTime::from_nseconds(ns),
+        );
+    }
+
+    fn set_volume(&self, volume: f64) {
+        self.playbin.set_property("volume", volume.clamp(0.0, 1.0));
+    }
+
+    fn set_muted(&self, muted: bool) {
+        self.playbin.set_property("mute", muted);
+    }
+
+    fn query_position_duration(&self) -> (Option<f64>, Option<f64>) {
+        let pos = self
+            .playbin
+            .query_position::<gst::ClockTime>()
+            .map(|t| t.nseconds() as f64 / 1_000_000_000.0);
+        let dur = self
+            .playbin
+            .query_duration::<gst::ClockTime>()
+            .map(|t| t.nseconds() as f64 / 1_000_000_000.0);
+        (pos, dur)
+    }
+
+    fn poll_bus(&self) -> Option<PlaybackStatus> {
+        let bus = self.playbin.bus()?;
+        let mut update = None;
+        while let Some(msg) = bus.pop() {
+            match msg.view() {
+                gst::MessageView::Eos(_) => {
+                    update = Some(PlaybackStatus::Ended);
+                }
+                gst::MessageView::Error(err) => {
+                    update = Some(PlaybackStatus::Error(err.error().to_string()));
+                }
+                gst::MessageView::Buffering(buf) if buf.percent() < 100 => {
+                    update = Some(PlaybackStatus::Buffering);
+                }
+                _ => {}
+            }
+        }
+        update
+    }
+
+    fn latest_frame(&self) -> Option<VideoFrame> {
+        self.latest_frame.lock().ok().and_then(|g| g.clone())
+    }
+}
+
+impl Drop for GstPipelineHandle {
+    fn drop(&mut self) {
+        let _ = self.playbin.set_state(gst::State::Null);
+    }
+}
+
+fn file_path_to_uri(path: &Path) -> Result<String, String> {
+    let raw = path
+        .to_str()
+        .ok_or_else(|| "Media path is not valid UTF-8".to_string())?;
+    let mut encoded = String::with_capacity(raw.len() + 8);
+    encoded.push_str("file://");
+    for byte in raw.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(byte as char);
+            }
+            other => {
+                use std::fmt::Write;
+                let _ = write!(encoded, "%{other:02X}");
+            }
+        }
+    }
+    Ok(encoded)
+}
+
+/// High-level media playback controller combining progressive chunk streaming
+/// (`ProgressiveMediaBuffer`) and native GStreamer audio/video playback.
+pub struct MediaPlaybackController {
+    snapshot: PlaybackSnapshot,
+    stream: Option<ProgressiveMediaBuffer>,
+    pipeline: Option<GstPipelineHandle>,
+    pending_seek_secs: Option<f64>,
+}
+
+impl Default for MediaPlaybackController {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MediaPlaybackController {
+    pub fn new() -> Self {
+        Self {
+            snapshot: PlaybackSnapshot::default(),
+            stream: None,
+            pipeline: None,
+            pending_seek_secs: None,
+        }
+    }
+
+    pub fn snapshot(&self) -> &PlaybackSnapshot {
+        &self.snapshot
+    }
+
+    pub fn latest_video_frame(&self) -> Option<VideoFrame> {
+        self.pipeline
+            .as_ref()
+            .and_then(GstPipelineHandle::latest_frame)
+    }
+
+    pub fn is_active_for(&self, peer_id: PeerId, message_id: MessageId) -> bool {
+        self.snapshot
+            .target
+            .as_ref()
+            .is_some_and(|t| t.peer_id == peer_id && t.message_id == message_id)
+    }
+
+    /// Start playing a local media file immediately via GStreamer.
+    pub fn play_local_file(&mut self, target: MediaPlaybackTarget, path: PathBuf) {
+        self.stop();
+        let with_video = target.is_video();
+        let duration = target.duration_secs.unwrap_or(0.0);
+        self.snapshot.target = Some(MediaPlaybackTarget {
+            source_path: Some(path.clone()),
+            ..target
+        });
+        self.snapshot.duration_secs = duration;
+        self.snapshot.position_secs = 0.0;
+        self.snapshot.buffered_ratio = 1.0;
+        self.snapshot.has_video = with_video;
+
+        match GstPipelineHandle::open_file(&path, with_video) {
+            Ok(pipe) => {
+                pipe.set_volume(self.snapshot.volume);
+                pipe.set_muted(self.snapshot.muted);
+                self.pipeline = Some(pipe);
+                self.snapshot.status = PlaybackStatus::Playing;
+            }
+            Err(err) => {
+                self.snapshot.status = PlaybackStatus::Error(err);
+            }
+        }
+    }
+
+    /// Begin progressive streaming playback for a remote Telegram media item.
+    /// Returns the initial aligned chunk offsets to request via `StreamMediaChunk`.
+    pub fn start_progressive_stream(
+        &mut self,
+        target: MediaPlaybackTarget,
+        backing_path: PathBuf,
+    ) -> Vec<u64> {
+        self.stop();
+        let mut buffer =
+            ProgressiveMediaBuffer::new(target.peer_id, target.message_id, target.total_bytes)
+                .with_disk_backing(backing_path.clone());
+        let initial = buffer.prefetch_offsets();
+        for &off in &initial {
+            buffer.mark_in_flight(off);
+        }
+        self.snapshot.duration_secs = target.duration_secs.unwrap_or(0.0);
+        self.snapshot.position_secs = 0.0;
+        self.snapshot.buffered_ratio = 0.0;
+        self.snapshot.has_video = target.is_video();
+        self.snapshot.status = PlaybackStatus::Buffering;
+        self.snapshot.target = Some(MediaPlaybackTarget {
+            source_path: Some(backing_path),
+            ..target
+        });
+        self.stream = Some(buffer);
+        initial
+    }
+
+    /// Feed a downloaded `MediaChunkLoaded` payload into the active progressive
+    /// stream. Starts GStreamer playback as soon as initial chunks arrive and
+    /// returns the next prefetch chunk offsets to fetch.
+    pub fn on_stream_chunk(
+        &mut self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        offset: u64,
+        bytes: Vec<u8>,
+        total_size: Option<u64>,
+        eof: bool,
+    ) -> Vec<u64> {
+        let Some(stream) = &mut self.stream else {
+            return Vec::new();
+        };
+        if stream.peer_id != peer_id || stream.message_id != message_id {
+            return Vec::new();
+        }
+        stream.ingest_chunk(offset, bytes, total_size, eof);
+        self.snapshot.buffered_ratio = stream.buffered_ratio();
+
+        let next_offsets = stream.prefetch_offsets();
+        for &off in &next_offsets {
+            stream.mark_in_flight(off);
+        }
+
+        // Start playback once the file is buffered enough (or complete) on disk.
+        let ready_to_start = self.pipeline.is_none()
+            && (stream.is_fully_buffered() || eof || self.snapshot.buffered_ratio >= 0.20);
+        if ready_to_start {
+            if let Some(path) = stream.disk_backing_path().map(Path::to_path_buf) {
+                let with_video = self.snapshot.has_video;
+                match GstPipelineHandle::open_file(&path, with_video) {
+                    Ok(pipe) => {
+                        pipe.set_volume(self.snapshot.volume);
+                        pipe.set_muted(self.snapshot.muted);
+                        if let Some(seek_to) = self.pending_seek_secs.take() {
+                            pipe.seek_secs(seek_to);
+                        }
+                        self.pipeline = Some(pipe);
+                        self.snapshot.status = PlaybackStatus::Playing;
+                    }
+                    Err(err) => {
+                        self.snapshot.status = PlaybackStatus::Error(err);
+                    }
+                }
+            }
+        }
+        next_offsets
+    }
+
+    pub fn toggle_play_pause(&mut self) {
+        match self.snapshot.status {
+            PlaybackStatus::Playing => self.pause(),
+            PlaybackStatus::Paused | PlaybackStatus::Ended => self.resume(),
+            _ => {}
+        }
+    }
+
+    pub fn pause(&mut self) {
+        if let Some(pipe) = &self.pipeline {
+            if pipe.set_playing(false).is_ok() {
+                self.snapshot.status = PlaybackStatus::Paused;
+            }
+        } else if self.snapshot.status == PlaybackStatus::Playing {
+            self.snapshot.status = PlaybackStatus::Paused;
+        }
+    }
+
+    pub fn resume(&mut self) {
+        if let Some(pipe) = &self.pipeline {
+            if self.snapshot.status == PlaybackStatus::Ended {
+                pipe.seek_secs(0.0);
+                self.snapshot.position_secs = 0.0;
+            }
+            if pipe.set_playing(true).is_ok() {
+                self.snapshot.status = PlaybackStatus::Playing;
+            }
+        } else if self.snapshot.status == PlaybackStatus::Paused {
+            self.snapshot.status = PlaybackStatus::Playing;
+        }
+    }
+
+    pub fn seek_secs(&mut self, secs: f64) {
+        let clamped = if self.snapshot.duration_secs > 0.0 {
+            secs.clamp(0.0, self.snapshot.duration_secs)
+        } else {
+            secs.max(0.0)
+        };
+        self.snapshot.position_secs = clamped;
+        if let Some(pipe) = &self.pipeline {
+            pipe.seek_secs(clamped);
+            if self.snapshot.status == PlaybackStatus::Ended {
+                let _ = pipe.set_playing(true);
+                self.snapshot.status = PlaybackStatus::Playing;
+            }
+        } else {
+            self.pending_seek_secs = Some(clamped);
+        }
+    }
+
+    pub fn seek_relative(&mut self, delta_secs: f64) {
+        self.seek_secs(self.snapshot.position_secs + delta_secs);
+    }
+
+    pub fn seek_fraction(&mut self, fraction: f64) {
+        if self.snapshot.duration_secs > 0.0 {
+            self.seek_secs(fraction.clamp(0.0, 1.0) * self.snapshot.duration_secs);
+        }
+    }
+
+    pub fn set_volume(&mut self, volume: f64) {
+        let clamped = volume.clamp(0.0, 1.0);
+        self.snapshot.volume = clamped;
+        if clamped > 0.0 {
+            self.snapshot.muted = false;
+        }
+        if let Some(pipe) = &self.pipeline {
+            pipe.set_volume(clamped);
+            pipe.set_muted(self.snapshot.muted);
+        }
+    }
+
+    pub fn toggle_mute(&mut self) {
+        self.snapshot.muted = !self.snapshot.muted;
+        if let Some(pipe) = &self.pipeline {
+            pipe.set_muted(self.snapshot.muted);
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.pipeline = None;
+        if let Some(stream) = &mut self.stream {
+            stream.cancel();
+        }
+        self.stream = None;
+        self.pending_seek_secs = None;
+        let vol = self.snapshot.volume;
+        let muted = self.snapshot.muted;
+        self.snapshot = PlaybackSnapshot {
+            volume: vol,
+            muted,
+            ..PlaybackSnapshot::default()
+        };
+    }
+
+    /// Poll the active GStreamer pipeline bus and position/duration clock.
+    pub fn poll(&mut self) {
+        let Some(pipe) = &self.pipeline else {
+            return;
+        };
+        if let Some(status) = pipe.poll_bus() {
+            if matches!(status, PlaybackStatus::Ended) {
+                let _ = pipe.set_playing(false);
+            }
+            self.snapshot.status = status;
+        }
+        let (pos, dur) = pipe.query_position_duration();
+        if let Some(p) = pos {
+            self.snapshot.position_secs = p;
+        }
+        if let Some(d) = dur {
+            if d > 0.0 {
+                self.snapshot.duration_secs = d;
+            }
+        }
+    }
+}
+
+/// Format seconds as `MM:SS` (or `H:MM:SS` when >= 1 hour).
+pub fn format_media_time(secs: f64) -> String {
+    let total = secs.max(0.0).floor() as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_test_wav(path: &Path) {
+        // Minimal valid 44-byte header + 0.1s silent 8kHz mono PCM16 WAV.
+        let sample_rate = 8000u32;
+        let num_samples = 800u32;
+        let data_size = num_samples * 2;
+        let mut wav = Vec::with_capacity(44 + data_size as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_size).to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_size.to_le_bytes());
+        wav.resize(44 + data_size as usize, 0u8);
+        std::fs::write(path, wav).unwrap();
+    }
+
+    #[test]
+    fn playback_controller_manages_volume_mute_seek_and_streaming_lifecycle() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let backing = dir.path().join("voice.wav");
+        let wav_path = dir.path().join("src.wav");
+        write_test_wav(&wav_path);
+        let wav_bytes = std::fs::read(&wav_path).unwrap();
+
+        let mut ctrl = MediaPlaybackController::new();
+        assert_eq!(ctrl.snapshot().status, PlaybackStatus::Idle);
+
+        ctrl.set_volume(0.6);
+        assert!((ctrl.snapshot().volume - 0.6).abs() < 1e-6);
+        ctrl.toggle_mute();
+        assert!(ctrl.snapshot().muted);
+        ctrl.toggle_mute();
+        assert!(!ctrl.snapshot().muted);
+
+        let target = MediaPlaybackTarget {
+            peer_id: PeerId(5),
+            message_id: MessageId(9),
+            kind: MediaKind::Audio,
+            title: "voice.wav".into(),
+            source_path: None,
+            total_bytes: Some(wav_bytes.len() as u64),
+            duration_secs: Some(1.0),
+        };
+        let offsets = ctrl.start_progressive_stream(target, backing);
+        assert_eq!(offsets, vec![0]);
+        assert_eq!(ctrl.snapshot().status, PlaybackStatus::Buffering);
+
+        let _ = ctrl.on_stream_chunk(
+            PeerId(5),
+            MessageId(9),
+            0,
+            wav_bytes.clone(),
+            Some(wav_bytes.len() as u64),
+            true,
+        );
+        assert_eq!(ctrl.snapshot().buffered_ratio, 1.0);
+        // Either Playing (if audio sink present) or graceful Error (in headless CI without audio sink).
+        assert!(matches!(
+            ctrl.snapshot().status,
+            PlaybackStatus::Playing | PlaybackStatus::Error(_)
+        ));
+
+        ctrl.seek_secs(0.5);
+        assert!((ctrl.snapshot().position_secs - 0.5).abs() < 1e-6);
+        ctrl.stop();
+        assert_eq!(ctrl.snapshot().status, PlaybackStatus::Idle);
+        assert_eq!(format_media_time(65.0), "01:05");
+        assert_eq!(format_media_time(3661.0), "1:01:01");
+    }
+}

@@ -1,12 +1,16 @@
 //! Main shell state: responsive panes, navigation, overlays, chat list, and
 //! runtime event application.
 
+use std::collections::BTreeSet;
+
 use tgx_core::api::{Command, ConnectionState, Event, HistoryDirection};
 use tgx_core::model::{FolderId, Message, MessageId, PeerId};
 use tgx_core::session::unix_timestamp;
 
 use crate::banner::ConnectionBanner;
+use crate::bots::BotUiState;
 use crate::chat_list::{ChatContextAction, ChatListState, ContextActionOutcome};
+use crate::composer::formatting::ScheduledState;
 use crate::composer::ComposerState;
 use crate::i18n::MessageKey;
 use crate::layout::{LayoutMode, LayoutPlan};
@@ -76,6 +80,18 @@ pub enum ShortcutOutcome {
     Ignored,
 }
 
+/// Queued media stream chunk received from the runtime actor for progressive
+/// playback buffering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncomingStreamChunk {
+    pub peer_id: PeerId,
+    pub message_id: MessageId,
+    pub offset: u64,
+    pub bytes: Vec<u8>,
+    pub total_size: Option<u64>,
+    pub eof: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MainState {
     pub width: u32,
@@ -87,6 +103,10 @@ pub struct MainState {
     pub pending_search_jump: Option<(PeerId, MessageId)>,
     pub header: ChatHeaderState,
     pub composer: ComposerState,
+    pub scheduled: ScheduledState,
+    pub bots: BotUiState,
+    pub revealed_spoilers: BTreeSet<MessageId>,
+    pub incoming_stream_chunks: Vec<IncomingStreamChunk>,
     pub info_panel: Option<InfoPanel>,
     pub settings: Option<SettingsSection>,
     pub viewer: Option<PhotoViewer>,
@@ -115,6 +135,10 @@ impl MainState {
             pending_search_jump: None,
             header: ChatHeaderState::default(),
             composer: ComposerState::default(),
+            scheduled: ScheduledState::default(),
+            bots: BotUiState::default(),
+            revealed_spoilers: BTreeSet::new(),
+            incoming_stream_chunks: Vec::new(),
             info_panel: None,
             settings: None,
             viewer: None,
@@ -400,6 +424,7 @@ impl MainState {
         self.chat_list.apply_event(event);
         self.header.apply_event(event);
         self.composer.apply_upload_event(event);
+        self.bots.apply_event(event);
         if let Event::SearchResults {
             request_id,
             query,
@@ -425,6 +450,40 @@ impl MainState {
             Event::Reconnected { .. } => {
                 self.chat_list.set_connection(ConnectionState::Connected);
                 commands.push(Command::RefreshDialogs);
+            }
+            Event::ScheduledMessagesLoaded {
+                peer_id, messages, ..
+            } => {
+                if messages.len() == 1 && !self.scheduled.messages(*peer_id).is_empty() {
+                    self.scheduled.upsert_for_peer(*peer_id, messages.clone());
+                } else {
+                    self.scheduled.set_for_peer(*peer_id, messages.clone());
+                }
+            }
+            Event::ScheduledMessagesDeleted {
+                peer_id,
+                message_ids,
+                ..
+            } => {
+                self.scheduled.remove_ids(*peer_id, message_ids);
+            }
+            Event::MediaChunkLoaded {
+                peer_id,
+                message_id,
+                offset,
+                bytes,
+                total_size,
+                eof,
+                ..
+            } => {
+                self.incoming_stream_chunks.push(IncomingStreamChunk {
+                    peer_id: *peer_id,
+                    message_id: *message_id,
+                    offset: *offset,
+                    bytes: bytes.clone(),
+                    total_size: *total_size,
+                    eof: *eof,
+                });
             }
             _ => {}
         }

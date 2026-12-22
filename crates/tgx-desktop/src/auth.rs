@@ -86,6 +86,13 @@ impl AccessibilityChecklist {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QrTickAction {
+    None,
+    Poll,
+    RefreshExpired,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthFlow {
     pub screen: AuthScreen,
@@ -106,7 +113,16 @@ pub struct AuthFlow {
     pub signup_last: String,
     pub signup_unsupported: bool,
     pub qr_deferred: bool,
+    pub qr_url: Option<String>,
+    pub qr_expires_unix: Option<i64>,
+    pub qr_remaining_secs: u64,
+    pub qr_poll_ticks: u32,
     pub email_deferred: bool,
+    pub email_input: String,
+    pub email_code: String,
+    pub email_pattern: Option<String>,
+    pub email_code_sent: bool,
+    pub email_verified: Option<String>,
     pub existing_account: Option<i64>,
     pub resend_available: bool,
     pub call_available: bool,
@@ -140,7 +156,16 @@ impl AuthFlow {
             signup_last: String::new(),
             signup_unsupported: false,
             qr_deferred: false,
-            email_deferred: true,
+            qr_url: None,
+            qr_expires_unix: None,
+            qr_remaining_secs: 0,
+            qr_poll_ticks: 0,
+            email_deferred: false,
+            email_input: String::new(),
+            email_code: String::new(),
+            email_pattern: None,
+            email_code_sent: false,
+            email_verified: None,
             existing_account: None,
             resend_available: false,
             call_available: false,
@@ -208,6 +233,11 @@ impl AuthFlow {
         self.busy = false;
         self.code.clear();
         self.password.clear();
+        self.qr_url = None;
+        self.qr_expires_unix = None;
+        self.qr_remaining_secs = 0;
+        self.qr_poll_ticks = 0;
+        self.email_code.clear();
         self.error = None;
         self.error_detail = None;
         self.error_args.clear();
@@ -311,19 +341,125 @@ impl AuthFlow {
         })
     }
 
-    /// QR login is explicitly deferred (ADR 0005); return the explanation and
-    /// keep the phone fallback available.
-    pub fn start_qr(&mut self) -> Result<(), MessageKey> {
-        self.qr_deferred = true;
-        self.error = Some(MessageKey::QrDeferred);
-        self.error_args.clear();
-        Err(MessageKey::QrDeferred)
+    /// Required-email verification is supported when Telegram requests it
+    /// during sign-in.
+    pub fn email_available(&self) -> bool {
+        !self.email_deferred
     }
 
-    /// Required-email verification is only reachable from the deferred sign-up
-    /// path, so it is never navigated to as a dead end.
-    pub fn email_available(&self) -> bool {
-        false
+    pub fn start_qr(&mut self) -> Command {
+        self.qr_url = None;
+        self.qr_expires_unix = None;
+        self.qr_remaining_secs = 0;
+        self.qr_poll_ticks = 0;
+        self.qr_deferred = false;
+        self.go_to(AuthScreen::Qr);
+        self.busy = true;
+        Command::RequestQrLogin
+    }
+
+    pub fn on_qr_token(&mut self, url: String, expires_unix: i64, now_unix: i64) {
+        self.busy = false;
+        self.request_id = None;
+        self.error = None;
+        self.error_detail = None;
+        self.qr_url = Some(url);
+        self.qr_expires_unix = Some(expires_unix);
+        self.qr_remaining_secs = expires_unix.saturating_sub(now_unix).max(0) as u64;
+        self.qr_poll_ticks = 0;
+        if self.screen != AuthScreen::Qr {
+            self.go_to(AuthScreen::Qr);
+        }
+    }
+
+    /// Advance QR countdown and determine whether the UI should poll or refresh.
+    pub fn tick_qr(&mut self, now_unix: i64) -> QrTickAction {
+        if self.screen != AuthScreen::Qr || self.busy {
+            return QrTickAction::None;
+        }
+        let Some(expires) = self.qr_expires_unix else {
+            return QrTickAction::None;
+        };
+        let remaining = expires.saturating_sub(now_unix).max(0) as u64;
+        self.qr_remaining_secs = remaining;
+        if remaining == 0 {
+            self.qr_poll_ticks = 0;
+            return QrTickAction::RefreshExpired;
+        }
+        self.qr_poll_ticks = self.qr_poll_ticks.saturating_add(1);
+        // Tick runs at 50ms -> 40 ticks ~= 2 seconds between polls.
+        if self.qr_poll_ticks >= 40 {
+            self.qr_poll_ticks = 0;
+            return QrTickAction::Poll;
+        }
+        QrTickAction::None
+    }
+
+    pub fn on_email_required(&mut self, email_pattern: Option<String>) {
+        self.busy = false;
+        self.request_id = None;
+        self.email_pattern = email_pattern;
+        self.email_code_sent = false;
+        self.email_code.clear();
+        self.email_deferred = false;
+        self.go_to(AuthScreen::Email);
+    }
+
+    pub fn set_email_input(&mut self, value: impl Into<String>) {
+        self.email_input = value.into();
+        self.error = None;
+        self.error_detail = None;
+    }
+
+    pub fn set_email_code(&mut self, value: impl Into<String>) {
+        let value = value.into();
+        self.email_code = sanitize_code_input(&value);
+        self.error = None;
+        self.error_detail = None;
+    }
+
+    pub fn submit_email_command(&mut self) -> Result<Command, MessageKey> {
+        if self.email_code_sent {
+            if self.email_code.len() < 4 {
+                self.error = Some(MessageKey::CodeInvalid);
+                return Err(MessageKey::CodeInvalid);
+            }
+            let code = self.email_code.clone();
+            self.busy = true;
+            Ok(Command::SubmitEmailCode { code })
+        } else {
+            let trimmed = self.email_input.trim();
+            if !trimmed.contains('@') || !trimmed.contains('.') || trimmed.len() < 5 {
+                self.error = Some(MessageKey::MainErrorTitle);
+                self.error_detail = Some("Enter a valid email address.".to_string());
+                return Err(MessageKey::MainErrorTitle);
+            }
+            self.busy = true;
+            Ok(Command::RequestEmailCode {
+                email: trimmed.to_string(),
+            })
+        }
+    }
+
+    pub fn on_email_code_sent(&mut self, email_pattern: String) {
+        self.busy = false;
+        self.request_id = None;
+        self.email_pattern = Some(email_pattern);
+        self.email_code_sent = true;
+        self.email_code.clear();
+        self.error = None;
+        self.error_detail = None;
+    }
+
+    pub fn on_email_verified(&mut self, email: String) {
+        self.busy = false;
+        self.request_id = None;
+        self.email_verified = Some(email);
+        self.email_code_sent = false;
+        self.email_code.clear();
+        self.error = None;
+        self.error_detail = None;
+        self.go_to(AuthScreen::Phone);
     }
 
     pub fn email_decision(&self) -> MessageKey {
@@ -403,7 +539,6 @@ impl AuthFlow {
 
     pub fn reset_for_relogin(&mut self) {
         *self = Self::new();
-        self.email_deferred = true;
     }
 
     pub fn focus_order(&self) -> Vec<FocusTarget> {

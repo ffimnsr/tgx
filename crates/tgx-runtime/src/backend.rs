@@ -2,7 +2,10 @@ use std::future::Future;
 use std::pin::Pin;
 
 use tgx_core::api::{ApiError, HistoryDirection};
-use tgx_core::model::{AccountId, Dialog, Folder, FolderId, Message, MessageId, Peer, PeerId};
+use tgx_core::model::{
+    AccountId, BotCallbackAnswer, BotCommand, Dialog, Folder, FolderId, InlineBotResults, Message,
+    MessageEntity, MessageId, Peer, PeerId, ReplyMarkup,
+};
 use tokio::sync::mpsc;
 
 /// Boxed future used by the backend trait so both real and fake backends stay
@@ -24,9 +27,23 @@ pub struct HistoryPage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QrLoginOutcome {
+    Token { url: String, expires_unix: i64 },
+    Authorized { account_id: AccountId },
+    PasswordRequired { hint: Option<String> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmailCodeInfo {
+    pub email_pattern: String,
+    pub length: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInOutcome {
     Authorized { account_id: AccountId },
     PasswordRequired { hint: Option<String> },
+    EmailRequired { email_pattern: Option<String> },
     SignUpRequired,
     InvalidCode,
     Expired,
@@ -85,6 +102,11 @@ pub enum BackendUpdate {
         peer_id: PeerId,
         preview: String,
     },
+    MessageMarkup {
+        peer_id: PeerId,
+        message_id: MessageId,
+        markup: ReplyMarkup,
+    },
     /// Reaction updates are accepted but deliberately do not mutate messages in
     /// the MVP model.
     ReactionsIgnored {
@@ -116,7 +138,9 @@ pub trait RuntimeBackend: Clone + Send + Sync + 'static {
         first_name: String,
         last_name: String,
     ) -> BoxFuture<Result<SignInOutcome, ApiError>>;
-    fn request_qr_login(&self) -> BoxFuture<Result<(), ApiError>>;
+    fn request_qr_login(&self) -> BoxFuture<Result<QrLoginOutcome, ApiError>>;
+    fn request_email_code(&self, email: String) -> BoxFuture<Result<EmailCodeInfo, ApiError>>;
+    fn verify_email_code(&self, code: String) -> BoxFuture<Result<String, ApiError>>;
     fn cancel_auth(&self) -> BoxFuture<Result<(), ApiError>>;
     fn logout(&self) -> BoxFuture<Result<(), ApiError>>;
 
@@ -150,6 +174,26 @@ pub trait RuntimeBackend: Clone + Send + Sync + 'static {
         text: String,
         reply_to: Option<MessageId>,
     ) -> BoxFuture<Result<Message, ApiError>>;
+    fn send_formatted_text(
+        &self,
+        peer_id: PeerId,
+        text: String,
+        entities: Vec<MessageEntity>,
+        reply_to: Option<MessageId>,
+        schedule_date: Option<i64>,
+    ) -> BoxFuture<Result<Message, ApiError>>;
+    fn load_scheduled_messages(&self, peer_id: PeerId)
+        -> BoxFuture<Result<Vec<Message>, ApiError>>;
+    fn send_scheduled_now(
+        &self,
+        peer_id: PeerId,
+        message_ids: Vec<MessageId>,
+    ) -> BoxFuture<Result<(), ApiError>>;
+    fn delete_scheduled_messages(
+        &self,
+        peer_id: PeerId,
+        message_ids: Vec<MessageId>,
+    ) -> BoxFuture<Result<(), ApiError>>;
     fn send_media(
         &self,
         peer_id: PeerId,
@@ -163,6 +207,13 @@ pub trait RuntimeBackend: Clone + Send + Sync + 'static {
         message_id: MessageId,
         target_path: String,
     ) -> BoxFuture<Result<Option<u64>, ApiError>>;
+    fn stream_media_chunk(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        offset: u64,
+        limit: u32,
+    ) -> BoxFuture<Result<tgx_core::api::raw_tl_stream::StreamChunk, ApiError>>;
     fn send_album(
         &self,
         peer_id: PeerId,
@@ -204,4 +255,26 @@ pub trait RuntimeBackend: Clone + Send + Sync + 'static {
     ) -> BoxFuture<Result<(), ApiError>>;
     fn load_sessions(&self) -> BoxFuture<Result<Vec<SessionInfo>, ApiError>>;
     fn terminate_session(&self, session_id: String) -> BoxFuture<Result<(), ApiError>>;
+
+    fn load_bot_commands(&self, peer_id: PeerId) -> BoxFuture<Result<Vec<BotCommand>, ApiError>>;
+    fn query_inline_bot(
+        &self,
+        peer_id: PeerId,
+        bot_username: String,
+        query: String,
+        offset: String,
+    ) -> BoxFuture<Result<InlineBotResults, ApiError>>;
+    fn send_inline_bot_result(
+        &self,
+        peer_id: PeerId,
+        query_id: i64,
+        result_id: String,
+        reply_to: Option<MessageId>,
+    ) -> BoxFuture<Result<(), ApiError>>;
+    fn press_bot_callback(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        data: Vec<u8>,
+    ) -> BoxFuture<Result<BotCallbackAnswer, ApiError>>;
 }

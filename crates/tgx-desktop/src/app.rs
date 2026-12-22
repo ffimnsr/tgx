@@ -342,6 +342,16 @@ impl App {
         let _ = self.save_settings();
     }
 
+    pub fn start_qr(&mut self) -> Command {
+        self.intro.qr_error = None;
+        self.screen = Screen::Auth;
+        self.auth.start_qr()
+    }
+
+    pub fn submit_email(&mut self) -> Result<Command, MessageKey> {
+        self.auth.submit_email_command()
+    }
+
     pub fn start_phone(&mut self) {
         self.auth = AuthFlow::new();
         self.screen = Screen::Auth;
@@ -410,13 +420,6 @@ impl App {
 
     pub fn resend_code(&mut self) -> Result<Command, MessageKey> {
         self.auth.resend_command()
-    }
-
-    pub fn request_qr(&mut self) -> Result<(), MessageKey> {
-        self.intro.qr_deferred = true;
-        let result = self.auth.start_qr();
-        self.intro.qr_error = result.err();
-        result
     }
 
     pub fn switch_to_existing_account(&mut self) -> Option<Command> {
@@ -560,7 +563,8 @@ impl App {
             AuthScreen::Code => self.submit_code(),
             AuthScreen::Password => self.submit_password(),
             AuthScreen::Signup => self.submit_signup(),
-            AuthScreen::Email | AuthScreen::Qr => Err(MessageKey::QrFallbackPhone),
+            AuthScreen::Email => self.submit_email(),
+            AuthScreen::Qr => Ok(self.auth.start_qr()),
         }
     }
 
@@ -606,6 +610,25 @@ impl App {
             }
             Event::PasswordRequired { hint, .. } => {
                 self.auth.on_password_required(hint);
+                self.screen = Screen::Auth;
+            }
+            Event::QrLoginToken {
+                url, expires_unix, ..
+            } => {
+                let now = tgx_core::session::unix_timestamp() as i64;
+                self.auth.on_qr_token(url, expires_unix, now);
+                self.screen = Screen::Auth;
+            }
+            Event::EmailRequired { email_pattern, .. } => {
+                self.auth.on_email_required(email_pattern);
+                self.screen = Screen::Auth;
+            }
+            Event::EmailCodeSent { email_pattern, .. } => {
+                self.auth.on_email_code_sent(email_pattern);
+                self.screen = Screen::Auth;
+            }
+            Event::EmailVerified { email, .. } => {
+                self.auth.on_email_verified(email);
                 self.screen = Screen::Auth;
             }
             Event::LoginCompleted { account_id, .. } => {

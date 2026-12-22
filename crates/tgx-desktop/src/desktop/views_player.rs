@@ -1,0 +1,501 @@
+//! In-app audio/video playback UI: inline bubble audio/video cards, docked
+//! mini-player bar, and full-screen Media Viewer with RGBA video rendering and
+//! progressive streaming playback controls (TD-402 / TD-415).
+
+use iced::widget::{button, column, container, image, mouse_area, row, space, stack, text, Row};
+use iced::{Alignment, Border, Color, ContentFit, Element, Fill, Length, Padding};
+
+use tgx_core::model::{MediaKind, MessageId};
+use tgx_desktop::media::format_size;
+use tgx_desktop::media::player::{format_media_time, PlaybackSnapshot, PlaybackStatus};
+use tgx_desktop::message_list::{MediaPhase, MediaViewState};
+use tgx_desktop::theme::ThemePalette;
+use tgx_desktop::App;
+
+use super::icons::{icon, Icon};
+use super::style;
+use super::{Desktop, Message};
+
+/// Render a media card inside a message bubble:
+/// - Photos open the Photo Viewer
+/// - Audio / Voice render inline playback controls (play/pause, progress, time)
+/// - Video / Animation / VideoNote render play button launching the Video Viewer
+/// - Documents retain explicit download/save behavior
+pub fn bubble_media_card<'a>(
+    state: &'a Desktop,
+    message_id: MessageId,
+    media: &'a MediaViewState,
+    app: &'a App,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let secondary = style::color(palette.colors.text_secondary);
+    let accent = style::color(palette.colors.accent);
+    let is_photo = media.kind == MediaKind::Photo;
+    let is_audio = matches!(media.kind, MediaKind::Audio | MediaKind::Voice);
+    let is_video = matches!(
+        media.kind,
+        MediaKind::Video | MediaKind::Animation | MediaKind::VideoNote
+    );
+
+    if is_audio || is_video {
+        let snap = state.player.snapshot();
+        let active = app
+            .main
+            .chat_pane
+            .peer_id
+            .is_some_and(|peer_id| state.player.is_active_for(peer_id, message_id));
+        let playing = active && snap.status == PlaybackStatus::Playing;
+        let buffering = active && snap.status == PlaybackStatus::Buffering;
+
+        let glyph_text = if buffering {
+            "…"
+        } else if playing {
+            "❚❚"
+        } else {
+            "▶"
+        };
+
+        let circle_btn = button(
+            container(
+                text(glyph_text)
+                    .size(14)
+                    .font(style::font_bold())
+                    .color(Color::WHITE),
+            )
+            .center_x(Length::Fixed(38.0))
+            .center_y(Length::Fixed(38.0))
+            .style(move |_| style::avatar_circle(palette.colors.accent, 38.0)),
+        )
+        .on_press(Message::PlayMedia(message_id))
+        .padding(0)
+        .style(|_, _| button::Style::default());
+
+        let title = media.file_name.clone().unwrap_or_else(|| {
+            if media.kind == MediaKind::Voice {
+                "Voice message".to_string()
+            } else if is_video {
+                "Video".to_string()
+            } else {
+                "Audio".to_string()
+            }
+        });
+
+        let sub = if active {
+            let status_txt = match &snap.status {
+                PlaybackStatus::Buffering => {
+                    format!("Buffering {:.0}%", snap.buffered_ratio * 100.0)
+                }
+                PlaybackStatus::Error(err) => format!("Error: {}", style::truncate_line(err, 28)),
+                _ => format!(
+                    "{} / {}",
+                    format_media_time(snap.position_secs),
+                    format_media_time(snap.duration_secs)
+                ),
+            };
+            format!("{} · {}", format_size(media.size), status_txt)
+        } else {
+            let kind_label = if is_video {
+                "Stream / Play video"
+            } else {
+                "Stream / Play audio"
+            };
+            format!("{} · {kind_label}", format_size(media.size))
+        };
+
+        let mut info_col = column![
+            text(style::truncate_line(&title, 28))
+                .size(13)
+                .font(style::font_medium()),
+            text(sub).size(11).color(secondary),
+        ]
+        .spacing(2.0);
+
+        if active {
+            let frac = if snap.duration_secs > 0.0 {
+                (snap.position_secs / snap.duration_secs).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            };
+            info_col = info_col.push(scrubber_bar(
+                frac,
+                snap.buffered_ratio,
+                accent,
+                secondary,
+                160.0,
+            ));
+        }
+
+        let mut controls = row![circle_btn, info_col]
+            .spacing(10.0)
+            .align_y(Alignment::Center);
+
+        if is_video && active {
+            controls = controls.push(
+                button(text("Viewer").size(11).color(accent))
+                    .on_press(Message::PlayerOpenViewer)
+                    .padding(Padding::from([4.0, 8.0]))
+                    .style(move |_, status| style::secondary_button(&palette, status)),
+            );
+        } else if !matches!(media.phase, MediaPhase::Downloaded { .. }) {
+            controls = controls.push(
+                button(icon(Icon::Download, 15.0, secondary))
+                    .on_press(Message::DownloadMedia(message_id))
+                    .padding(6.0)
+                    .style(move |_, status| style::icon_button(&palette, status)),
+            );
+        }
+
+        return controls.padding(Padding::from([4.0, 0.0])).into();
+    }
+
+    let badge_icon = match (&media.phase, is_photo) {
+        (MediaPhase::Downloaded { .. }, true) => Icon::Photo,
+        (MediaPhase::Downloaded { .. }, false) => Icon::Document,
+        (MediaPhase::Downloading { .. }, _) => Icon::Clock,
+        _ => Icon::Download,
+    };
+
+    let on_click = if is_photo {
+        Message::OpenPhotoViewer(message_id)
+    } else {
+        Message::DownloadMedia(message_id)
+    };
+
+    let circle_btn = button(
+        container(icon(badge_icon, 18.0, Color::WHITE))
+            .center_x(Length::Fixed(38.0))
+            .center_y(Length::Fixed(38.0))
+            .style(move |_| style::avatar_circle(palette.colors.accent, 38.0)),
+    )
+    .on_press(on_click)
+    .padding(0)
+    .style(|_, _| button::Style::default());
+
+    let title = media
+        .file_name
+        .clone()
+        .unwrap_or_else(|| app.label(media.status_key()));
+
+    let mut sub = format_size(media.size);
+    if let Some(progress) = media.progress() {
+        sub.push_str(&format!(" · {:.0}%", progress * 100.0));
+    } else {
+        sub.push_str(&format!(" · {}", app.label(media.status_key())));
+    }
+
+    row![
+        circle_btn,
+        column![
+            text(style::truncate_line(&title, 28))
+                .size(13)
+                .font(style::font_medium()),
+            text(sub).size(11).color(secondary),
+        ]
+        .spacing(2.0),
+    ]
+    .spacing(10.0)
+    .align_y(Alignment::Center)
+    .padding(Padding::from([4.0, 0.0]))
+    .into()
+}
+
+/// Docked top mini-player bar shown whenever audio or video playback is active.
+pub fn mini_player_bar<'a>(
+    snapshot: &'a PlaybackSnapshot,
+    palette: ThemePalette,
+) -> Option<Element<'a, Message>> {
+    let target = snapshot.target.as_ref()?;
+    if snapshot.status == PlaybackStatus::Idle {
+        return None;
+    }
+    let accent = style::color(palette.colors.accent);
+    let secondary = style::color(palette.colors.text_secondary);
+    let play_label = match snapshot.status {
+        PlaybackStatus::Playing => "❚❚",
+        PlaybackStatus::Buffering => "…",
+        _ => "▶",
+    };
+    let frac = if snapshot.duration_secs > 0.0 {
+        (snapshot.position_secs / snapshot.duration_secs).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    };
+    let time_label = format!(
+        "{} / {}",
+        format_media_time(snapshot.position_secs),
+        format_media_time(snapshot.duration_secs)
+    );
+    let mute_label = if snapshot.muted { "Muted" } else { "Vol" };
+
+    let mut bar = row![
+        button(
+            text(play_label)
+                .size(13)
+                .font(style::font_bold())
+                .color(accent),
+        )
+        .on_press(Message::PlayerTogglePlayPause)
+        .padding(Padding::from([4.0, 8.0]))
+        .style(move |_, status| style::icon_button(&palette, status)),
+        column![
+            text(style::truncate_line(&target.title, 34))
+                .size(12)
+                .font(style::font_semibold()),
+            scrubber_bar(frac, snapshot.buffered_ratio, accent, secondary, 200.0),
+        ]
+        .spacing(3.0),
+        text(time_label).size(11).color(secondary),
+        space().width(Fill),
+        button(text(mute_label).size(11).color(secondary))
+            .on_press(Message::PlayerToggleMute)
+            .padding(Padding::from([4.0, 8.0]))
+            .style(move |_, status| style::icon_button(&palette, status)),
+    ]
+    .spacing(8.0)
+    .align_y(Alignment::Center)
+    .width(Fill);
+
+    if snapshot.has_video {
+        bar = bar.push(
+            button(text("Open Video").size(11).color(accent))
+                .on_press(Message::PlayerOpenViewer)
+                .padding(Padding::from([4.0, 8.0]))
+                .style(move |_, status| style::secondary_button(&palette, status)),
+        );
+    }
+
+    bar = bar.push(
+        button(icon(Icon::Close, 15.0, secondary))
+            .on_press(Message::PlayerStop)
+            .padding(4.0)
+            .style(move |_, status| style::icon_button(&palette, status)),
+    );
+
+    Some(
+        container(bar)
+            .padding(Padding::from([6.0, 12.0]))
+            .width(Fill)
+            .style(move |_| style::surface(&palette))
+            .into(),
+    )
+}
+
+/// Full-screen Media Viewer overlay with live RGBA video frames and full
+/// audio/video playback controls (play/pause, seek bar, +/-10s, mute, volume).
+pub fn media_viewer_overlay<'a>(
+    state: &'a Desktop,
+    palette: ThemePalette,
+) -> Option<Element<'a, Message>> {
+    if !state.media_viewer_open {
+        return None;
+    }
+    let snapshot = state.player.snapshot();
+    let target = snapshot.target.as_ref()?;
+    let accent = style::color(palette.colors.accent);
+    let play_label = match snapshot.status {
+        PlaybackStatus::Playing => "Pause",
+        PlaybackStatus::Buffering => "Buffering...",
+        _ => "Play",
+    };
+    let frac = if snapshot.duration_secs > 0.0 {
+        (snapshot.position_secs / snapshot.duration_secs).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    };
+
+    let top_bar = container(
+        row![
+            text(style::truncate_line(&target.title, 48))
+                .size(14)
+                .font(style::font_semibold())
+                .color(Color::WHITE),
+            space().width(Fill),
+            text(format!("Buffered {:.0}%", snapshot.buffered_ratio * 100.0))
+                .size(12)
+                .color(Color::from_rgba(1.0, 1.0, 1.0, 0.72)),
+            button(icon(Icon::Close, 20.0, Color::WHITE))
+                .on_press(Message::PlayerCloseViewer)
+                .padding(8.0)
+                .style(|_, _| button::Style {
+                    background: None,
+                    text_color: Color::WHITE,
+                    ..Default::default()
+                }),
+        ]
+        .spacing(12.0)
+        .align_y(Alignment::Center)
+        .width(Fill),
+    )
+    .padding(Padding::from([12.0, 18.0]))
+    .width(Fill);
+
+    let viewport: Element<'a, Message> = if let Some(frame) = state.player.latest_video_frame() {
+        let handle = image::Handle::from_rgba(frame.width, frame.height, frame.rgba);
+        container(
+            image(handle)
+                .content_fit(ContentFit::Contain)
+                .width(Fill)
+                .height(Fill),
+        )
+        .width(Fill)
+        .height(Fill)
+        .center_x(Fill)
+        .center_y(Fill)
+        .padding(16.0)
+        .into()
+    } else {
+        let subtitle = match &snapshot.status {
+            PlaybackStatus::Error(err) => format!("Playback error: {err}"),
+            PlaybackStatus::Buffering => {
+                format!(
+                    "Streaming media ({:.0}%)...",
+                    snapshot.buffered_ratio * 100.0
+                )
+            }
+            _ if snapshot.has_video => "Decoding video frames...".to_string(),
+            _ => "Audio playback active".to_string(),
+        };
+        container(
+            column![
+                text(target.title.clone())
+                    .size(18)
+                    .font(style::font_bold())
+                    .color(Color::WHITE),
+                text(subtitle)
+                    .size(13)
+                    .color(Color::from_rgba(1.0, 1.0, 1.0, 0.75)),
+            ]
+            .spacing(8.0)
+            .align_x(Alignment::Center),
+        )
+        .width(Fill)
+        .height(Fill)
+        .center_x(Fill)
+        .center_y(Fill)
+        .into()
+    };
+
+    let vol_pct = if snapshot.muted {
+        0
+    } else {
+        (snapshot.volume * 100.0).round() as u32
+    };
+    let controls = container(
+        column![
+            scrubber_bar(
+                frac,
+                snapshot.buffered_ratio,
+                accent,
+                Color::from_rgba(1.0, 1.0, 1.0, 0.35),
+                520.0
+            ),
+            row![
+                button(text("-10s").size(12).color(Color::WHITE))
+                    .on_press(Message::PlayerSeekRelative(-10.0))
+                    .padding(Padding::from([6.0, 10.0]))
+                    .style(move |_, status| style::secondary_button(&palette, status)),
+                button(text(play_label).size(13).font(style::font_semibold()))
+                    .on_press(Message::PlayerTogglePlayPause)
+                    .padding(Padding::from([7.0, 16.0]))
+                    .style(move |_, status| style::primary_button(&palette, status)),
+                button(text("+10s").size(12).color(Color::WHITE))
+                    .on_press(Message::PlayerSeekRelative(10.0))
+                    .padding(Padding::from([6.0, 10.0]))
+                    .style(move |_, status| style::secondary_button(&palette, status)),
+                text(format!(
+                    "{} / {}",
+                    format_media_time(snapshot.position_secs),
+                    format_media_time(snapshot.duration_secs)
+                ))
+                .size(12)
+                .color(Color::WHITE),
+                space().width(Fill),
+                button(text("Vol -").size(12))
+                    .on_press(Message::PlayerAdjustVolume(-0.15))
+                    .padding(Padding::from([5.0, 8.0]))
+                    .style(move |_, status| style::secondary_button(&palette, status)),
+                button(text(format!("{vol_pct}%")).size(12))
+                    .on_press(Message::PlayerToggleMute)
+                    .padding(Padding::from([5.0, 10.0]))
+                    .style(move |_, status| style::secondary_button(&palette, status)),
+                button(text("Vol +").size(12))
+                    .on_press(Message::PlayerAdjustVolume(0.15))
+                    .padding(Padding::from([5.0, 8.0]))
+                    .style(move |_, status| style::secondary_button(&palette, status)),
+            ]
+            .spacing(8.0)
+            .align_y(Alignment::Center)
+            .width(Fill),
+        ]
+        .spacing(10.0)
+        .align_x(Alignment::Center)
+        .width(Length::Fixed(560.0)),
+    )
+    .padding(Padding::from([14.0, 18.0]))
+    .center_x(Fill)
+    .width(Fill);
+
+    let backdrop =
+        mouse_area(
+            container(space())
+                .width(Fill)
+                .height(Fill)
+                .style(|_| container::Style {
+                    background: Some(iced::Background::Color(Color::from_rgba(
+                        0.04, 0.05, 0.08, 0.94,
+                    ))),
+                    ..Default::default()
+                }),
+        )
+        .on_press(Message::PlayerCloseViewer);
+
+    let fg = column![top_bar, viewport, controls]
+        .width(Fill)
+        .height(Fill);
+
+    Some(stack![backdrop, fg].width(Fill).height(Fill).into())
+}
+
+/// Interactive 20-segment seekable scrubber bar showing playback progress and
+/// progressive buffered ratio.
+fn scrubber_bar<'a>(
+    played: f32,
+    buffered: f32,
+    accent: Color,
+    track: Color,
+    width: f32,
+) -> Element<'a, Message> {
+    let segments = 20usize;
+    let seg_w = (width / segments as f32).max(4.0);
+    let mut bar = Row::new().spacing(1.0).align_y(Alignment::Center);
+    for idx in 0..segments {
+        let seg_frac = (idx as f32 + 0.5) / segments as f32;
+        let target_frac = (idx as f64) / (segments as f64);
+        let fill_color = if seg_frac <= played {
+            accent
+        } else if seg_frac <= buffered {
+            Color { a: 0.45, ..accent }
+        } else {
+            Color { a: 0.25, ..track }
+        };
+        bar = bar.push(
+            button(
+                container(space())
+                    .width(Length::Fixed(seg_w - 1.0))
+                    .height(Length::Fixed(5.0))
+                    .style(move |_| container::Style {
+                        background: Some(iced::Background::Color(fill_color)),
+                        border: Border {
+                            radius: 2.0.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }),
+            )
+            .on_press(Message::PlayerSeekFraction(target_frac))
+            .padding(Padding::from([3.0, 0.0]))
+            .style(|_, _| button::Style::default()),
+        );
+    }
+    bar.into()
+}

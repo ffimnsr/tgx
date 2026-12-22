@@ -2,7 +2,10 @@
 
 ## Status
 
-Accepted (Phase 8, TD-229).
+Superseded for audio/video playback and progressive streaming by TD-402 and TD-415
+(native GStreamer playback pipeline + `upload.getFile` chunked progressive
+streaming buffer + inline audio/video cards and Media Viewer controls).
+Voice message recording and waveform rendering (TD-403) remain deferred.
 
 ## Context
 
