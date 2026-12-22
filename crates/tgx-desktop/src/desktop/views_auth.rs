@@ -228,13 +228,16 @@ pub fn auth_view<'a>(app: &'a App, palette: &ThemePalette) -> Element<'a, Messag
                 .size(13)
                 .color(style::color(palette.colors.status_error)),
         );
+        if let Some(detail) = &app.auth.error_detail {
+            form = form.push(text(detail.clone()).size(11).color(secondary));
+        }
     }
 
     match app.auth.screen {
         AuthScreen::Phone => {
             form = form
                 .push(
-                    container(
+                    button(
                         row![
                             text(app.auth.country.name).size(14),
                             space().width(Fill),
@@ -242,16 +245,16 @@ pub fn auth_view<'a>(app: &'a App, palette: &ThemePalette) -> Element<'a, Messag
                                 .size(14)
                                 .font(style::font_semibold())
                                 .color(style::color(palette.colors.accent)),
+                            icon(Icon::ChevronDown, 16.0, secondary),
                         ]
+                        .spacing(8.0)
+                        .align_y(Alignment::Center)
                         .width(Fill),
                     )
+                    .on_press(Message::CycleCountry)
                     .padding(Padding::from([10.0, 14.0]))
                     .width(Fill)
-                    .style(move |_| {
-                        container::Style::default()
-                            .background(style::color(palette.colors.surface_alt))
-                            .border(iced::Border::default().rounded(8.0))
-                    }),
+                    .style(move |_, status| style::list_item_button(&palette, true, status)),
                 )
                 .push(
                     text_input(&app.label(MessageKey::PhoneLabel), &app.auth.phone_input)

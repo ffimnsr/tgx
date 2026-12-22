@@ -66,7 +66,11 @@ pub(crate) async fn bootstrap(mut app: Box<App>, paths: DesktopPaths) -> Box<App
 
     if app.screen == Screen::Main {
         let _ = app.load_cached_chat_list().await;
-        let mut commands = app.initialize_main();
+        let mut commands = Vec::new();
+        if let Some(account_id) = app.active_account.clone() {
+            commands.push(Command::StartAccount { account_id });
+        }
+        commands.extend(app.initialize_main());
         commands.push(Command::LoadSelf);
         for command in commands {
             let _ = app.send_command(command).await;

@@ -148,6 +148,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 .await;
             }
             (RequestKind::LoadDialogs, ActorReply::Dialogs(page)) => {
+                self.mark_connected_if_needed().await;
                 self.state.merge_peers(&page.peers);
                 self.state.merge_dialogs(&page.dialogs);
                 for peer in &page.peers {
@@ -169,6 +170,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 .await;
             }
             (RequestKind::LoadFolders, ActorReply::Folders(folders)) => {
+                self.mark_connected_if_needed().await;
                 self.state.folders = folders.clone();
                 for folder in &folders {
                     self.persist_folder(folder).await;
@@ -334,6 +336,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             }
             (RequestKind::LoadSelf, ActorReply::Peer(peer))
             | (RequestKind::UpdateProfile, ActorReply::Peer(peer)) => {
+                self.mark_connected_if_needed().await;
                 self.state.peers.insert(peer.id, peer.clone());
                 self.emit(Event::SelfUpdated { peer }).await;
             }
@@ -431,6 +434,16 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         }
     }
 
+    pub(super) async fn mark_connected_if_needed(&mut self) {
+        if self.state.connection != ConnectionState::Connected {
+            self.state.connection = ConnectionState::Connected;
+            self.emit(Event::ConnectionChanged {
+                state: ConnectionState::Connected,
+            })
+            .await;
+        }
+    }
+
     pub(super) async fn complete_login(&mut self, request_id: RequestId, account_id: AccountId) {
         self.state.auth_state = AuthState::Authorized;
         self.state.auth_attempt = None;
@@ -445,6 +458,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             state: AuthState::Authorized,
         })
         .await;
+        self.mark_connected_if_needed().await;
     }
 
     pub(super) async fn handle_request_error(

@@ -34,6 +34,9 @@ impl Desktop {
                 let theme = app.intro.theme.clone();
                 app.set_quick_settings(&next, &theme);
             }
+            Message::CycleCountry => {
+                app.auth.cycle_country();
+            }
             Message::OsThemeChanged(system) => {
                 let _ = app.on_os_theme_changed(system);
             }

@@ -102,6 +102,7 @@ pub enum Message {
     IntroContinue,
     CycleTheme,
     CycleLanguage,
+    CycleCountry,
     PhoneInput(String),
     CodeInput(String),
     PasswordInput(String),
@@ -411,6 +412,7 @@ impl Desktop {
     fn tick(&mut self) -> Task<Message> {
         let now = Instant::now();
         let mut events_seen = false;
+        let mut screen_changed = false;
         if let Some(app) = self.app.as_mut() {
             app.tick_main();
             app.auth.tick_flood();
@@ -431,6 +433,10 @@ impl Desktop {
             }
             let _ = iced::futures::executor::block_on(app.tick_composer_draft(now));
             let _ = iced::futures::executor::block_on(app.run_message_search_tick(now));
+            screen_changed = self.last_screen != Some(app.screen);
+        }
+        if screen_changed {
+            return self.after_app_change();
         }
         if events_seen {
             self.sync_message_scroll();
@@ -621,7 +627,10 @@ impl Desktop {
         if let Some(app) = self.app.as_mut() {
             let previous = self.last_screen.replace(app.screen);
             if previous != Some(app.screen) && app.screen == Screen::Main {
-                main_commands = app.initialize_main();
+                if let Some(account_id) = app.active_account.clone() {
+                    main_commands.push(Command::StartAccount { account_id });
+                }
+                main_commands.extend(app.initialize_main());
                 main_commands.push(Command::LoadSelf);
             }
             app.main.chat_list.set_viewport(chat_viewport);

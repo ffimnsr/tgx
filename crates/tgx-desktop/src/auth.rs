@@ -4,8 +4,9 @@ use tgx_core::api::{ApiError, Command, RequestId};
 
 use crate::i18n::MessageKey;
 use crate::validation::{
-    code_is_complete, default_country, find_country, normalize_phone, sanitize_code_input,
-    validate_code, validate_password, validate_phone, validate_signup, Country,
+    code_is_complete, countries, default_country, find_country, normalize_phone,
+    sanitize_code_input, validate_code, validate_password, validate_phone, validate_signup,
+    Country,
 };
 
 pub const CODE_LENGTH: usize = 5;
@@ -98,6 +99,7 @@ pub struct AuthFlow {
     pub password: String,
     pub hint: Option<String>,
     pub error: Option<MessageKey>,
+    pub error_detail: Option<String>,
     pub error_args: Vec<(String, String)>,
     pub flood_seconds: Option<u64>,
     pub signup_first: String,
@@ -131,6 +133,7 @@ impl AuthFlow {
             password: String::new(),
             hint: None,
             error: None,
+            error_detail: None,
             error_args: Vec::new(),
             flood_seconds: None,
             signup_first: String::new(),
@@ -154,9 +157,33 @@ impl AuthFlow {
         }
     }
 
+    pub fn cycle_country(&mut self) {
+        let all = countries();
+        if all.is_empty() {
+            return;
+        }
+        let current = all
+            .iter()
+            .position(|country| country.iso == self.country.iso)
+            .unwrap_or(0);
+        self.country = all[(current + 1) % all.len()];
+    }
+
     pub fn set_phone_input(&mut self, input: impl Into<String>) {
         self.phone_input = input.into();
+        let trimmed = self.phone_input.trim();
+        if let Some(rest) = trimmed.strip_prefix('+') {
+            let digits: String = rest.chars().filter(|ch| ch.is_ascii_digit()).collect();
+            if let Some(matched) = countries()
+                .iter()
+                .filter(|country| digits.starts_with(country.dial_code))
+                .max_by_key(|country| country.dial_code.len())
+            {
+                self.country = *matched;
+            }
+        }
         self.error = None;
+        self.error_detail = None;
         self.error_args.clear();
     }
 
@@ -170,6 +197,7 @@ impl AuthFlow {
             self.screen = screen;
         }
         self.error = None;
+        self.error_detail = None;
         self.error_args.clear();
     }
 
@@ -181,6 +209,7 @@ impl AuthFlow {
         self.code.clear();
         self.password.clear();
         self.error = None;
+        self.error_detail = None;
         self.error_args.clear();
         self.flood_seconds = None;
         match self.back_stack.pop() {
@@ -326,6 +355,7 @@ impl AuthFlow {
         self.password.clear();
         self.hint = None;
         self.error = None;
+        self.error_detail = None;
         self.error_args.clear();
         self.flood_seconds = None;
         self.signup_unsupported = false;
@@ -346,6 +376,8 @@ impl AuthFlow {
         if matches!(key, MessageKey::CodeInvalid | MessageKey::CodeExpired) {
             self.code.clear();
         }
+        let detail = error.to_string();
+        self.error_detail = (!detail.trim().is_empty()).then_some(detail);
         self.error = Some(key);
         self.error_args = args;
     }
@@ -439,26 +471,34 @@ fn map_auth_error(screen: AuthScreen, error: &ApiError) -> (MessageKey, Vec<(Str
         );
     }
     match error {
-        ApiError::Auth(code) => match code.as_str() {
-            "phone_code_invalid" => (MessageKey::CodeInvalid, Vec::new()),
-            "phone_code_expired" => (MessageKey::CodeExpired, Vec::new()),
-            "password_hash_invalid" => (MessageKey::PasswordWrong, Vec::new()),
-            "sign_up_required" => (MessageKey::SignupUnsupported, Vec::new()),
-            _ => match screen {
-                AuthScreen::Phone => (MessageKey::PhoneInvalid, Vec::new()),
-                AuthScreen::Password => (MessageKey::PasswordWrong, Vec::new()),
-                AuthScreen::Signup => (MessageKey::SignupUnsupported, Vec::new()),
-                _ => (MessageKey::CodeInvalid, Vec::new()),
-            },
-        },
+        ApiError::Auth(code) => {
+            let lower = code.to_ascii_lowercase();
+            if lower.contains("phone_code_invalid") {
+                (MessageKey::CodeInvalid, Vec::new())
+            } else if lower.contains("phone_code_expired") {
+                (MessageKey::CodeExpired, Vec::new())
+            } else if lower.contains("password_hash_invalid") {
+                (MessageKey::PasswordWrong, Vec::new())
+            } else if lower.contains("sign_up_required") {
+                (MessageKey::SignupUnsupported, Vec::new())
+            } else if lower.contains("phone_number_invalid") {
+                (MessageKey::PhoneInvalid, Vec::new())
+            } else {
+                match screen {
+                    AuthScreen::Phone => (MessageKey::PhoneInvalid, Vec::new()),
+                    AuthScreen::Password => (MessageKey::PasswordWrong, Vec::new()),
+                    AuthScreen::Signup => (MessageKey::SignupUnsupported, Vec::new()),
+                    _ => (MessageKey::CodeInvalid, Vec::new()),
+                }
+            }
+        }
         ApiError::Unsupported(_) => match screen {
             AuthScreen::Signup => (MessageKey::SignupUnsupported, Vec::new()),
             AuthScreen::Qr => (MessageKey::QrDeferred, Vec::new()),
             _ => (MessageKey::QrDeferred, Vec::new()),
         },
-        ApiError::Network(_) | ApiError::Internal(_) | ApiError::Storage(_) => {
-            (MessageKey::Offline, Vec::new())
-        }
+        ApiError::Network(_) => (MessageKey::Offline, Vec::new()),
+        ApiError::Internal(_) | ApiError::Storage(_) => (MessageKey::MainErrorTitle, Vec::new()),
         ApiError::Permission(_) | ApiError::NotFound(_) | ApiError::Media(_) => match screen {
             AuthScreen::Phone => (MessageKey::PhoneInvalid, Vec::new()),
             AuthScreen::Password => (MessageKey::PasswordWrong, Vec::new()),
@@ -528,5 +568,23 @@ mod tests {
         let mut flow = AuthFlow::new();
         flow.screen = AuthScreen::Password;
         assert!(flow.accessibility_checklist().passed());
+    }
+
+    #[test]
+    fn phone_prefix_detects_country_and_auth_errors_keep_detail() {
+        let mut flow = AuthFlow::new();
+        flow.set_phone_input("+639171234567");
+        assert_eq!(flow.country.iso, "PH");
+        assert_eq!(flow.formatted_phone(), "+639171234567");
+
+        flow.on_auth_failed(&ApiError::Internal("API_ID_INVALID".to_string()));
+        assert_eq!(flow.error, Some(MessageKey::MainErrorTitle));
+        assert!(flow
+            .error_detail
+            .as_deref()
+            .is_some_and(|d| d.contains("API_ID_INVALID")));
+
+        flow.on_auth_failed(&ApiError::Auth("RPC 400: PHONE_NUMBER_INVALID".to_string()));
+        assert_eq!(flow.error, Some(MessageKey::PhoneInvalid));
     }
 }

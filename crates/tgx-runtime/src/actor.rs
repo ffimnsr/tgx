@@ -235,9 +235,14 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         match self.backend.is_authorized().await {
             Ok(true) => {
                 self.state.auth_state = AuthState::Authorized;
+                self.state.connection = ConnectionState::Connected;
                 self.emit(Event::AuthStateChanged {
                     request_id: RequestId(0),
                     state: AuthState::Authorized,
+                })
+                .await;
+                self.emit(Event::ConnectionChanged {
+                    state: ConnectionState::Connected,
                 })
                 .await;
             }
