@@ -197,6 +197,7 @@ impl Desktop {
             }
             Message::ComposerInput(value) => {
                 let typing_cmd = app.set_composer_text(value.clone(), Instant::now());
+                app.main.refresh_autocomplete();
                 let mut extra_cmd = None;
                 if let Some(peer_id) = app.main.chat_pane.peer_id {
                     if let Some((bot_username, query)) =
@@ -269,6 +270,112 @@ impl Desktop {
                     | tgx_desktop::message_list::MessageActionOutcome::Selected(_)
                     | tgx_desktop::message_list::MessageActionOutcome::Disabled(_)
                     | tgx_desktop::message_list::MessageActionOutcome::Error(_) => {}
+                }
+            }
+            Message::TranslateSelected(message_id) => {
+                app.main.chat_pane.close_context_menu();
+                let to_lang = tgx_desktop::tools::translation_target(&app.intro.language);
+                let peer_id = app.main.chat_pane.peer_id;
+                if let Some(command) = app.main.perform_translation(message_id, &to_lang) {
+                    if app.runtime.is_some() {
+                        return self.dispatch_command(command);
+                    }
+                    if let Some(peer_id) = peer_id {
+                        app.main.tools.fail_translations(peer_id);
+                    }
+                }
+            }
+            Message::ToggleTranslation(message_id) => {
+                app.main.toggle_translation(message_id);
+            }
+            Message::OpenInstantView(message_id) => {
+                app.main.chat_pane.close_context_menu();
+                if let Some(command) = app.main.open_instant_view_for_message(message_id) {
+                    if app.runtime.is_some() {
+                        return self.dispatch_command(command);
+                    }
+                    app.main.tools.fail_instant_view();
+                }
+            }
+            Message::CloseInstantView => {
+                app.main.close_instant_view();
+            }
+            Message::RetryInstantView => {
+                if let Some(command) = app.main.retry_instant_view() {
+                    if app.runtime.is_some() {
+                        return self.dispatch_command(command);
+                    }
+                    app.main.tools.fail_instant_view();
+                }
+            }
+            Message::ToggleEmojiPicker => {
+                if app.main.tools.picker.open {
+                    app.main.close_picker();
+                } else {
+                    app.main.open_picker();
+                }
+            }
+            Message::PickerTab(tab) => {
+                if let Some(command) = app.main.select_picker_tab(tab) {
+                    if app.runtime.is_some() {
+                        return self.dispatch_command(command);
+                    }
+                    app.main.tools.fail_sticker_catalog();
+                }
+            }
+            Message::PickerQuery(query) => {
+                app.main.tools.picker.query = query;
+            }
+            Message::PickerCategory(index) => {
+                app.main.tools.picker.select_category(index);
+            }
+            Message::PickerSelectSet(set_id) => {
+                app.main.tools.picker.selected_set = Some(set_id);
+            }
+            Message::PickerLoadStickers => {
+                if let Some(command) = app.main.tools.load_sticker_sets_command() {
+                    if app.runtime.is_some() {
+                        return self.dispatch_command(command);
+                    }
+                    app.main.tools.fail_sticker_catalog();
+                }
+            }
+            Message::InsertEmoji(glyph) => {
+                if let Some(command) = app.main.insert_emoji(&glyph, Instant::now()) {
+                    return self.dispatch_command(command);
+                }
+            }
+            Message::SendSticker(sticker_id) => {
+                if let Some(command) = app.main.send_sticker_command(sticker_id) {
+                    app.main.close_picker();
+                    if app.runtime.is_some() {
+                        return self.dispatch_command(command);
+                    }
+                }
+            }
+            Message::AutocompleteNext => {
+                if app.main.tools.autocomplete.is_open() {
+                    app.main.move_autocomplete(1);
+                }
+            }
+            Message::AutocompletePrev => {
+                if app.main.tools.autocomplete.is_open() {
+                    app.main.move_autocomplete(-1);
+                }
+            }
+            Message::AutocompleteAccept => {
+                if app.main.tools.autocomplete.is_open() {
+                    if let Some(command) = app.main.accept_autocomplete(Instant::now()) {
+                        return self.dispatch_command(command);
+                    }
+                }
+            }
+            Message::SelectAutocomplete(index) => {
+                if index < app.main.tools.autocomplete.items.len() {
+                    app.main.tools.autocomplete.selected = index;
+                    if let Some(command) = app.main.accept_autocomplete(Instant::now()) {
+                        return self.dispatch_command(command);
+                    }
                 }
             }
             Message::OpenSelectText(message_id) => {
@@ -567,6 +674,7 @@ impl Desktop {
                     format!("@bot {query}")
                 };
                 let _ = app.main.composer.set_text(text, Instant::now());
+                app.main.refresh_autocomplete();
             }
             Message::PressReplyKey(label) => {
                 if let Some(peer_id) = app.main.chat_pane.peer_id {
@@ -587,6 +695,7 @@ impl Desktop {
                     .main
                     .composer
                     .set_text(format!("/{cmd} "), Instant::now());
+                app.main.refresh_autocomplete();
             }
             Message::SendInlineResult {
                 query_id,
@@ -715,7 +824,13 @@ impl Desktop {
                 self.player.stop();
             }
             Message::EscapePressed => {
-                if self.select_text_editor.is_some() {
+                if app.main.tools.autocomplete.is_open() {
+                    app.main.tools.autocomplete.clear();
+                } else if app.main.tools.instant_view.open {
+                    app.main.close_instant_view();
+                } else if app.main.tools.picker.open {
+                    app.main.close_picker();
+                } else if self.select_text_editor.is_some() {
                     self.select_text_editor = None;
                 } else if self.forward_message_ids.is_some() {
                     self.forward_message_ids = None;

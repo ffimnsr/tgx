@@ -132,6 +132,48 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     })
                 });
             }
+            Command::TranslateMessages {
+                peer_id,
+                message_ids,
+                to_lang,
+            } => {
+                self.translation_peers.insert(request_id, peer_id);
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::TranslateMessages, async move {
+                    let translations = backend
+                        .translate_messages(peer_id, message_ids, to_lang)
+                        .await?;
+                    Ok(ActorReply::Translations {
+                        peer_id,
+                        translations,
+                    })
+                });
+            }
+            Command::LoadInstantView { url } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LoadInstantView, async move {
+                    let page = backend.load_instant_view(url).await?;
+                    Ok(ActorReply::InstantView(page))
+                });
+            }
+            Command::LoadStickerSets => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LoadStickerSets, async move {
+                    let catalog = backend.load_sticker_catalog().await?;
+                    Ok(ActorReply::StickerCatalog(catalog))
+                });
+            }
+            Command::SendSticker {
+                peer_id,
+                sticker_id,
+                reply_to,
+            } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::SendSticker, async move {
+                    let sent = backend.send_sticker(peer_id, sticker_id, reply_to).await?;
+                    Ok(ActorReply::Sent(sent))
+                });
+            }
             Command::RefreshDialogs => {
                 let folder_id = self.state.active_folder;
                 let backend = self.backend.clone();

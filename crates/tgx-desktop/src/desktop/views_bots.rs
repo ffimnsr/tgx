@@ -301,7 +301,7 @@ pub fn composer_bot_overlays<'a>(
             .main
             .bots
             .filtered_commands(peer_id, &app.main.composer.text);
-        if !cmds.is_empty() {
+        if !cmds.is_empty() && !app.main.tools.autocomplete.is_open() {
             col = col
                 .push(bot_commands_popup(cmds, palette))
                 .push(style::divider_h(palette));

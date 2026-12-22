@@ -181,6 +181,22 @@ pub enum Command {
         request_id: RequestId,
     },
 
+    // Tools: translation, Instant View, stickers
+    TranslateMessages {
+        peer_id: PeerId,
+        message_ids: Vec<MessageId>,
+        to_lang: String,
+    },
+    LoadInstantView {
+        url: String,
+    },
+    LoadStickerSets,
+    SendSticker {
+        peer_id: PeerId,
+        sticker_id: i64,
+        reply_to: Option<MessageId>,
+    },
+
     // News
     LoadNewsFeed {
         feed_type: NewsFeedType,
@@ -270,6 +286,10 @@ impl Command {
             Self::CancelDownload { .. } => "CancelDownload",
             Self::UploadFile { .. } => "UploadFile",
             Self::CancelUpload { .. } => "CancelUpload",
+            Self::TranslateMessages { .. } => "TranslateMessages",
+            Self::LoadInstantView { .. } => "LoadInstantView",
+            Self::LoadStickerSets => "LoadStickerSets",
+            Self::SendSticker { .. } => "SendSticker",
             Self::LoadNewsFeed { .. } => "LoadNewsFeed",
             Self::ReadNewsFeed { .. } => "ReadNewsFeed",
             Self::SearchLocal { .. } => "SearchLocal",

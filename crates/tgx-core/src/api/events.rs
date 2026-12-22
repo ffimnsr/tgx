@@ -1,8 +1,8 @@
 use crate::api::ApiError;
 use crate::model::{
     AccountId, AccountInfo, BotCallbackAnswer, BotCommand, Dialog, Folder, InlineBotResults,
-    LocalMessageId, Message, MessageId, NewsFeedPage, NewsPosition, Peer, PeerId, ReplyMarkup,
-    RequestId,
+    InstantViewPage, LocalMessageId, Message, MessageId, NewsFeedPage, NewsPosition, Peer, PeerId,
+    ReplyMarkup, RequestId, StickerCatalog, TranslatedMessage,
 };
 use serde::{Deserialize, Serialize};
 
@@ -215,6 +215,34 @@ pub enum Event {
         peer_id: PeerId,
         message_id: MessageId,
         path: String,
+    },
+
+    // Tools: translation, Instant View, stickers
+    MessagesTranslated {
+        request_id: RequestId,
+        peer_id: PeerId,
+        translations: Vec<TranslatedMessage>,
+    },
+    MessageTranslationFailed {
+        request_id: RequestId,
+        peer_id: PeerId,
+        error: ApiError,
+    },
+    InstantViewLoaded {
+        request_id: RequestId,
+        page: InstantViewPage,
+    },
+    InstantViewFailed {
+        request_id: RequestId,
+        error: ApiError,
+    },
+    StickerCatalogLoaded {
+        request_id: RequestId,
+        catalog: StickerCatalog,
+    },
+    StickerCatalogFailed {
+        request_id: RequestId,
+        error: ApiError,
     },
 
     // News

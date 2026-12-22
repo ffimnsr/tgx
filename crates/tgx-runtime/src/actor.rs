@@ -14,7 +14,8 @@ use tgx_core::api::{
 use tgx_core::client::CancellationToken;
 use tgx_core::model::{
     AccountId, AccountInfo, BotCallbackAnswer, BotCommand, Dialog, Folder, InlineBotResults,
-    LocalMessageId, Message, MessageId, NewsFeedPage, NewsPosition, Peer, PeerId, SendState,
+    InstantViewPage, LocalMessageId, Message, MessageId, NewsFeedPage, NewsPosition, Peer, PeerId,
+    SendState, StickerCatalog, TranslatedMessage,
 };
 use tgx_core::retry::{flood_wait_seconds, is_invalid_session_error};
 use tgx_store::accounts::AccountRecord;
@@ -100,6 +101,10 @@ enum RequestKind {
     LoadMessage,
     LoadNewsFeed,
     ReadNewsFeed,
+    TranslateMessages,
+    LoadInstantView,
+    LoadStickerSets,
+    SendSticker,
     SendText,
     SendFormattedText,
     LoadScheduledMessages,
@@ -152,6 +157,12 @@ enum ActorReply {
     NewsRead {
         position: NewsPosition,
     },
+    Translations {
+        peer_id: PeerId,
+        translations: Vec<TranslatedMessage>,
+    },
+    InstantView(InstantViewPage),
+    StickerCatalog(StickerCatalog),
     Message(Option<Message>),
     Sent(Message),
     ScheduledSent {
@@ -249,6 +260,7 @@ struct RuntimeActor<B: RuntimeBackend> {
     tokens: HashMap<RequestId, CancellationToken>,
     latest_search: HashMap<SearchScope, RequestId>,
     search_scopes: HashMap<RequestId, SearchScope>,
+    translation_peers: HashMap<RequestId, PeerId>,
     send_requests: HashMap<RequestId, LocalMessageId>,
     state: RuntimeState,
     shutdown: CancellationToken,
@@ -275,6 +287,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             tokens: HashMap::new(),
             latest_search: HashMap::new(),
             search_scopes: HashMap::new(),
+            translation_peers: HashMap::new(),
             send_requests: HashMap::new(),
             state: RuntimeState::new(),
             shutdown: CancellationToken::new(),
@@ -379,6 +392,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         }
         self.latest_search.retain(|_, id| *id != request_id);
         self.search_scopes.remove(&request_id);
+        self.translation_peers.remove(&request_id);
     }
 
     fn spawn_request<F>(&mut self, request_id: RequestId, kind: RequestKind, future: F)

@@ -364,18 +364,18 @@ This section tracks the `tgx-desktop` work. Items are grouped by plan phase and 
 - [x] **TD-402** Audio/video playback, streaming, and media viewer playback controls. **Done:** native GStreamer audio/video pipeline (`gstreamer`/`gstreamer-app`/`gstreamer-video`), RGBA video frame rendering in Media Viewer lightbox, inline audio/voice/video cards + docked mini-player bar, play/pause/seek/volume/mute/clean shutdown, ADR-0008 superseded.
 - [x] **TD-415** Media streaming and progressive playback. **Done:** `raw_tl_stream` (`upload.getFile` 256 KiB aligned range reads), `ProgressiveMediaBuffer` bounded LRU + sparse disk backing with seek/prefetch/cancel, runtime `StreamMediaChunk` / `MediaChunkLoaded` wiring and tests, ADR-0008 superseded.
 - [x] **TD-411** Scheduled messages, rich message editor, and advanced formatting. **Done:** rich markdown/UTF-16 entity extraction (`bold`, `italic`, `underline`, `strike`, `code`, `pre`, `text_url`, `spoiler`, `blockquote`), formatting toolbar + rich bubble rendering + click-to-reveal spoilers, scheduled send (`schedule_date`) + `messages.getScheduledHistory`/`sendScheduledMessages`/`deleteScheduledMessages` panel & runtime tests.
+- [ ] **TD-409** Mini apps and embedded web views.
+- [ ] **TD-416** Contacts management, invite links, and group creation.
+- [ ] **TD-417** Channel/group administration, statistics, and moderation tools.
+- [x] **TD-418** Message translation and Instant View. **Done:** `messages.translateText` + `messages.getWebPage` adapters, normalized translation/Instant View models, runtime/fake wiring, per-message translation with original toggle, native Instant View block reader modal, URL detection from message entities/text, and runtime/desktop tests.
+- [x] **TD-420** Full sticker/emoji picker and advanced autocomplete. **Done:** emoji catalog with categories/search/recent, installed sticker catalog (`messages.getAllStickers`/`getStickerSet`/`getRecentStickers`), sticker sending (`messages.sendMedia`), picker panel with emoji/sticker tabs and sticker search, unified `/command`, `@mention`, and `:emoji:` autocomplete popup with Tab/arrow/click selection, and runtime/desktop tests.
 - [ ] **TD-403** Voice message recording and waveform rendering.
 - [ ] **TD-404** Stickers, Lottie, custom emoji, reactions, and animated emoji.
 - [ ] **TD-405** Calls, group calls, screen sharing, and WebRTC.
 - [ ] **TD-406** Secret chats and end-to-end encryption.
 - [ ] **TD-407** Stories.
 - [ ] **TD-408** TON wallet, Premium, Stars, gifts, and payments.
-- [ ] **TD-409** Mini apps and embedded web views.
 - [ ] **TD-412** Multiple independent windows and detached account windows.
 - [ ] **TD-413** Proxy support if grammers capability requires work.
 - [ ] **TD-414** Signed auto-update channels.
-- [ ] **TD-416** Contacts management, invite links, and group creation.
-- [ ] **TD-417** Channel/group administration, statistics, and moderation tools.
-- [ ] **TD-418** Message translation and Instant View.
 - [ ] **TD-419** Cloud theme editor and wallpaper marketplace.
-- [ ] **TD-420** Full sticker/emoji picker and advanced autocomplete.

@@ -25,6 +25,7 @@ use super::views_context_menu::selection_action_bar;
 use super::views_player::{album_row, bubble_media_card, mini_player_bar};
 use super::views_rich_text::rich_message_body;
 use super::views_scheduled::{formatting_toolbar, schedule_picker_strip, scheduled_messages_panel};
+use super::views_tools;
 use super::{Desktop, Message};
 
 pub fn chat_pane<'a>(
@@ -543,6 +544,18 @@ fn bubble_row<'a>(
         col = col.push(bubble_footer(bubble, app, palette));
     }
 
+    if let Some(entry) = app
+        .main
+        .tools
+        .translation(bubble.peer_id, bubble.message_id)
+    {
+        col = col.push(views_tools::translation_view(
+            bubble.message_id,
+            entry,
+            palette,
+        ));
+    }
+
     if let Some(rows) = app
         .main
         .bots
@@ -742,6 +755,14 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
         );
     }
 
+    if let Some(autocomplete) = views_tools::autocomplete_popup(app, palette) {
+        stack_col = stack_col.push(autocomplete);
+    }
+
+    if let Some(picker) = views_tools::picker_panel(app, palette) {
+        stack_col = stack_col.push(picker);
+    }
+
     if let Some(bot_ui) = composer_bot_overlays(app, palette) {
         stack_col = stack_col.push(bot_ui);
     }
@@ -765,6 +786,16 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
     let attach_btn = button(icon(Icon::Attach, 20.0, secondary))
         .on_press(Message::PickAttachment)
         .padding(10.0)
+        .style(move |_, status| style::icon_button(&palette, status));
+
+    let picker_tint = if app.main.tools.picker.open {
+        accent
+    } else {
+        secondary
+    };
+    let emoji_btn = button(text("😊").size(17).color(picker_tint))
+        .on_press(Message::ToggleEmojiPicker)
+        .padding(Padding::from([4.0, 7.0]))
         .style(move |_, status| style::icon_button(&palette, status));
 
     let fmt_tint = if app.main.scheduled.toolbar_open {
@@ -810,7 +841,7 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
         .padding(10.0)
         .style(move |_, status| style::send_circle_button(&palette, send_enabled, status));
 
-    let mut bar = row![attach_btn, fmt_btn, input, schedule_btn]
+    let mut bar = row![attach_btn, emoji_btn, fmt_btn, input, schedule_btn]
         .spacing(4.0)
         .align_y(Alignment::Center)
         .width(Fill);

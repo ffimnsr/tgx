@@ -5,6 +5,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         match completion {
             Completion::Cancelled { request_id, kind } => {
                 self.tokens.remove(&request_id);
+                self.translation_peers.remove(&request_id);
                 if matches!(kind, RequestKind::SendText | RequestKind::SendFormattedText) {
                     if let Some(local_id) = self.send_requests.remove(&request_id) {
                         self.state.mark_send_failed(&local_id);
@@ -22,6 +23,9 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 result,
             } => {
                 self.tokens.remove(&request_id);
+                if !matches!(kind, RequestKind::TranslateMessages) {
+                    self.translation_peers.remove(&request_id);
+                }
                 match *result {
                     Ok(reply) => self.handle_reply(request_id, kind, reply).await,
                     Err(error) => {
@@ -238,6 +242,37 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     position,
                 })
                 .await;
+            }
+            (
+                RequestKind::TranslateMessages,
+                ActorReply::Translations {
+                    peer_id,
+                    translations,
+                },
+            ) => {
+                self.translation_peers.remove(&request_id);
+                self.emit(Event::MessagesTranslated {
+                    request_id,
+                    peer_id,
+                    translations,
+                })
+                .await;
+            }
+            (RequestKind::LoadInstantView, ActorReply::InstantView(page)) => {
+                self.emit(Event::InstantViewLoaded { request_id, page })
+                    .await;
+            }
+            (RequestKind::LoadStickerSets, ActorReply::StickerCatalog(catalog)) => {
+                self.emit(Event::StickerCatalogLoaded {
+                    request_id,
+                    catalog,
+                })
+                .await;
+            }
+            (RequestKind::SendSticker, ActorReply::Sent(message)) => {
+                self.state.upsert_message(message.clone());
+                self.persist_message(&message).await;
+                self.emit(Event::MessageUpserted { message }).await;
             }
             (RequestKind::LoadMessage, ActorReply::Message(None)) => {
                 self.emit_error(
@@ -683,6 +718,26 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             }
             RequestKind::LoadNewsFeed | RequestKind::ReadNewsFeed => {
                 self.emit(Event::NewsFeedFailed { request_id, error }).await;
+            }
+            RequestKind::TranslateMessages => {
+                if let Some(peer_id) = self.translation_peers.remove(&request_id) {
+                    self.emit(Event::MessageTranslationFailed {
+                        request_id,
+                        peer_id,
+                        error,
+                    })
+                    .await;
+                } else {
+                    self.emit_error(Some(request_id), error).await;
+                }
+            }
+            RequestKind::LoadInstantView => {
+                self.emit(Event::InstantViewFailed { request_id, error })
+                    .await;
+            }
+            RequestKind::LoadStickerSets => {
+                self.emit(Event::StickerCatalogFailed { request_id, error })
+                    .await;
             }
             // Thumbnails are best-effort decoration; failures must not surface as user errors.
             RequestKind::DownloadThumbnail => {}

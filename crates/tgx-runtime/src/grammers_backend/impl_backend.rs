@@ -725,42 +725,17 @@ impl RuntimeBackend for GrammersBackend {
 
     fn send_typing(&self, peer_id: PeerId) -> BoxFuture<Result<(), ApiError>> {
         let backend = self.clone();
-        Box::pin(async move {
-            let client = backend.client().await?;
-            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
-            client
-                .action(peer_ref)
-                .oneshot(grammers_client::tl::types::SendMessageTypingAction {})
-                .await
-                .map_err(invocation_error)?;
-            Ok(())
-        })
+        Box::pin(async move { backend.send_typing_impl(peer_id).await })
     }
 
     fn load_folders(&self) -> BoxFuture<Result<Vec<Folder>, ApiError>> {
         let backend = self.clone();
-        Box::pin(async move {
-            let client = backend.client().await?;
-            tgx_core::api::raw_tl::get_folders(&client, REQUEST_TIMEOUT)
-                .await
-                .map_err(anyhow_error)
-        })
+        Box::pin(async move { backend.load_folders_impl().await })
     }
 
     fn search_global(&self, query: String) -> BoxFuture<Result<Vec<Message>, ApiError>> {
         let backend = self.clone();
-        Box::pin(async move {
-            let client = backend.client().await?;
-            let mut iter = client.search_all_messages().query(&query);
-            let mut messages = Vec::new();
-            while let Some(message) = iter.next().await.map_err(invocation_error)? {
-                messages.push(convert_message(&message));
-                if messages.len() >= 50 {
-                    break;
-                }
-            }
-            Ok(messages)
-        })
+        Box::pin(async move { backend.search_global_impl(query).await })
     }
 
     fn search_in_chat(
@@ -769,48 +744,12 @@ impl RuntimeBackend for GrammersBackend {
         query: String,
     ) -> BoxFuture<Result<Vec<Message>, ApiError>> {
         let backend = self.clone();
-        Box::pin(async move {
-            let client = backend.client().await?;
-            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
-            let mut iter = client.search_messages(peer_ref).query(&query);
-            let mut messages = Vec::new();
-            while let Some(message) = iter.next().await.map_err(invocation_error)? {
-                messages.push(convert_message(&message));
-                if messages.len() >= 50 {
-                    break;
-                }
-            }
-            Ok(messages)
-        })
+        Box::pin(async move { backend.search_in_chat_impl(peer_id, query).await })
     }
 
     fn load_self(&self) -> BoxFuture<Result<Peer, ApiError>> {
         let backend = self.clone();
-        Box::pin(async move {
-            let client = backend.client().await?;
-            let me = client.get_me().await.map_err(invocation_error)?;
-            let mut peer = convert_user(&me);
-            let avatar_dir = avatar_cache_dir();
-            let photo_id = user_photo_id(&me);
-            if let Some(cached) = cached_avatar_path(&avatar_dir, peer.id, photo_id) {
-                peer.avatar_ref = Some(cached);
-            } else if let Some(pid) = photo_id {
-                let target = avatar_file_path(&avatar_dir, peer.id, pid);
-                let grammers_peer = GrammersPeer::User(me);
-                if let Some(chat_photo) = grammers_peer.photo(false).await {
-                    spawn_avatar_downloads(
-                        client,
-                        backend.inner.updates_tx.clone(),
-                        vec![AvatarDownloadJob {
-                            peer: peer.clone(),
-                            photo: chat_photo,
-                            target,
-                        }],
-                    );
-                }
-            }
-            Ok(peer)
-        })
+        Box::pin(async move { backend.load_self_impl().await })
     }
 
     fn update_profile(
@@ -821,50 +760,20 @@ impl RuntimeBackend for GrammersBackend {
     ) -> BoxFuture<Result<(), ApiError>> {
         let backend = self.clone();
         Box::pin(async move {
-            let client = backend.client().await?;
-            tgx_core::api::raw_tl::update_profile(
-                &client,
-                first_name,
-                last_name,
-                bio,
-                REQUEST_TIMEOUT,
-            )
-            .await
-            .map_err(anyhow_error)
+            backend
+                .update_profile_impl(first_name, last_name, bio)
+                .await
         })
     }
 
     fn load_sessions(&self) -> BoxFuture<Result<Vec<SessionInfo>, ApiError>> {
         let backend = self.clone();
-        Box::pin(async move {
-            let client = backend.client().await?;
-            let sessions = tgx_core::api::raw_tl::get_sessions(&client, REQUEST_TIMEOUT)
-                .await
-                .map_err(anyhow_error)?;
-            Ok(sessions
-                .into_iter()
-                .map(|session| SessionInfo {
-                    id: session.id(),
-                    current: session.current,
-                    device: session.device_model,
-                    platform: session.platform,
-                })
-                .collect())
-        })
+        Box::pin(async move { backend.load_sessions_impl().await })
     }
 
     fn terminate_session(&self, session_id: String) -> BoxFuture<Result<(), ApiError>> {
         let backend = self.clone();
-        Box::pin(async move {
-            let hash = session_id
-                .parse::<i64>()
-                .map_err(|_| ApiError::NotFound("session not found".to_string()))?;
-            let client = backend.client().await?;
-            tgx_core::api::raw_tl::reset_authorization(&client, hash, REQUEST_TIMEOUT)
-                .await
-                .map_err(anyhow_error)?;
-            Ok(())
-        })
+        Box::pin(async move { backend.terminate_session_impl(session_id).await })
     }
 
     fn load_bot_commands(
@@ -960,18 +869,50 @@ impl RuntimeBackend for GrammersBackend {
     ) -> BoxFuture<Result<tgx_core::api::raw_tl_stream::StreamChunk, ApiError>> {
         let backend = self.clone();
         Box::pin(async move {
-            let client = backend.client().await?;
-            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
-            tgx_core::api::raw_tl_stream::fetch_media_chunk(
-                &client,
-                peer_ref,
-                message_id,
-                offset,
-                limit as usize,
-                REQUEST_TIMEOUT,
-            )
-            .await
-            .map_err(anyhow_error)
+            backend
+                .stream_media_chunk_impl(peer_id, message_id, offset, limit)
+                .await
+        })
+    }
+
+    fn translate_messages(
+        &self,
+        peer_id: PeerId,
+        message_ids: Vec<MessageId>,
+        to_lang: String,
+    ) -> BoxFuture<Result<Vec<tgx_core::model::TranslatedMessage>, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            backend
+                .fetch_translations(peer_id, message_ids, to_lang)
+                .await
+        })
+    }
+
+    fn load_instant_view(
+        &self,
+        url: String,
+    ) -> BoxFuture<Result<tgx_core::model::InstantViewPage, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move { backend.fetch_instant_view(url).await })
+    }
+
+    fn load_sticker_catalog(&self) -> BoxFuture<Result<tgx_core::model::StickerCatalog, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move { backend.fetch_sticker_catalog().await })
+    }
+
+    fn send_sticker(
+        &self,
+        peer_id: PeerId,
+        sticker_id: i64,
+        reply_to: Option<MessageId>,
+    ) -> BoxFuture<Result<Message, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            backend
+                .send_sticker_message(peer_id, sticker_id, reply_to)
+                .await
         })
     }
 }

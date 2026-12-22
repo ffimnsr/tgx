@@ -75,6 +75,7 @@ pub fn message_context_menu_overlay<'a>(
     let msg_id = menu.message_id;
     let primary = style::color(palette.colors.text_primary);
     let secondary = style::color(palette.colors.text_secondary);
+    let accent = style::color(palette.colors.accent);
     let danger = style::color(palette.colors.status_error);
 
     let preview = app
@@ -133,6 +134,47 @@ pub fn message_context_menu_overlay<'a>(
                 .width(Fill),
             )
             .on_press(Message::OpenSelectText(msg_id))
+            .padding(Padding::from([8.0, 12.0]))
+            .width(Fill)
+            .style(move |_, status| style::list_item_button(&palette, false, status)),
+        );
+        items = items.push(
+            button(
+                row![
+                    icon(Icon::Globe, 15.0, secondary),
+                    text("Translate message").size(13).color(primary),
+                    space().width(Fill),
+                ]
+                .spacing(10.0)
+                .align_y(Alignment::Center)
+                .width(Fill),
+            )
+            .on_press(Message::TranslateSelected(msg_id))
+            .padding(Padding::from([8.0, 12.0]))
+            .width(Fill)
+            .style(move |_, status| style::list_item_button(&palette, false, status)),
+        );
+    }
+
+    if app
+        .main
+        .chat_pane
+        .message(msg_id)
+        .and_then(tgx_desktop::tools::message_url)
+        .is_some()
+    {
+        items = items.push(
+            button(
+                row![
+                    icon(Icon::Globe, 15.0, accent),
+                    text("Open Instant View").size(13).color(primary),
+                    space().width(Fill),
+                ]
+                .spacing(10.0)
+                .align_y(Alignment::Center)
+                .width(Fill),
+            )
+            .on_press(Message::OpenInstantView(msg_id))
             .padding(Padding::from([8.0, 12.0]))
             .width(Fill)
             .style(move |_, status| style::list_item_button(&palette, false, status)),

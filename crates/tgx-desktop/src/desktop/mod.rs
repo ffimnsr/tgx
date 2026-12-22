@@ -21,6 +21,7 @@ mod views_rail;
 mod views_rich_text;
 mod views_scheduled;
 mod views_settings;
+mod views_tools;
 
 pub use message::Message;
 
@@ -186,6 +187,18 @@ impl Desktop {
             _ => Message::Noop,
         });
         let keys = iced::keyboard::listen().map(|event| match event {
+            KeyEvent::KeyPressed {
+                key: Key::Named(Named::Tab),
+                ..
+            } => Message::AutocompleteAccept,
+            KeyEvent::KeyPressed {
+                key: Key::Named(Named::ArrowDown),
+                ..
+            } => Message::AutocompleteNext,
+            KeyEvent::KeyPressed {
+                key: Key::Named(Named::ArrowUp),
+                ..
+            } => Message::AutocompletePrev,
             KeyEvent::KeyPressed {
                 key: Key::Named(Named::Escape),
                 ..

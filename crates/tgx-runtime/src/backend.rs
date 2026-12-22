@@ -3,8 +3,9 @@ use std::pin::Pin;
 
 use tgx_core::api::{ApiError, HistoryDirection};
 use tgx_core::model::{
-    AccountId, BotCallbackAnswer, BotCommand, Dialog, Folder, FolderId, InlineBotResults, Message,
-    MessageEntity, MessageId, NewsFeedPage, NewsFeedType, NewsPosition, Peer, PeerId, ReplyMarkup,
+    AccountId, BotCallbackAnswer, BotCommand, Dialog, Folder, FolderId, InlineBotResults,
+    InstantViewPage, Message, MessageEntity, MessageId, NewsFeedPage, NewsFeedType, NewsPosition,
+    Peer, PeerId, ReplyMarkup, StickerCatalog, TranslatedMessage,
 };
 use tokio::sync::mpsc;
 
@@ -270,6 +271,21 @@ pub trait RuntimeBackend: Clone + Send + Sync + 'static {
     ) -> BoxFuture<Result<(), ApiError>>;
     fn load_sessions(&self) -> BoxFuture<Result<Vec<SessionInfo>, ApiError>>;
     fn terminate_session(&self, session_id: String) -> BoxFuture<Result<(), ApiError>>;
+
+    fn translate_messages(
+        &self,
+        peer_id: PeerId,
+        message_ids: Vec<MessageId>,
+        to_lang: String,
+    ) -> BoxFuture<Result<Vec<TranslatedMessage>, ApiError>>;
+    fn load_instant_view(&self, url: String) -> BoxFuture<Result<InstantViewPage, ApiError>>;
+    fn load_sticker_catalog(&self) -> BoxFuture<Result<StickerCatalog, ApiError>>;
+    fn send_sticker(
+        &self,
+        peer_id: PeerId,
+        sticker_id: i64,
+        reply_to: Option<MessageId>,
+    ) -> BoxFuture<Result<Message, ApiError>>;
 
     fn load_bot_commands(&self, peer_id: PeerId) -> BoxFuture<Result<Vec<BotCommand>, ApiError>>;
     fn query_inline_bot(

@@ -49,6 +49,7 @@ struct GrammersInner {
     updates_rx: tokio::sync::Mutex<Option<mpsc::Receiver<UpdateEnvelope>>>,
     updates_tx: mpsc::Sender<UpdateEnvelope>,
     peer_cache: Mutex<HashMap<i64, PeerRef>>,
+    sticker_docs: Mutex<HashMap<i64, grammers_client::tl::types::Document>>,
 }
 
 /// Live grammers-backed implementation of [`RuntimeBackend`].
@@ -79,6 +80,7 @@ impl GrammersBackend {
                 updates_rx: tokio::sync::Mutex::new(Some(updates_rx)),
                 updates_tx,
                 peer_cache: Mutex::new(HashMap::new()),
+                sticker_docs: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -218,9 +220,11 @@ impl GrammersBackend {
     }
 }
 
+mod account_ops;
 mod impl_backend;
 mod news;
 mod thumbnails;
+mod tools;
 
 pub(super) fn invocation_error(error: impl std::fmt::Display) -> ApiError {
     ApiError::from(CoreError::from_message(error.to_string()))

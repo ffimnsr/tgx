@@ -24,6 +24,7 @@ use crate::news::NewsState;
 use crate::overlay::{OverlayFocus, OverlayKind, OverlayStack};
 use crate::search::MessageSearchState;
 use crate::shortcuts::{Shortcut, ShortcutMap};
+use crate::tools::ToolsState;
 use crate::view_state::{MainPane, MainScreenStates, PaneStatus};
 
 pub const HISTORY_PAGE_LIMIT: u32 = 50;
@@ -101,6 +102,7 @@ pub struct MainState {
     pub chat_list: ChatListState,
     pub chat_pane: ChatPaneState,
     pub news: NewsState,
+    pub tools: ToolsState,
     pub message_search: MessageSearchState,
     pub pending_search_jump: Option<(PeerId, MessageId)>,
     pub header: ChatHeaderState,
@@ -134,6 +136,7 @@ impl MainState {
             chat_list: ChatListState::new(),
             chat_pane: ChatPaneState::default(),
             news: NewsState::default(),
+            tools: ToolsState::default(),
             message_search: MessageSearchState::new(),
             pending_search_jump: None,
             header: ChatHeaderState::default(),
@@ -221,6 +224,8 @@ impl MainState {
         }
         self.header.load(peer_id, peer.as_ref(), dialog.as_ref());
         self.composer.select_peer(peer_id);
+        self.tools.autocomplete.clear();
+        self.tools.close_picker();
         self.focus = MainFocus::Composer;
         if self.layout.mode == LayoutMode::Narrow {
             self.narrow_stack.retain(|pane| *pane != NarrowPane::Chat);
@@ -428,6 +433,13 @@ impl MainState {
         self.header.apply_event(event);
         self.composer.apply_upload_event(event);
         self.bots.apply_event(event);
+        self.tools.apply_event(event);
+        if matches!(
+            event,
+            Event::BotCommandsLoaded { .. } | Event::DialogsLoaded { .. }
+        ) {
+            self.refresh_autocomplete();
+        }
         if let Event::SearchResults {
             request_id,
             query,

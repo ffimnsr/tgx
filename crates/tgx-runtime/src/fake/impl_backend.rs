@@ -790,6 +790,68 @@ impl RuntimeBackend for FakeBackend {
         })
     }
 
+    fn translate_messages(
+        &self,
+        peer_id: PeerId,
+        message_ids: Vec<MessageId>,
+        to_lang: String,
+    ) -> BoxFuture<Result<Vec<TranslatedMessage>, ApiError>> {
+        let state = Arc::clone(&self.state);
+        Box::pin(async move {
+            let mut guard = state
+                .lock()
+                .map_err(|_| ApiError::Internal("fake lock".into()))?;
+            guard.calls.push(FakeCall::TranslateMessages {
+                peer_id,
+                message_ids,
+                to_lang,
+            });
+            pop(&mut guard.translation_results, "TranslateMessages")
+        })
+    }
+
+    fn load_instant_view(&self, url: String) -> BoxFuture<Result<InstantViewPage, ApiError>> {
+        let state = Arc::clone(&self.state);
+        Box::pin(async move {
+            let mut guard = state
+                .lock()
+                .map_err(|_| ApiError::Internal("fake lock".into()))?;
+            guard.calls.push(FakeCall::LoadInstantView { url });
+            pop(&mut guard.instant_view_results, "LoadInstantView")
+        })
+    }
+
+    fn load_sticker_catalog(&self) -> BoxFuture<Result<StickerCatalog, ApiError>> {
+        let state = Arc::clone(&self.state);
+        Box::pin(async move {
+            let mut guard = state
+                .lock()
+                .map_err(|_| ApiError::Internal("fake lock".into()))?;
+            guard.calls.push(FakeCall::LoadStickerSets);
+            pop(&mut guard.sticker_catalog_results, "LoadStickerSets")
+        })
+    }
+
+    fn send_sticker(
+        &self,
+        peer_id: PeerId,
+        sticker_id: i64,
+        reply_to: Option<MessageId>,
+    ) -> BoxFuture<Result<Message, ApiError>> {
+        let state = Arc::clone(&self.state);
+        Box::pin(async move {
+            let mut guard = state
+                .lock()
+                .map_err(|_| ApiError::Internal("fake lock".into()))?;
+            guard.calls.push(FakeCall::SendSticker {
+                peer_id,
+                sticker_id,
+                reply_to,
+            });
+            pop(&mut guard.sticker_send_results, "SendSticker")
+        })
+    }
+
     fn load_bot_commands(&self, peer_id: PeerId) -> BoxFuture<Result<Vec<BotCommand>, ApiError>> {
         let state = Arc::clone(&self.state);
         Box::pin(async move {

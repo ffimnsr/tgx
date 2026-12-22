@@ -132,6 +132,10 @@ pub fn main_view<'a>(
         layers.push(del_modal);
     }
 
+    if let Some(instant_view) = super::views_tools::instant_view_modal(app, palette) {
+        layers.push(instant_view);
+    }
+
     if let Some(toasts) = views_overlays::toast_overlay(app, palette) {
         layers.push(toasts);
     }

@@ -8,6 +8,7 @@ use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::menu::SettingsSection;
 use tgx_desktop::message_list::MessageContextAction;
 use tgx_desktop::theme::{SystemTheme, ThemeMode};
+use tgx_desktop::tools::PickerTab;
 
 use super::{InfoTab, SharedApp};
 use tgx_runtime::RuntimeHandle;
@@ -86,6 +87,23 @@ pub enum Message {
     CloseMessageContextMenu,
     RunMessageContextAction(MessageId, MessageContextAction),
     OpenSelectText(MessageId),
+    TranslateSelected(MessageId),
+    ToggleTranslation(MessageId),
+    OpenInstantView(MessageId),
+    CloseInstantView,
+    RetryInstantView,
+    ToggleEmojiPicker,
+    PickerTab(PickerTab),
+    PickerQuery(String),
+    PickerCategory(usize),
+    PickerSelectSet(i64),
+    PickerLoadStickers,
+    InsertEmoji(String),
+    SendSticker(i64),
+    AutocompleteNext,
+    AutocompletePrev,
+    AutocompleteAccept,
+    SelectAutocomplete(usize),
     SelectTextEditorAction(iced::widget::text_editor::Action),
     CopySelectedTextModal,
     CopyAllTextModal,

@@ -16,6 +16,7 @@ pub mod chat_list;
 pub mod composer;
 pub mod crypto;
 pub mod deep_links;
+pub mod emoji;
 pub mod error_boundary;
 pub mod fonts;
 pub mod i18n;
@@ -42,6 +43,7 @@ pub mod settings_shell;
 pub mod shortcuts;
 pub mod theme;
 pub mod toast;
+pub mod tools;
 pub mod validation;
 pub mod view_state;
 pub mod widgets;
@@ -102,6 +104,10 @@ pub use search::{
 };
 pub use shortcuts::{Key, KeyChord, SendBehavior, Shortcut, ShortcutMap};
 pub use theme::{ResolvedTheme, SystemTheme, ThemeMode, ThemePalette, ThemeState};
+pub use tools::{
+    AutocompleteItem, AutocompleteKind, AutocompleteState, InstantViewState, PickerState,
+    PickerTab, ToolsState, TranslationEntry, TranslationStatus,
+};
 pub use validation::{
     code_is_complete, countries, default_country, find_country, find_country_by_dial_code,
     normalize_phone, sanitize_code_input, validate_api_credentials, validate_code,

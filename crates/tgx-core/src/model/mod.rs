@@ -7,6 +7,7 @@ pub mod media;
 pub mod message;
 pub mod news;
 pub mod peer;
+pub mod tools;
 
 pub use account::AccountInfo;
 pub use bots::{
@@ -19,6 +20,10 @@ pub use media::{Media, MediaKind};
 pub use message::{Message, MessageEntity, SendState};
 pub use news::{NewsFeedPage, NewsFeedType, NewsPosition, NewsPost};
 pub use peer::{Peer, PeerKind};
+pub use tools::{
+    InstantViewArticle, InstantViewBlock, InstantViewPage, Sticker, StickerCatalog, StickerSet,
+    StickerSetKind, TranslatedMessage,
+};
 
 #[cfg(test)]
 mod tests {

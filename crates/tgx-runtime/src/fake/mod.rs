@@ -8,8 +8,9 @@ use tokio::sync::mpsc;
 
 use tgx_core::api::{ApiError, HistoryDirection};
 use tgx_core::model::{
-    AccountId, BotCallbackAnswer, BotCommand, Folder, FolderId, InlineBotResults, Message,
-    MessageEntity, MessageId, NewsFeedPage, NewsFeedType, NewsPosition, Peer, PeerId,
+    AccountId, BotCallbackAnswer, BotCommand, Folder, FolderId, InlineBotResults, InstantViewPage,
+    Message, MessageEntity, MessageId, NewsFeedPage, NewsFeedType, NewsPosition, Peer, PeerId,
+    StickerCatalog, TranslatedMessage,
 };
 use tgx_core::session::{SessionLock, SessionOptions};
 
@@ -56,6 +57,20 @@ pub enum FakeCall {
     },
     ReadNewsFeed {
         position: NewsPosition,
+    },
+    TranslateMessages {
+        peer_id: PeerId,
+        message_ids: Vec<MessageId>,
+        to_lang: String,
+    },
+    LoadInstantView {
+        url: String,
+    },
+    LoadStickerSets,
+    SendSticker {
+        peer_id: PeerId,
+        sticker_id: i64,
+        reply_to: Option<MessageId>,
     },
     SendText {
         peer_id: PeerId,
@@ -182,6 +197,10 @@ struct FakeState {
     mark_read_results: VecDeque<Result<(), ApiError>>,
     news_feed_results: VecDeque<Result<NewsFeedPage, ApiError>>,
     news_read_results: VecDeque<Result<(), ApiError>>,
+    translation_results: VecDeque<Result<Vec<TranslatedMessage>, ApiError>>,
+    instant_view_results: VecDeque<Result<InstantViewPage, ApiError>>,
+    sticker_catalog_results: VecDeque<Result<StickerCatalog, ApiError>>,
+    sticker_send_results: VecDeque<Result<Message, ApiError>>,
     send_results: VecDeque<Result<Message, ApiError>>,
     scheduled_results: VecDeque<Result<Vec<Message>, ApiError>>,
     scheduled_action_results: VecDeque<Result<(), ApiError>>,
@@ -245,6 +264,10 @@ impl FakeBackend {
             mark_read_results: VecDeque::new(),
             news_feed_results: VecDeque::new(),
             news_read_results: VecDeque::new(),
+            translation_results: VecDeque::new(),
+            instant_view_results: VecDeque::new(),
+            sticker_catalog_results: VecDeque::new(),
+            sticker_send_results: VecDeque::new(),
             send_results: VecDeque::new(),
             scheduled_results: VecDeque::new(),
             scheduled_action_results: VecDeque::new(),
@@ -437,6 +460,30 @@ impl FakeBackend {
     pub fn push_news_read(&self, result: Result<(), ApiError>) {
         lock_push(&self.state, |state| {
             state.news_read_results.push_back(result)
+        });
+    }
+
+    pub fn push_translation(&self, result: Result<Vec<TranslatedMessage>, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.translation_results.push_back(result)
+        });
+    }
+
+    pub fn push_instant_view(&self, result: Result<InstantViewPage, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.instant_view_results.push_back(result)
+        });
+    }
+
+    pub fn push_sticker_catalog(&self, result: Result<StickerCatalog, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.sticker_catalog_results.push_back(result)
+        });
+    }
+
+    pub fn push_sticker_send(&self, result: Result<Message, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.sticker_send_results.push_back(result)
         });
     }
 
