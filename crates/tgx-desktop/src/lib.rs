@@ -26,6 +26,7 @@ pub mod media;
 pub mod media_shell;
 pub mod menu;
 pub mod message_list;
+pub mod news;
 pub mod notifications;
 pub mod overlay;
 pub mod passcode;
@@ -85,6 +86,7 @@ pub use message_list::{
     MessageListItem, MessageListPerfFixture, MessageListState, ReadScheduler, SelectionState,
     VirtualList,
 };
+pub use news::{NewsPaneState, NewsPostEntry, NewsState};
 pub use overlay::{OverlayEntry, OverlayFocus, OverlayKind, OverlayStack};
 pub use passcode::{
     PasscodeError, PasscodeRecord, PasscodeState, UnlockOutcome, DEFAULT_IDLE_SECONDS,

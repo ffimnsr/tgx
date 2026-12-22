@@ -156,6 +156,13 @@ pub fn drawer_overlay<'a>(
 
     menu_items = menu_items
         .push(drawer_row(
+            Icon::Globe,
+            app.label(MessageKey::MainMenuNews),
+            Message::OpenNews,
+            palette,
+            None,
+        ))
+        .push(drawer_row(
             Icon::User,
             app.label(MessageKey::MainMenuProfile),
             Message::OpenSettings(SettingsSection::Account),

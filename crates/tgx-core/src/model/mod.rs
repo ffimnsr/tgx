@@ -5,6 +5,7 @@ pub mod folder;
 pub mod ids;
 pub mod media;
 pub mod message;
+pub mod news;
 pub mod peer;
 
 pub use account::AccountInfo;
@@ -16,6 +17,7 @@ pub use folder::{Folder, FolderRule};
 pub use ids::{AccountId, FolderId, LocalMessageId, MediaId, MessageId, PeerId, RequestId};
 pub use media::{Media, MediaKind};
 pub use message::{Message, MessageEntity, SendState};
+pub use news::{NewsFeedPage, NewsFeedType, NewsPosition, NewsPost};
 pub use peer::{Peer, PeerKind};
 
 #[cfg(test)]

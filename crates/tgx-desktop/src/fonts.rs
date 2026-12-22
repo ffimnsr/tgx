@@ -136,6 +136,45 @@ pub fn preferred_family_name() -> Option<&'static str> {
     *FAMILY.get_or_init(|| pick_family(&preferred_candidates(), |path| path.is_file()))
 }
 
+/// Families whose bitmap color glyph tables cannot be rasterized by the
+/// current text renderer. Leaving them first in fallback order makes emoji
+/// render as blank glyphs.
+const UNSUPPORTED_EMOJI_FAMILIES: &[&str] = &["Noto Color Emoji"];
+
+/// Drop unsupported bitmap emoji faces from the global font database before
+/// first shaping so cosmic-text falls through to monochrome/vector emoji fonts.
+pub fn prepare_font_system() {
+    let mut guard = iced::advanced::graphics::text::font_system()
+        .write()
+        .expect("write font system");
+    let db = guard.raw().db_mut();
+    let has_supported_emoji = db.faces().any(|face| {
+        face.families.iter().any(|(name, _)| {
+            name.to_ascii_lowercase().contains("emoji")
+                && !UNSUPPORTED_EMOJI_FAMILIES
+                    .iter()
+                    .any(|family| name == family)
+        })
+    });
+    if !has_supported_emoji {
+        return;
+    }
+    let face_ids: Vec<_> = db
+        .faces()
+        .filter(|face| {
+            face.families.iter().any(|(name, _)| {
+                UNSUPPORTED_EMOJI_FAMILIES
+                    .iter()
+                    .any(|family| name == family)
+            })
+        })
+        .map(|face| face.id)
+        .collect();
+    for face_id in face_ids {
+        db.remove_face(face_id);
+    }
+}
+
 /// Preferred UI family, falling back to generic sans-serif.
 pub fn preferred_family() -> Family {
     match preferred_family_name() {

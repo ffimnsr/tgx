@@ -12,8 +12,8 @@ use tgx_desktop::App;
 use super::style;
 use super::view::error_text;
 use super::{
-    views_chat, views_chat_list, views_context_menu, views_drawer, views_info, views_overlays,
-    views_player, views_rail, views_settings, Desktop, Message,
+    views_chat, views_chat_list, views_context_menu, views_drawer, views_info, views_news,
+    views_overlays, views_player, views_rail, views_settings, Desktop, Message,
 };
 
 pub fn main_view<'a>(
@@ -23,38 +23,42 @@ pub fn main_view<'a>(
 ) -> Element<'a, Message> {
     let palette = *palette;
     let panes = app.main.visible_panes();
+    let main_content: Element<'_, Message> = if app.main.news.open {
+        views_news::news_view(state, app, palette)
+    } else {
+        let mut body = Row::new().spacing(0.0).height(Fill).width(Fill);
 
-    let mut body = Row::new().spacing(0.0).height(Fill).width(Fill);
-
-    if panes.folder_rail {
-        body = body.push(views_rail::folder_rail(app, palette));
-        body = body.push(style::divider_v(palette));
-    }
-
-    if panes.chat_list {
-        body = body.push(views_chat_list::chat_list_pane(app, palette));
-        if app.main.layout.split_view {
+        if panes.folder_rail {
+            body = body.push(views_rail::folder_rail(app, palette));
             body = body.push(style::divider_v(palette));
         }
-    }
 
-    if app.main.layout.split_view || panes.chat_pane {
-        body = body.push(views_chat::chat_pane(state, app, palette));
-    }
-
-    let info_docked = panes.info_panel
-        && matches!(
-            app.main.layout.info_panel,
-            InfoPanelPlacement::Side | InfoPanelPlacement::NarrowPane
-        );
-    if info_docked {
-        if app.main.layout.info_panel == InfoPanelPlacement::Side {
-            body = body.push(style::divider_v(palette));
+        if panes.chat_list {
+            body = body.push(views_chat_list::chat_list_pane(app, palette));
+            if app.main.layout.split_view {
+                body = body.push(style::divider_v(palette));
+            }
         }
-        body = body.push(views_info::info_panel(state, app, palette));
-    }
 
-    let mut shell = Column::new().width(Fill).height(Fill).push(body);
+        if app.main.layout.split_view || panes.chat_pane {
+            body = body.push(views_chat::chat_pane(state, app, palette));
+        }
+
+        let info_docked = panes.info_panel
+            && matches!(
+                app.main.layout.info_panel,
+                InfoPanelPlacement::Side | InfoPanelPlacement::NarrowPane
+            );
+        if info_docked {
+            if app.main.layout.info_panel == InfoPanelPlacement::Side {
+                body = body.push(style::divider_v(palette));
+            }
+            body = body.push(views_info::info_panel(state, app, palette));
+        }
+        body.into()
+    };
+
+    let mut shell = Column::new().width(Fill).height(Fill).push(main_content);
     if let Some(status) = state.status_error() {
         shell = shell.push(
             container(

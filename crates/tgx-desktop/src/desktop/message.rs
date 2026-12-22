@@ -1,7 +1,7 @@
 //! Top-level iced UI message enum for the desktop shell.
 
 use tgx_core::api::{ApiError, RequestId};
-use tgx_core::model::{AccountId, FolderId, MessageId, PeerId};
+use tgx_core::model::{AccountId, FolderId, MessageId, NewsFeedType, PeerId};
 
 use tgx_desktop::composer::formatting::{FormatStyle, SchedulePreset};
 use tgx_desktop::i18n::MessageKey;
@@ -53,6 +53,13 @@ pub enum Message {
     ToggleNightMode,
     SelectAccount(AccountId),
     ChooseFolder(Option<FolderId>),
+    OpenNews,
+    CloseNews,
+    NewsTab(NewsFeedType),
+    NewsReload,
+    NewsLoadMore,
+    NewsSearchInput(String),
+    NewsSearchSubmit,
     ChatSearch(String),
     ClearChatSearch,
     RefreshChats,

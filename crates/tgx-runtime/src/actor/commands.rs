@@ -108,6 +108,30 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     Ok(ActorReply::Dialogs(page))
                 });
             }
+            Command::LoadNewsFeed {
+                feed_type,
+                offset,
+                query,
+                refresh,
+            } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LoadNewsFeed, async move {
+                    let page = backend
+                        .load_news_feed(feed_type, offset, query, refresh, 30)
+                        .await?;
+                    Ok(ActorReply::NewsFeed(page))
+                });
+            }
+            Command::ReadNewsFeed { position } => {
+                let backend = self.backend.clone();
+                let requested = position.clone();
+                self.spawn_request(request_id, RequestKind::ReadNewsFeed, async move {
+                    backend.read_news_feed(position).await?;
+                    Ok(ActorReply::NewsRead {
+                        position: requested,
+                    })
+                });
+            }
             Command::RefreshDialogs => {
                 let folder_id = self.state.active_folder;
                 let backend = self.backend.clone();

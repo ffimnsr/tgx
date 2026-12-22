@@ -20,6 +20,7 @@ use crate::message_list::{
     ChatHeaderState, HistoryKey, HistoryKeyOutcome, MessageActionOutcome, MessageContextAction,
     MessageListItem, MessageListState,
 };
+use crate::news::NewsState;
 use crate::overlay::{OverlayFocus, OverlayKind, OverlayStack};
 use crate::search::MessageSearchState;
 use crate::shortcuts::{Shortcut, ShortcutMap};
@@ -99,6 +100,7 @@ pub struct MainState {
     pub folder_id: Option<FolderId>,
     pub chat_list: ChatListState,
     pub chat_pane: ChatPaneState,
+    pub news: NewsState,
     pub message_search: MessageSearchState,
     pub pending_search_jump: Option<(PeerId, MessageId)>,
     pub header: ChatHeaderState,
@@ -131,6 +133,7 @@ impl MainState {
             folder_id: None,
             chat_list: ChatListState::new(),
             chat_pane: ChatPaneState::default(),
+            news: NewsState::default(),
             message_search: MessageSearchState::new(),
             pending_search_jump: None,
             header: ChatHeaderState::default(),
@@ -435,6 +438,20 @@ impl MainState {
         }
         let mut commands = self.chat_pane.apply_event(event);
         match event {
+            Event::NewsFeedLoaded { page, .. } => {
+                self.news.apply_page(page);
+                if self.news.open {
+                    if let Some(position) = self.news.read_frontier_command(page) {
+                        commands.push(Command::ReadNewsFeed { position });
+                    }
+                }
+            }
+            Event::NewsReadMarked { position, .. } => {
+                self.news.apply_read_marked(position);
+            }
+            Event::NewsFeedFailed { .. } => {
+                self.news.mark_failed();
+            }
             Event::DialogsLoaded { dialogs, peers, .. } => {
                 self.chat_list.apply_dialogs(dialogs.clone(), peers.clone());
                 if let Some(peer_id) = self.chat_pane.peer_id {

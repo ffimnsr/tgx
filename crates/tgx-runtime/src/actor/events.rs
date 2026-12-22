@@ -229,6 +229,16 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 }
                 self.emit(Event::MessageUpserted { message }).await;
             }
+            (RequestKind::LoadNewsFeed, ActorReply::NewsFeed(page)) => {
+                self.emit(Event::NewsFeedLoaded { request_id, page }).await;
+            }
+            (RequestKind::ReadNewsFeed, ActorReply::NewsRead { position }) => {
+                self.emit(Event::NewsReadMarked {
+                    request_id,
+                    position,
+                })
+                .await;
+            }
             (RequestKind::LoadMessage, ActorReply::Message(None)) => {
                 self.emit_error(
                     Some(request_id),
@@ -670,6 +680,9 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     .await;
                 }
                 self.emit_error(Some(request_id), error).await;
+            }
+            RequestKind::LoadNewsFeed | RequestKind::ReadNewsFeed => {
+                self.emit(Event::NewsFeedFailed { request_id, error }).await;
             }
             // Thumbnails are best-effort decoration; failures must not surface as user errors.
             RequestKind::DownloadThumbnail => {}

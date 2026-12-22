@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 use tgx_core::api::{ApiError, HistoryDirection};
 use tgx_core::model::{
     AccountId, BotCallbackAnswer, BotCommand, Folder, FolderId, InlineBotResults, Message,
-    MessageEntity, MessageId, Peer, PeerId,
+    MessageEntity, MessageId, NewsFeedPage, NewsFeedType, NewsPosition, Peer, PeerId,
 };
 use tgx_core::session::{SessionLock, SessionOptions};
 
@@ -46,6 +46,16 @@ pub enum FakeCall {
     MarkRead {
         peer_id: PeerId,
         up_to: MessageId,
+    },
+    LoadNewsFeed {
+        feed_type: NewsFeedType,
+        offset: Option<NewsPosition>,
+        query: Option<String>,
+        refresh: bool,
+        limit: u32,
+    },
+    ReadNewsFeed {
+        position: NewsPosition,
     },
     SendText {
         peer_id: PeerId,
@@ -170,6 +180,8 @@ struct FakeState {
     history_results: VecDeque<Result<HistoryPage, ApiError>>,
     message_results: VecDeque<Result<Option<Message>, ApiError>>,
     mark_read_results: VecDeque<Result<(), ApiError>>,
+    news_feed_results: VecDeque<Result<NewsFeedPage, ApiError>>,
+    news_read_results: VecDeque<Result<(), ApiError>>,
     send_results: VecDeque<Result<Message, ApiError>>,
     scheduled_results: VecDeque<Result<Vec<Message>, ApiError>>,
     scheduled_action_results: VecDeque<Result<(), ApiError>>,
@@ -231,6 +243,8 @@ impl FakeBackend {
             history_results: VecDeque::new(),
             message_results: VecDeque::new(),
             mark_read_results: VecDeque::new(),
+            news_feed_results: VecDeque::new(),
+            news_read_results: VecDeque::new(),
             send_results: VecDeque::new(),
             scheduled_results: VecDeque::new(),
             scheduled_action_results: VecDeque::new(),
@@ -411,6 +425,18 @@ impl FakeBackend {
     pub fn push_scheduled_action(&self, result: Result<(), ApiError>) {
         lock_push(&self.state, |state| {
             state.scheduled_action_results.push_back(result)
+        });
+    }
+
+    pub fn push_news_feed(&self, result: Result<NewsFeedPage, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.news_feed_results.push_back(result)
+        });
+    }
+
+    pub fn push_news_read(&self, result: Result<(), ApiError>) {
+        lock_push(&self.state, |state| {
+            state.news_read_results.push_back(result)
         });
     }
 

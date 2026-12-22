@@ -124,6 +124,54 @@ impl Desktop {
             Message::SelectInfoTab(tab) => {
                 self.info_tab = tab;
             }
+            Message::OpenNews => {
+                app.main.close_menu();
+                app.main.info_panel = None;
+                if let Some(command) = app.main.open_news() {
+                    if app.runtime.is_some() {
+                        return self.dispatch_command(command);
+                    }
+                    app.main.news.mark_failed();
+                }
+            }
+            Message::CloseNews => {
+                app.main.close_news();
+            }
+            Message::NewsTab(tab) => {
+                if let Some(command) = app.main.select_news_tab(tab) {
+                    if app.runtime.is_some() {
+                        return self.dispatch_command(command);
+                    }
+                    app.main.news.mark_failed();
+                }
+            }
+            Message::NewsReload => {
+                if let Some(command) = app.main.reload_news() {
+                    if app.runtime.is_some() {
+                        return self.dispatch_command(command);
+                    }
+                    app.main.news.mark_failed();
+                }
+            }
+            Message::NewsLoadMore => {
+                if let Some(command) = app.main.load_more_news() {
+                    if app.runtime.is_some() {
+                        return self.dispatch_command(command);
+                    }
+                    app.main.news.mark_failed();
+                }
+            }
+            Message::NewsSearchInput(value) => {
+                app.main.news.query = value;
+            }
+            Message::NewsSearchSubmit => {
+                if let Some(command) = app.main.submit_news_search() {
+                    if app.runtime.is_some() {
+                        return self.dispatch_command(command);
+                    }
+                    app.main.news.mark_failed();
+                }
+            }
             Message::ToggleChatSearch => {
                 let open = app.toggle_header_search();
                 if open {
@@ -696,6 +744,8 @@ impl Desktop {
                     }
                 } else if app.main.menu.open {
                     app.main.close_menu();
+                } else if app.main.news.open {
+                    app.main.news.close();
                 } else if app.main.header.search_open {
                     app.main.header.search_open = false;
                     app.cancel_search_and_clear();

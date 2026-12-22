@@ -219,6 +219,7 @@ impl GrammersBackend {
 }
 
 mod impl_backend;
+mod news;
 mod thumbnails;
 
 pub(super) fn invocation_error(error: impl std::fmt::Display) -> ApiError {

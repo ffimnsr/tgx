@@ -14,6 +14,7 @@ mod views_context_menu;
 mod views_drawer;
 mod views_info;
 mod views_main;
+mod views_news;
 mod views_overlays;
 mod views_player;
 mod views_rail;
@@ -286,6 +287,7 @@ impl Desktop {
             Message::RefreshChats => self
                 .run_in_place(|app| iced::futures::executor::block_on(tasks::refresh_chats(app))),
             Message::OpenChat(peer_id) => self.run_in_place(|app| {
+                app.main.news.close();
                 iced::futures::executor::block_on(tasks::open_chat(app, peer_id))
             }),
             Message::LoadOlder => {

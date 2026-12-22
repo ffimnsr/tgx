@@ -420,6 +420,30 @@ impl RuntimeBackend for GrammersBackend {
         })
     }
 
+    fn load_news_feed(
+        &self,
+        feed_type: tgx_core::model::NewsFeedType,
+        offset: Option<tgx_core::model::NewsPosition>,
+        query: Option<String>,
+        refresh: bool,
+        limit: u32,
+    ) -> BoxFuture<Result<tgx_core::model::NewsFeedPage, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            backend
+                .fetch_news_feed(feed_type, offset, query, refresh, limit)
+                .await
+        })
+    }
+
+    fn read_news_feed(
+        &self,
+        position: tgx_core::model::NewsPosition,
+    ) -> BoxFuture<Result<(), ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move { backend.mark_news_read(position).await })
+    }
+
     fn send_text(
         &self,
         peer_id: PeerId,

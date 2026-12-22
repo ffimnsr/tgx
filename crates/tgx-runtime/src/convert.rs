@@ -165,7 +165,9 @@ pub(crate) fn convert_message(message: &grammers_client::message::Message) -> Me
     }
 }
 
-fn convert_entity(entity: &grammers_client::tl::enums::MessageEntity) -> Option<MessageEntity> {
+pub(crate) fn convert_entity(
+    entity: &grammers_client::tl::enums::MessageEntity,
+) -> Option<MessageEntity> {
     use grammers_client::tl::enums::MessageEntity as Entity;
     let (kind, offset, length, url) = match entity {
         Entity::Bold(value) => ("bold", value.offset, value.length, None),
@@ -196,7 +198,7 @@ fn convert_entity(entity: &grammers_client::tl::enums::MessageEntity) -> Option<
     })
 }
 
-fn convert_media(media: &GrammersMedia) -> Option<Media> {
+pub(crate) fn convert_media(media: &GrammersMedia) -> Option<Media> {
     match media {
         GrammersMedia::Photo(photo) => Some(Media {
             id: MediaId(format!("photo:{}", photo.id())),

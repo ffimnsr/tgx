@@ -4,7 +4,7 @@ use std::pin::Pin;
 use tgx_core::api::{ApiError, HistoryDirection};
 use tgx_core::model::{
     AccountId, BotCallbackAnswer, BotCommand, Dialog, Folder, FolderId, InlineBotResults, Message,
-    MessageEntity, MessageId, Peer, PeerId, ReplyMarkup,
+    MessageEntity, MessageId, NewsFeedPage, NewsFeedType, NewsPosition, Peer, PeerId, ReplyMarkup,
 };
 use tokio::sync::mpsc;
 
@@ -167,6 +167,15 @@ pub trait RuntimeBackend: Clone + Send + Sync + 'static {
         peer_id: PeerId,
         up_to_message_id: MessageId,
     ) -> BoxFuture<Result<(), ApiError>>;
+    fn load_news_feed(
+        &self,
+        feed_type: NewsFeedType,
+        offset: Option<NewsPosition>,
+        query: Option<String>,
+        refresh: bool,
+        limit: u32,
+    ) -> BoxFuture<Result<NewsFeedPage, ApiError>>;
+    fn read_news_feed(&self, position: NewsPosition) -> BoxFuture<Result<(), ApiError>>;
 
     fn send_text(
         &self,

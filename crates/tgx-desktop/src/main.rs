@@ -11,6 +11,7 @@ use desktop::Desktop;
 
 fn main() -> iced::Result {
     let _ = dotenvy::dotenv();
+    tgx_desktop::fonts::prepare_font_system();
     let config_path = resolve_config_path().unwrap_or_else(|_| PathBuf::from("config.toml"));
     let window_state = WindowState::load(&config_path.with_file_name("window-state.json"));
     let (min_width, min_height) = Desktop::min_window_size();

@@ -1,4 +1,6 @@
-use crate::model::{AccountId, FolderId, MessageEntity, MessageId, PeerId, RequestId};
+use crate::model::{
+    AccountId, FolderId, MessageEntity, MessageId, NewsFeedType, NewsPosition, PeerId, RequestId,
+};
 use serde::{Deserialize, Serialize};
 
 /// Command paired with its correlation id.
@@ -179,6 +181,17 @@ pub enum Command {
         request_id: RequestId,
     },
 
+    // News
+    LoadNewsFeed {
+        feed_type: NewsFeedType,
+        offset: Option<NewsPosition>,
+        query: Option<String>,
+        refresh: bool,
+    },
+    ReadNewsFeed {
+        position: NewsPosition,
+    },
+
     // Search
     SearchLocal {
         query: String,
@@ -257,6 +270,8 @@ impl Command {
             Self::CancelDownload { .. } => "CancelDownload",
             Self::UploadFile { .. } => "UploadFile",
             Self::CancelUpload { .. } => "CancelUpload",
+            Self::LoadNewsFeed { .. } => "LoadNewsFeed",
+            Self::ReadNewsFeed { .. } => "ReadNewsFeed",
             Self::SearchLocal { .. } => "SearchLocal",
             Self::SearchGlobal { .. } => "SearchGlobal",
             Self::SearchInChat { .. } => "SearchInChat",

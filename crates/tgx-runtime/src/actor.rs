@@ -14,7 +14,7 @@ use tgx_core::api::{
 use tgx_core::client::CancellationToken;
 use tgx_core::model::{
     AccountId, AccountInfo, BotCallbackAnswer, BotCommand, Dialog, Folder, InlineBotResults,
-    LocalMessageId, Message, MessageId, Peer, PeerId, SendState,
+    LocalMessageId, Message, MessageId, NewsFeedPage, NewsPosition, Peer, PeerId, SendState,
 };
 use tgx_core::retry::{flood_wait_seconds, is_invalid_session_error};
 use tgx_store::accounts::AccountRecord;
@@ -98,6 +98,8 @@ enum RequestKind {
     LoadFolders,
     LoadHistory,
     LoadMessage,
+    LoadNewsFeed,
+    ReadNewsFeed,
     SendText,
     SendFormattedText,
     LoadScheduledMessages,
@@ -145,6 +147,10 @@ enum ActorReply {
     History {
         peer_id: PeerId,
         page: HistoryPage,
+    },
+    NewsFeed(NewsFeedPage),
+    NewsRead {
+        position: NewsPosition,
     },
     Message(Option<Message>),
     Sent(Message),

@@ -1,7 +1,8 @@
 use crate::api::ApiError;
 use crate::model::{
     AccountId, AccountInfo, BotCallbackAnswer, BotCommand, Dialog, Folder, InlineBotResults,
-    LocalMessageId, Message, MessageId, Peer, PeerId, ReplyMarkup, RequestId,
+    LocalMessageId, Message, MessageId, NewsFeedPage, NewsPosition, Peer, PeerId, ReplyMarkup,
+    RequestId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -214,6 +215,20 @@ pub enum Event {
         peer_id: PeerId,
         message_id: MessageId,
         path: String,
+    },
+
+    // News
+    NewsFeedLoaded {
+        request_id: RequestId,
+        page: NewsFeedPage,
+    },
+    NewsReadMarked {
+        request_id: RequestId,
+        position: NewsPosition,
+    },
+    NewsFeedFailed {
+        request_id: RequestId,
+        error: ApiError,
     },
 
     // Other

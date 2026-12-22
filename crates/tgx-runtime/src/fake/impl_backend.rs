@@ -352,6 +352,41 @@ impl RuntimeBackend for FakeBackend {
         })
     }
 
+    fn load_news_feed(
+        &self,
+        feed_type: NewsFeedType,
+        offset: Option<NewsPosition>,
+        query: Option<String>,
+        refresh: bool,
+        limit: u32,
+    ) -> BoxFuture<Result<NewsFeedPage, ApiError>> {
+        let state = Arc::clone(&self.state);
+        Box::pin(async move {
+            let mut guard = state
+                .lock()
+                .map_err(|_| ApiError::Internal("fake lock".into()))?;
+            guard.calls.push(FakeCall::LoadNewsFeed {
+                feed_type,
+                offset,
+                query,
+                refresh,
+                limit,
+            });
+            pop(&mut guard.news_feed_results, "LoadNewsFeed")
+        })
+    }
+
+    fn read_news_feed(&self, position: NewsPosition) -> BoxFuture<Result<(), ApiError>> {
+        let state = Arc::clone(&self.state);
+        Box::pin(async move {
+            let mut guard = state
+                .lock()
+                .map_err(|_| ApiError::Internal("fake lock".into()))?;
+            guard.calls.push(FakeCall::ReadNewsFeed { position });
+            pop(&mut guard.news_read_results, "ReadNewsFeed")
+        })
+    }
+
     fn send_text(
         &self,
         peer_id: PeerId,
