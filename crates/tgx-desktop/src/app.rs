@@ -958,7 +958,7 @@ impl App {
                     AuthScreen::Qr => {
                         model.title = MessageKey::QrDeferred;
                         model.labels = vec![MessageKey::QrFallbackPhone, MessageKey::Back];
-                        model.qr_deferred = true;
+                        model.qr_deferred = false;
                     }
                 }
             }

@@ -574,7 +574,7 @@ impl MessageKey {
             Self::ConfigInvalidApiHash => "API hash must be 32 hexadecimal characters.",
             Self::IntroTitle => "Sign in to Telegram",
             Self::IntroPhone => "Continue with phone",
-            Self::IntroQrDeferred => "QR login is not available yet",
+            Self::IntroQrDeferred => "Log in by QR Code",
             Self::IntroLanguage => "Language",
             Self::IntroTheme => "Theme",
             Self::PhoneTitle => "Enter your phone number",
@@ -604,10 +604,8 @@ impl MessageKey {
             }
             Self::SignupFirstName => "First name",
             Self::SignupLastName => "Last name",
-            Self::EmailDeferred => {
-                "Email verification is not needed for existing accounts."
-            }
-            Self::QrDeferred => "QR login is deferred for this release. Use phone login instead.",
+            Self::EmailDeferred => "Verify your email",
+            Self::QrDeferred => "Log in by QR Code",
             Self::QrFallbackPhone => "Use phone login",
             Self::Back => "Back",
             Self::Cancel => "Cancel",
