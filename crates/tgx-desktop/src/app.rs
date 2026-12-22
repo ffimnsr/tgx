@@ -570,6 +570,21 @@ impl App {
         let mut commands = if self.screen == Screen::Main {
             self.main.apply_event(&event)
         } else {
+            // Keep connection state synchronized even if runtime events arrive
+            // while still on Boot/Intro/Auth/Locked screens.
+            match &event {
+                Event::ConnectionChanged { state } => {
+                    self.main.banner.on_connection(*state);
+                    self.main.chat_list.set_connection(*state);
+                }
+                Event::Reconnected { .. } => {
+                    self.main.banner.on_reconnected();
+                    self.main
+                        .chat_list
+                        .set_connection(tgx_core::api::ConnectionState::Connected);
+                }
+                _ => {}
+            }
             Vec::new()
         };
         commands.extend(extra_commands);

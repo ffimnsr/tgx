@@ -121,6 +121,7 @@ pub enum Message {
     ChatSearch(String),
     ClearChatSearch,
     RefreshChats,
+    ReconnectRuntime,
     OpenChat(PeerId),
     ChatListScrolled(f32, f32),
     ToggleInfoPanel,
@@ -901,5 +902,22 @@ mod tests {
         );
         assert_eq!(app.screen, Screen::Intro);
         assert!(app.config.is_some());
+    }
+
+    #[test]
+    fn connection_changed_before_main_screen_is_preserved() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut app = App::new_booting(dir.path().join("missing-config.toml"));
+        app.screen = Screen::Intro;
+        let _ = iced::futures::executor::block_on(app.handle_event(
+            tgx_core::api::Event::ConnectionChanged {
+                state: tgx_core::api::ConnectionState::Connected,
+            },
+        ));
+        assert_eq!(
+            app.main.banner.connection(),
+            tgx_core::api::ConnectionState::Connected
+        );
+        assert_eq!(app.main.banner.message_key(), None);
     }
 }

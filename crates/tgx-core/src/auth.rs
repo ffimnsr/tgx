@@ -23,7 +23,9 @@ pub async fn build_client(
 ) -> Result<AppClient> {
     ensure_parent_dir(session_path)?;
     let session_lock = SessionLock::acquire(session_path, session_options)?;
-    build_client_with_lock(api_id, session_path, session_lock).await
+    build_client_with_lock(api_id, session_path, session_lock)
+        .await
+        .map_err(|(err, _lock)| err)
 }
 
 /// Build a client while the caller transfers ownership of an already-acquired
@@ -32,11 +34,13 @@ async fn build_client_with_lock(
     api_id: i32,
     session_path: &Path,
     session_lock: SessionLock,
-) -> Result<AppClient> {
-    let session = Arc::new(
-        PersistentSession::open(session_path)
-            .with_context(|| format!("Failed to open session at '{}'", session_path.display()))?,
-    );
+) -> std::result::Result<AppClient, (anyhow::Error, SessionLock)> {
+    let session = match PersistentSession::open(session_path)
+        .with_context(|| format!("Failed to open session at '{}'", session_path.display()))
+    {
+        Ok(session) => Arc::new(session),
+        Err(error) => return Err((error, session_lock)),
+    };
 
     let SenderPool {
         runner,
@@ -115,9 +119,17 @@ impl AppClient {
             .take()
             .context("Session lock was already released")?;
 
-        let mut rebuilt = build_client_with_lock(api_id, session_path, session_lock).await?;
-        std::mem::swap(self, &mut rebuilt);
-        Ok(())
+        match build_client_with_lock(api_id, session_path, session_lock).await {
+            Ok(mut rebuilt) => {
+                std::mem::swap(self, &mut rebuilt);
+                Ok(())
+            }
+            Err((error, session_lock)) => {
+                // Restore the lock so future reconnect attempts can retry.
+                self.session_lock = Some(session_lock);
+                Err(error)
+            }
+        }
     }
 }
 

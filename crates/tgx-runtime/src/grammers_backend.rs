@@ -164,7 +164,21 @@ impl GrammersBackend {
                             }
                         }
                     }
-                    Err(_) => {
+                    Err(error) => {
+                        let is_transport_drop = matches!(
+                            error,
+                            grammers_client::InvocationError::Io(_)
+                                | grammers_client::InvocationError::Dropped
+                        );
+                        if !is_transport_drop {
+                            tracing::warn!(
+                                error = %error,
+                                "ignoring non-transport update stream error"
+                            );
+                            tokio::time::sleep(Duration::from_millis(500)).await;
+                            continue;
+                        }
+                        tracing::warn!(error = %error, "update stream disconnected, reconnecting");
                         let _ = tx
                             .send(UpdateEnvelope {
                                 cursor: None,

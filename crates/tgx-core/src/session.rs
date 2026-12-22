@@ -96,6 +96,13 @@ impl SessionLock {
                     lock_path.display()
                 )
             })?;
+        } else if lock_owner_is_dead(&lock_path) {
+            std::fs::remove_file(&lock_path).with_context(|| {
+                format!(
+                    "Failed to remove dead-process session lock file '{}'",
+                    lock_path.display()
+                )
+            })?;
         } else if let Some(age) = lock_age(&lock_path)? {
             if age >= options.stale_lock_timeout {
                 std::fs::remove_file(&lock_path).with_context(|| {
@@ -146,6 +153,22 @@ impl Drop for SessionLock {
 struct LockMetadata {
     pid: u32,
     created_unix: u64,
+}
+
+#[cfg(target_os = "linux")]
+fn lock_owner_is_dead(lock_path: &Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(lock_path) else {
+        return false;
+    };
+    let Ok(meta) = serde_json::from_str::<LockMetadata>(&raw) else {
+        return false;
+    };
+    meta.pid > 0 && !Path::new(&format!("/proc/{}", meta.pid)).exists()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn lock_owner_is_dead(_lock_path: &Path) -> bool {
+    false
 }
 
 fn lock_age(lock_path: &Path) -> Result<Option<Duration>> {
@@ -253,5 +276,20 @@ mod tests {
             },
         )
         .unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_session_lock_recovers_dead_pid_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join("session");
+        let lock_path = session.with_extension("lock");
+        let dead = LockMetadata {
+            pid: u32::MAX,
+            created_unix: unix_timestamp(),
+        };
+        std::fs::write(&lock_path, serde_json::to_vec(&dead).unwrap()).unwrap();
+
+        let _lock = SessionLock::acquire(&session, SessionOptions::default()).unwrap();
     }
 }

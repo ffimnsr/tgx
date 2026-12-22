@@ -445,6 +445,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
     }
 
     pub(super) async fn complete_login(&mut self, request_id: RequestId, account_id: AccountId) {
+        self.config.account_id = account_id.clone();
         self.state.auth_state = AuthState::Authorized;
         self.state.auth_attempt = None;
         self.auth_request = None;

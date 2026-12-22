@@ -49,6 +49,15 @@ impl Desktop {
             Message::ClearChatSearch => {
                 let _ = app.set_search_query(String::new(), Instant::now());
             }
+            Message::ReconnectRuntime => {
+                app.main
+                    .banner
+                    .on_connection(tgx_core::api::ConnectionState::Connecting);
+                app.main
+                    .chat_list
+                    .set_connection(tgx_core::api::ConnectionState::Connecting);
+                return self.dispatch_command(tgx_core::api::Command::Reconnect);
+            }
             Message::ChatListScrolled(offset, viewport) => {
                 app.main.chat_list.set_scroll_offset(offset);
                 app.main.chat_list.set_viewport(viewport);

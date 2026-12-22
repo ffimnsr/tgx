@@ -92,16 +92,34 @@ pub fn chat_list_pane<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
         } else {
             error_text(app, banner_key)
         };
+        let mut banner_row = row![
+            text(banner_text)
+                .size(12)
+                .font(style::font_medium())
+                .color(style::color(palette.colors.text_primary)),
+            space().width(Fill),
+        ]
+        .spacing(8.0)
+        .align_y(Alignment::Center)
+        .width(Fill);
+        if banner_key == MessageKey::Offline {
+            banner_row = banner_row.push(
+                button(
+                    text(app.label(MessageKey::Retry))
+                        .size(11)
+                        .font(style::font_semibold())
+                        .color(style::color(palette.colors.accent)),
+                )
+                .on_press(Message::ReconnectRuntime)
+                .padding(Padding::from([3.0, 8.0]))
+                .style(move |_, status| style::secondary_button(&palette, status)),
+            );
+        }
         pane = pane.push(
-            container(
-                text(banner_text)
-                    .size(12)
-                    .font(style::font_medium())
-                    .color(style::color(palette.colors.text_primary)),
-            )
-            .padding(Padding::from([6.0, 12.0]))
-            .width(Fill)
-            .style(move |_| style::banner(&palette)),
+            container(banner_row)
+                .padding(Padding::from([6.0, 12.0]))
+                .width(Fill)
+                .style(move |_| style::banner(&palette)),
         );
     }
 
