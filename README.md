@@ -62,6 +62,42 @@ cp .env.example .env
 - Telegram API credentials from <https://my.telegram.org/apps>
 - Rust 1.70+ if building from source
 
+## Workspace Layout
+
+`tgx` is a Cargo workspace; the CLI package remains at the repository root and
+the `tgx` binary path is unchanged (`src/main.rs`).
+
+| Path | Purpose |
+|------|---------|
+| `.` | `tgx` CLI and compatibility library surface (`tgx::*` imports keep working) |
+| `crates/tgx-core` | Shared config, session paths/lock, link parsing, auth/client lifecycle, errors, retry/pacing/timeouts, model types, command/event API, raw TL boundary |
+| `crates/tgx-store` | SQLite persistence (WAL), migrations, account/chat/message/draft/download/media repositories, single-writer actor, settings, cache cleanup, recovery, maintenance, passcode hooks |
+| `crates/tgx-runtime` | Per-account runtime actor, command/event channels, grammers + fake backends, update ingestion/gap reconciliation, reconnect/flood/auth handling, account manager |
+| `crates/tgx-desktop` | Headless boot/auth state machine, validation, Fluent message keys/fallback catalog, view models, accessibility model; iced rendering deferred pending offline crate availability |
+
+Build and validate from the workspace root:
+
+```bash
+cargo build --release
+cargo test --quiet --workspace
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/adr/0004-store-sqlite.md`](docs/adr/0004-store-sqlite.md),
+and [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) for module ownership, store
+design, and the dependency/license/audit baseline. Existing CLI behavior, config
+paths, session files, and JSON output are unchanged.
+
+Additional docs:
+
+- [`docs/DEVELOPER.md`](docs/DEVELOPER.md) — build, test, workspace map
+- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — login, download, desktop, build issues
+- [`docs/PATHS.md`](docs/PATHS.md) — config/data/cache/session paths and migration
+- [`docs/RELEASE.md`](docs/RELEASE.md) and [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md) — release process and checks
+- [`docs/phase-10/security-audit.md`](docs/phase-10/security-audit.md) — threat model, hardening, residuals
+- [`CHANGELOG.md`](CHANGELOG.md)
+
 ## Installation
 
 Build a release binary:

@@ -1,0 +1,125 @@
+pub mod account;
+pub mod dialog;
+pub mod folder;
+pub mod ids;
+pub mod media;
+pub mod message;
+pub mod peer;
+
+pub use account::AccountInfo;
+pub use dialog::Dialog;
+pub use folder::{Folder, FolderRule};
+pub use ids::{AccountId, FolderId, LocalMessageId, MediaId, MessageId, PeerId, RequestId};
+pub use media::{Media, MediaKind};
+pub use message::{Message, MessageEntity, SendState};
+pub use peer::{Peer, PeerKind};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_peer_serialization_roundtrip() {
+        let peer = Peer {
+            id: PeerId(100),
+            kind: PeerKind::User,
+            username: Some("alice".to_string()),
+            display_name: "Alice".to_string(),
+            phone: None,
+            avatar_ref: Some("avatar-1".to_string()),
+        };
+        let json = serde_json::to_string(&peer).unwrap();
+        let decoded: Peer = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, peer);
+    }
+
+    #[test]
+    fn test_dialog_serialization_roundtrip() {
+        let dialog = Dialog {
+            peer_id: PeerId(42),
+            folder_id: Some(FolderId(1)),
+            pinned: true,
+            unread_count: 3,
+            read_inbox_max_id: 10,
+            read_outbox_max_id: 9,
+            last_message_id: Some(MessageId(11)),
+            last_message_date: Some(1_700_000_000),
+            mute_until: None,
+            sort_key: 11,
+        };
+        let json = serde_json::to_string(&dialog).unwrap();
+        let decoded: Dialog = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, dialog);
+    }
+
+    #[test]
+    fn test_message_media_folder_serialization_roundtrip() {
+        let message = Message {
+            id: MessageId(7),
+            peer_id: PeerId(42),
+            sender_id: Some(PeerId(100)),
+            date: 1_700_000_000,
+            edit_date: Some(1_700_000_100),
+            text: "hello".to_string(),
+            entities: vec![MessageEntity {
+                kind: "bold".to_string(),
+                offset: 0,
+                length: 5,
+                url: None,
+            }],
+            media: Some(Media {
+                id: MediaId("m-1".to_string()),
+                kind: MediaKind::Photo,
+                mime_type: Some("image/jpeg".to_string()),
+                size: Some(1024),
+                file_name: Some("photo.jpg".to_string()),
+                width: Some(640),
+                height: Some(480),
+                duration: None,
+                downloadable: true,
+            }),
+            reply_to_message_id: Some(MessageId(5)),
+            grouped_id: Some(77),
+            forward_from: Some("Channel".to_string()),
+            outbound: true,
+            service: None,
+            send_state: SendState::Pending,
+            local_id: Some(LocalMessageId("local-1".to_string())),
+        };
+        let json = serde_json::to_string(&message).unwrap();
+        let decoded: Message = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, message);
+
+        let folder = Folder {
+            id: FolderId(2),
+            title: "Work".to_string(),
+            emoticon: Some("💼".to_string()),
+            order: 1,
+            rules: vec![FolderRule {
+                kind: "peer".to_string(),
+                value: "42".to_string(),
+                include: true,
+            }],
+        };
+        let json = serde_json::to_string(&folder).unwrap();
+        let decoded: Folder = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, folder);
+    }
+
+    #[test]
+    fn test_defaults_for_missing_optional_fields() {
+        let peer: Peer = serde_json::from_str(r#"{"id":1,"display_name":"x"}"#).unwrap();
+        assert_eq!(peer.kind, PeerKind::Unknown);
+        let message: Message = serde_json::from_str(r#"{"id":1,"peer_id":2,"date":3}"#).unwrap();
+        assert_eq!(message.send_state, SendState::Sent);
+        assert!(message.entities.is_empty());
+    }
+
+    #[test]
+    fn test_request_id_serialization() {
+        let id = RequestId(9);
+        assert_eq!(serde_json::to_string(&id).unwrap(), "9");
+        let decoded: RequestId = serde_json::from_str("9").unwrap();
+        assert_eq!(decoded, id);
+    }
+}

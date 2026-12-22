@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=tgx
+Comment=Telegram CLI and desktop client
+Exec=tgx %U
+Icon=tgx
+Terminal=false
+Categories=Network;Chat;
+MimeType=x-scheme-handler/tg;
+StartupNotify=true
+Keywords=telegram;chat;download;

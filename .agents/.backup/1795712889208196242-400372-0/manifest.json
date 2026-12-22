@@ -1,0 +1,11 @@
+{
+  "created_unix": 1795712889,
+  "workspace": "/home/pastel/Projects/ee",
+  "files": [
+    "skills/atlas/SKILL.md",
+    "skills/execute-patch-phases/SKILL.md",
+    "skills/split-large-files/SKILL.md",
+    "skills/split-large-files/scripts/list-code-files.sh",
+    "skills/split-large-files/scripts/verify-pure-move.sh"
+  ]
+}

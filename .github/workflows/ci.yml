@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   lint:
-    name: Lint and Format
+    name: Lint, Format, Docs
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -30,10 +30,18 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Check formatting
-        run: cargo fmt --check
+        run: cargo fmt --all -- --check
+
+      - name: Check workspace
+        run: cargo check --workspace --all-targets --locked
 
       - name: Run clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Build documentation
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --no-deps --workspace --locked
 
   test:
     name: Test (${{ matrix.os }})
@@ -44,6 +52,7 @@ jobs:
         os:
           - ubuntu-latest
           - macos-latest
+          - windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -55,4 +64,16 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run tests
-        run: cargo test
+        run: cargo test --quiet --workspace --locked
+
+  dependencies:
+    name: Dependency Policy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Check licenses, bans, advisories, and sources
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check

@@ -1,3 +1,12 @@
+//! `tgx` CLI and compatibility library surface.
+//!
+//! Shared logic lives in the workspace crates: `tgx-core` (config, session,
+//! links, auth/client lifecycle, retry/pacing/timeouts, model, API boundary)
+//! and `tgx-store` (SQLite persistence). The root modules below are thin CLI
+//! wrappers and re-exports so existing `tgx::*` imports keep working.
+
+pub use tgx_core::{api, error, model, pacing, retry, timeout};
+
 pub mod auth;
 pub mod config;
 pub mod doctor;

@@ -1,0 +1,30 @@
+# ADR 0008 — Audio/video playback and streaming deferred
+
+## Status
+
+Accepted (Phase 8, TD-229).
+
+## Context
+
+Phase 8 delivers image thumbnails/photo viewer, document download/save, and
+upload pipelines. Audio/video playback requires media demuxing/decoding,
+streaming chunk caches, playback controls, and platform audio output. The
+offline crate cache lacks the required playback/decoder dependencies, and the
+MVP UI should not expose dead play buttons.
+
+## Decision
+
+- Audio/video playback, progressive streaming, voice-message recording, and
+  waveform rendering are deferred to post-MVP (TD-402, TD-403, TD-415).
+- Audio/video messages render as file/media rows with explicit download and
+  save actions only.
+- The photo viewer remains image-only; no audio/video controls are shown.
+- Downloaded media never auto-opens or executes; users explicitly open/save.
+- Future playback work must reuse the `media::cache` key/limit/path-safety
+  contracts and `media::security` MIME/size checks.
+
+## Consequences
+
+- Users can download/save media files but cannot play audio/video in-app yet.
+- No dead UI controls or placeholder playback state is exposed.
+- The deferred issues remain tracked in `ISSUES.md` (TD-402, TD-403, TD-415).

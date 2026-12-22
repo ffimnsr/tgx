@@ -1,0 +1,3 @@
+- Before working on "Code knowledge graph for AI agents. Use when the task needs symbols, callers, callees, tests, dependents, impact radius, review context, refactor safety, or rep…", load skill `atlas`.
+- Before working on "Execute a phased ISSUES.md patch or roadmap section one phase at a time, with full implementation and wiring, targeted tests, a mandatory second-pass review, a …", load skill `execute-patch-phases`.
+- Before working on "Split oversized code files reported by `mk lf` into proper modules until every code file stays under 1000 LOC, strictly one file per iteration. Use when asked t…", load skill `split-large-files`.

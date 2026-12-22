@@ -1,0 +1,320 @@
+//! Raw TL adapter boundary.
+//!
+//! Capabilities that are missing from grammers high-level APIs are isolated
+//! here. Callers receive normalized values (message ids, peer refs) and never
+//! import `grammers_client::tl` types themselves.
+
+use anyhow::{Context, Result};
+use grammers_client::peer::Peer;
+use grammers_client::tl;
+use grammers_client::Client;
+use grammers_session::types::PeerRef;
+use std::time::Duration;
+
+use crate::model::{Folder, FolderId, FolderRule};
+use crate::timeout::run_request;
+
+/// Normalized authorization/session entry returned by the raw TL adapter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawSession {
+    pub hash: i64,
+    pub current: bool,
+    pub device_model: String,
+    pub platform: String,
+    pub system_version: String,
+    pub app_name: String,
+    pub app_version: String,
+    pub date_created: i32,
+    pub date_active: i32,
+}
+
+impl RawSession {
+    pub fn id(&self) -> String {
+        self.hash.to_string()
+    }
+}
+
+/// Fetch one page of comment reply message ids for a channel post.
+pub async fn get_reply_ids(
+    client: &Client,
+    peer_ref: PeerRef,
+    msg_id: i32,
+    offset_id: i32,
+    offset_date: i32,
+    limit: i32,
+    timeout: Option<Duration>,
+) -> Result<Vec<i32>> {
+    let response = run_request(
+        timeout,
+        "Comment thread request timed out",
+        client.invoke(&tl::functions::messages::GetReplies {
+            peer: peer_ref.into(),
+            msg_id,
+            offset_id,
+            offset_date,
+            add_offset: 0,
+            limit,
+            max_id: 0,
+            min_id: 0,
+            hash: 0,
+        }),
+    )
+    .await
+    .with_context(|| format!("Failed to fetch comments for message id={}", msg_id))??;
+
+    Ok(raw_message_ids(response))
+}
+
+/// Resolve the discussion peer for a channel post, falling back to `peer_ref`.
+pub async fn get_discussion_peer_ref(
+    client: &Client,
+    peer_ref: PeerRef,
+    msg_id: i32,
+    timeout: Option<Duration>,
+) -> Result<PeerRef> {
+    let response = run_request(
+        timeout,
+        "Discussion lookup timed out",
+        client.invoke(&tl::functions::messages::GetDiscussionMessage {
+            peer: peer_ref.into(),
+            msg_id,
+        }),
+    )
+    .await
+    .with_context(|| format!("Failed to resolve discussion for message id={}", msg_id))??;
+
+    let tl::enums::messages::DiscussionMessage::Message(discussion) = response;
+
+    for chat in discussion.chats {
+        let peer = Peer::from_raw(client, chat);
+        if let Some(reply_peer_ref) = peer.to_ref().await {
+            if reply_peer_ref.id != peer_ref.id {
+                return Ok(reply_peer_ref);
+            }
+        }
+    }
+
+    Ok(peer_ref)
+}
+
+/// Load read-only dialog folders (chat filters). Editing folders stays deferred.
+pub async fn get_folders(client: &Client, timeout: Option<Duration>) -> Result<Vec<Folder>> {
+    let response = run_request(
+        timeout,
+        "Folder list request timed out",
+        client.invoke(&tl::functions::messages::GetDialogFilters {}),
+    )
+    .await
+    .context("Failed to fetch dialog folders")??;
+
+    let tl::enums::messages::DialogFilters::Filters(filters) = response;
+    Ok(filters
+        .filters
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, filter)| convert_folder(index, filter))
+        .collect())
+}
+
+fn convert_folder(index: usize, filter: tl::enums::DialogFilter) -> Option<Folder> {
+    let (id, title, emoticon, rules) = match filter {
+        tl::enums::DialogFilter::Filter(filter) => {
+            let mut rules = Vec::new();
+            push_flag_rule(&mut rules, "contacts", filter.contacts);
+            push_flag_rule(&mut rules, "non_contacts", filter.non_contacts);
+            push_flag_rule(&mut rules, "groups", filter.groups);
+            push_flag_rule(&mut rules, "broadcasts", filter.broadcasts);
+            push_flag_rule(&mut rules, "bots", filter.bots);
+            push_flag_rule(&mut rules, "exclude_muted", filter.exclude_muted);
+            push_flag_rule(&mut rules, "exclude_read", filter.exclude_read);
+            push_flag_rule(&mut rules, "exclude_archived", filter.exclude_archived);
+            for peer in filter
+                .pinned_peers
+                .iter()
+                .chain(filter.include_peers.iter())
+            {
+                push_peer_rule(&mut rules, peer, true);
+            }
+            for peer in &filter.exclude_peers {
+                push_peer_rule(&mut rules, peer, false);
+            }
+            (
+                filter.id,
+                text_with_entities(filter.title),
+                filter.emoticon,
+                rules,
+            )
+        }
+        tl::enums::DialogFilter::Chatlist(filter) => {
+            let mut rules = Vec::new();
+            for peer in filter
+                .pinned_peers
+                .iter()
+                .chain(filter.include_peers.iter())
+            {
+                push_peer_rule(&mut rules, peer, true);
+            }
+            (
+                filter.id,
+                text_with_entities(filter.title),
+                filter.emoticon,
+                rules,
+            )
+        }
+        tl::enums::DialogFilter::Default => return None,
+    };
+
+    Some(Folder {
+        id: FolderId(id),
+        title,
+        emoticon,
+        order: index as i32,
+        rules,
+    })
+}
+
+fn text_with_entities(value: tl::enums::TextWithEntities) -> String {
+    match value {
+        tl::enums::TextWithEntities::Entities(text) => text.text,
+    }
+}
+
+fn push_flag_rule(rules: &mut Vec<FolderRule>, kind: &str, enabled: bool) {
+    if enabled {
+        rules.push(FolderRule {
+            kind: kind.to_string(),
+            value: "true".to_string(),
+            include: true,
+        });
+    }
+}
+
+fn push_peer_rule(rules: &mut Vec<FolderRule>, peer: &tl::enums::InputPeer, include: bool) {
+    if let Some(id) = input_peer_id(peer) {
+        rules.push(FolderRule {
+            kind: "peer".to_string(),
+            value: id,
+            include,
+        });
+    }
+}
+
+fn input_peer_id(peer: &tl::enums::InputPeer) -> Option<String> {
+    match peer {
+        tl::enums::InputPeer::Chat(chat) => Some(chat.chat_id.to_string()),
+        tl::enums::InputPeer::User(user) => Some(user.user_id.to_string()),
+        tl::enums::InputPeer::Channel(channel) => Some(channel.channel_id.to_string()),
+        tl::enums::InputPeer::UserFromMessage(user) => Some(user.user_id.to_string()),
+        tl::enums::InputPeer::ChannelFromMessage(channel) => Some(channel.channel_id.to_string()),
+        tl::enums::InputPeer::Empty | tl::enums::InputPeer::PeerSelf => None,
+    }
+}
+
+/// List active account authorizations (sessions).
+pub async fn get_sessions(client: &Client, timeout: Option<Duration>) -> Result<Vec<RawSession>> {
+    let response = run_request(
+        timeout,
+        "Session list request timed out",
+        client.invoke(&tl::functions::account::GetAuthorizations {}),
+    )
+    .await
+    .context("Failed to fetch account authorizations")??;
+
+    let tl::enums::account::Authorizations::Authorizations(authorizations) = response;
+    Ok(authorizations
+        .authorizations
+        .into_iter()
+        .map(|entry| {
+            let tl::enums::Authorization::Authorization(auth) = entry;
+            RawSession {
+                hash: auth.hash,
+                current: auth.current,
+                device_model: auth.device_model,
+                platform: auth.platform,
+                system_version: auth.system_version,
+                app_name: auth.app_name,
+                app_version: auth.app_version,
+                date_created: auth.date_created,
+                date_active: auth.date_active,
+            }
+        })
+        .collect())
+}
+
+/// Terminate one other session by its authorization hash.
+pub async fn reset_authorization(
+    client: &Client,
+    session_hash: i64,
+    timeout: Option<Duration>,
+) -> Result<bool> {
+    let result = run_request(
+        timeout,
+        "Terminate session request timed out",
+        client.invoke(&tl::functions::account::ResetAuthorization { hash: session_hash }),
+    )
+    .await
+    .context("Failed to terminate account session")??;
+    Ok(result)
+}
+
+/// Update the current user's profile fields.
+pub async fn update_profile(
+    client: &Client,
+    first_name: Option<String>,
+    last_name: Option<String>,
+    bio: Option<String>,
+    timeout: Option<Duration>,
+) -> Result<()> {
+    run_request(
+        timeout,
+        "Profile update request timed out",
+        client.invoke(&tl::functions::account::UpdateProfile {
+            first_name,
+            last_name,
+            about: bio,
+        }),
+    )
+    .await
+    .context("Failed to update profile")??;
+    Ok(())
+}
+
+/// Mark history read up to `max_id` for a peer.
+pub async fn read_history(
+    client: &Client,
+    peer_ref: PeerRef,
+    max_id: i32,
+    timeout: Option<Duration>,
+) -> Result<()> {
+    run_request(
+        timeout,
+        "Mark-read request timed out",
+        client.invoke(&tl::functions::messages::ReadHistory {
+            peer: peer_ref.into(),
+            max_id,
+        }),
+    )
+    .await
+    .context("Failed to mark history read")??;
+    Ok(())
+}
+
+fn raw_message_ids(messages: tl::enums::messages::Messages) -> Vec<i32> {
+    use tl::enums::messages::Messages;
+
+    let messages = match messages {
+        Messages::Messages(result) => result.messages,
+        Messages::Slice(result) => result.messages,
+        Messages::ChannelMessages(result) => result.messages,
+        Messages::NotModified(_) => Vec::new(),
+    };
+
+    messages
+        .into_iter()
+        .filter_map(|message| match message {
+            tl::enums::Message::Empty(_) => None,
+            tl::enums::Message::Message(message) => Some(message.id),
+            tl::enums::Message::Service(message) => Some(message.id),
+        })
+        .collect()
+}

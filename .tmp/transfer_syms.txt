@@ -1,0 +1,61 @@
+38:// ── request struct ─────────────────────────────────────────────────────────────
+41:pub(crate) struct SingleDownloadRequest {
+61:// ── media types ────────────────────────────────────────────────────────────────
+64:pub(crate) struct ResolvedDownloadTarget {
+77:pub(crate) enum DownloadSource {
+82:impl DownloadSource {
+108:pub(crate) enum DownloadOutcome {
+113:pub(crate) enum PreparedDownload {
+122:struct StreamDownloadConfig {
+132:struct ParallelDownloadContext<'a, D> {
+147:struct ParallelChunkResult {
+154:// ── download entry point ───────────────────────────────────────────────────────
+156:pub(crate) async fn download_one(
+191:pub(crate) async fn download_media(
+370:pub(crate) async fn plan_download(
+401:// ── download result helpers ────────────────────────────────────────────────────
+403:pub(crate) fn download_result_value(
+433:async fn augment_item_result(
+481:pub(crate) fn summarize_download_items(
+543:// ── sidecar helpers ────────────────────────────────────────────────────────────
+545:async fn write_metadata_sidecar(
+573:async fn write_caption_sidecar(
+597:fn sidecar_path(out_path: &Path, suffix: &str) -> PathBuf {
+605:fn sha256_file(path: &Path) -> Result<String> {
+613:// ── verified download orchestration ───────────────────────────────────────────
+615:async fn stream_download_verified<D: Downloadable + Clone + Send + Sync + 'static>(
+667:fn verify_size_match(out_path: &Path, expected_size: u64) -> Result<()> {
+687:// ── stream download ────────────────────────────────────────────────────────────
+689:async fn stream_download<D: Downloadable + Clone + Send + Sync + 'static>(
+870:// ── parallel download ──────────────────────────────────────────────────────────
+872:async fn parallel_stream_download<D: Downloadable + Clone + Send + Sync + 'static>(
+985:async fn fetch_parallel_chunk<D: Downloadable + Clone + Send + Sync + 'static>(
+1040:pub(crate) async fn prepare_output_file(
+1121:// ── progress bar ───────────────────────────────────────────────────────────────
+1123:fn make_progress_bar(
+1161:fn update_progress_status(
+1181:async fn finalize_partial_failure(pb: &ProgressBar, temp_path: &Path, keep_partial: bool) {
+1202:// ── output-path resolution ─────────────────────────────────────────────────────
+1204:pub(crate) async fn resolve_download_target(
+1233:fn resolve_download_source(
+1256:async fn resolve_target_path(
+1292:pub(crate) async fn choose_suffix_output_path(base_path: &Path) -> Result<PathBuf> {
+1324:fn output_dir_for_layout(
+1338:fn render_name_template(
+1370:fn choose_filename_for_source(source: &DownloadSource, message: &Message) -> String {
+1381:fn choose_filename_document(doc: &Document, message: &Message) -> String {
+1397:fn peer_label(message: &Message) -> String {
+1409:fn message_date_slug(message: &Message) -> String {
+1413:// ── collision detection ────────────────────────────────────────────────────────
+1415:pub(crate) async fn inspect_output_collision(
+1444:pub(crate) fn collision_policy_name(policy: CollisionPolicy) -> &'static str {
+1454:// ── filename utilities ─────────────────────────────────────────────────────────
+1456:pub(crate) fn sanitize_filename(name: &str) -> String {
+1495:pub(crate) fn safe_output_path(out_dir: &Path, filename: &str) -> Result<PathBuf> {
+1512:pub(crate) fn partial_download_path(out_path: &Path) -> PathBuf {
+1521:fn split_extension(name: &str) -> (&str, &str) {
+1528:fn is_windows_reserved_name(name: &str) -> bool {
+1556:fn mime_to_ext(mime: &str) -> &str {
+1579:// ── tests ──────────────────────────────────────────────────────────────────────
+1581:#[cfg(test)]
+1582:mod tests {

@@ -1,0 +1,106 @@
+//! Headless boot/auth state machine for `tgx-desktop`.
+//!
+//! The `iced` rendering layer and `fluent-bundle` loader are deferred because
+//! those crates are not present in the offline workspace cache (Phase 0
+//! TD-001). This crate owns the deterministic state machine, validation,
+//! view-model keys, runtime wiring, and headless tests so the rendering layer
+//! can be added without changing auth behaviour.
+
+pub mod about;
+pub mod accounts;
+pub mod accounts_shell;
+pub mod app;
+pub mod auth;
+pub mod banner;
+pub mod chat_list;
+pub mod composer;
+pub mod crypto;
+pub mod deep_links;
+pub mod error_boundary;
+pub mod i18n;
+pub mod layout;
+pub mod main_shell;
+pub mod main_state;
+pub mod media;
+pub mod media_shell;
+pub mod menu;
+pub mod message_list;
+pub mod notifications;
+pub mod overlay;
+pub mod passcode;
+pub mod passcode_shell;
+pub mod performance;
+pub mod platform;
+pub mod search;
+pub mod search_shell;
+pub mod security_shell;
+pub mod settings;
+pub mod settings_shell;
+pub mod shortcuts;
+pub mod theme;
+pub mod toast;
+pub mod validation;
+pub mod view_state;
+pub mod window;
+
+pub use accounts::{mask_phone, AccountRow, AccountSwitcherState, MAX_DESKTOP_ACCOUNTS};
+pub use app::{
+    App, BootStatus, ConfigForm, IntroState, KeyAction, LogoutPrompt, Screen, ViewModel,
+};
+pub use auth::{
+    AccessibilityChecklist, AuthFlow, AuthScreen, BackOutcome, FocusTarget, CODE_LENGTH,
+};
+pub use banner::ConnectionBanner;
+pub use chat_list::{
+    visible_range, ChatContextAction, ChatListState, ChatRow, ChatSearch, ContextActionOutcome,
+    FolderTab, SearchPhase, VisibleRange,
+};
+pub use composer::{
+    Attachment, AttachmentKind, AttachmentState, ComposerKeyOutcome, ComposerSendPlan,
+    ComposerState, DraftBuffer, DraftSnapshot, Outbox, OutboxEntry, OutboxStatus, PreparedText,
+    SendButtonState, UploadItem, UploadQueue, UploadState,
+};
+pub use error_boundary::{RecoveryAction, RecoveryOutcome, RecoveryScreen, StartupFailure};
+pub use i18n::{message_count, translate, translate_args, MessageKey, FALLBACK_LOCALE};
+pub use layout::{LayoutMode, LayoutPlan};
+pub use main_state::{
+    ChatPaneState, InfoPanel, MainFocus, MainState, NarrowPane, PaneSet, ShortcutOutcome,
+};
+pub use media::{
+    cache_key, decode_thumbnail, decode_thumbnail_off_thread, download_to, format_size,
+    parse_image_header, requires_explicit_open, sanitize_download_name, save_existing_file,
+    summarize_media, upload_file, upload_with_retry, CacheEntry, ChunkSource, CollisionPolicy,
+    DecodeError, DecodeLimits, DownloadOptions, DownloadOutcome, FakeChunkSource, FakeUploadSink,
+    FileChunkSource, ImageFormat, ImageHeader, MediaCache, MediaCacheError, MediaSecuritySummary,
+    OpenPolicy, PhotoViewer, ProgressCoalescer, StreamingFixtureSource, Thumbnail, TransferError,
+    UploadOptions, UploadOutcome, UploadSink, ViewerItem,
+};
+pub use menu::{AppMenu, MenuAction, MenuItem, MenuRoute, SettingsSection};
+pub use message_list::{
+    ChatHeaderState, ChatStatus, HistoryKey, HistoryKeyOutcome, MediaPhase, MediaTracker,
+    MediaViewState, MessageActionOutcome, MessageBubble, MessageContextAction, MessageContextMenu,
+    MessageListItem, MessageListPerfFixture, MessageListState, ReadScheduler, SelectionState,
+    VirtualList,
+};
+pub use overlay::{OverlayEntry, OverlayFocus, OverlayKind, OverlayStack};
+pub use passcode::{
+    PasscodeError, PasscodeRecord, PasscodeState, UnlockOutcome, DEFAULT_IDLE_SECONDS,
+    MAX_FAILED_ATTEMPTS, PASSCODE_MAX_LEN, PASSCODE_MIN_LEN,
+};
+pub use performance::{
+    measure_cached_paint, run_performance_suite, PerformanceReport, StartupMetrics,
+    PERF_DIALOG_COUNT, PERF_LARGE_MEDIA_BYTES, PERF_TOTAL_MESSAGE_COUNT,
+};
+pub use search::{
+    highlight_snippet, highlight_text, HighlightSpan, MessageSearchPhase, MessageSearchState,
+    SearchResultRow, SearchScope,
+};
+pub use shortcuts::{Key, KeyChord, SendBehavior, Shortcut, ShortcutMap};
+pub use theme::{ResolvedTheme, SystemTheme, ThemeMode, ThemePalette, ThemeState};
+pub use validation::{
+    code_is_complete, countries, default_country, find_country, find_country_by_dial_code,
+    normalize_phone, sanitize_code_input, validate_api_credentials, validate_code,
+    validate_password, validate_phone, validate_signup, Country,
+};
+pub use view_state::{MainPane, MainScreenStates, PaneStatus};
+pub use window::{DisplayBounds, WindowState};

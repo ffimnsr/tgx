@@ -1,27 +1,11 @@
+//! CLI `init` command wrapper over `tgx_core::config`.
+
+pub use tgx_core::config::{load_config, render_config, write_config, AppConfig};
+
 use anyhow::{bail, Context, Result};
-use serde::{Deserialize, Serialize};
-use std::fs;
 use std::io::IsTerminal;
 use std::io::{self, BufRead, Write};
-use std::path::{Path, PathBuf};
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct AppConfig {
-    pub telegram_api_id: i32,
-    pub telegram_api_hash: String,
-}
-
-pub fn load_config(path: &Path) -> Result<Option<AppConfig>> {
-    if !path.exists() {
-        return Ok(None);
-    }
-
-    let contents = fs::read_to_string(path)
-        .with_context(|| format!("Failed to read config file '{}'", path.display()))?;
-    let config = toml::from_str(&contents)
-        .with_context(|| format!("Failed to parse config file '{}'", path.display()))?;
-    Ok(Some(config))
-}
+use std::path::PathBuf;
 
 pub fn cmd_init(config_path: PathBuf, force: bool, yes: bool) -> Result<()> {
     crate::session::ensure_parent_dir(&config_path)?;
@@ -54,9 +38,7 @@ pub fn cmd_init(config_path: PathBuf, force: bool, yes: bool) -> Result<()> {
         telegram_api_id: api_id,
         telegram_api_hash: api_hash,
     };
-    let rendered = toml::to_string_pretty(&config).context("Failed to render config.toml")?;
-    fs::write(&config_path, rendered)
-        .with_context(|| format!("Failed to write config file '{}'", config_path.display()))?;
+    write_config(&config_path, &config)?;
 
     println!("Wrote config to '{}'.", config_path.display());
     Ok(())
@@ -88,40 +70,4 @@ fn confirm_action(message: String) -> Result<()> {
     }
 
     bail!("Aborted by user.");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_load_config_missing_file() {
-        let path = PathBuf::from("/tmp/tgx-config-missing.toml");
-        let loaded = load_config(&path).unwrap();
-        assert!(loaded.is_none());
-    }
-
-    #[test]
-    fn test_load_config_parses_toml() {
-        let base = std::env::temp_dir().join(format!("tgx-config-{}", std::process::id()));
-        std::fs::create_dir_all(&base).unwrap();
-        let path = base.join("config.toml");
-        std::fs::write(
-            &path,
-            "telegram_api_id = 12345\ntelegram_api_hash = \"abcdef\"\n",
-        )
-        .unwrap();
-
-        let loaded = load_config(&path).unwrap().unwrap();
-        assert_eq!(
-            loaded,
-            AppConfig {
-                telegram_api_id: 12345,
-                telegram_api_hash: "abcdef".to_string(),
-            }
-        );
-
-        std::fs::remove_file(&path).unwrap();
-        std::fs::remove_dir(&base).unwrap();
-    }
 }

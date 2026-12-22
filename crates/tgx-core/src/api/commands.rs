@@ -1,0 +1,235 @@
+use crate::model::{AccountId, FolderId, MessageId, PeerId, RequestId};
+use serde::{Deserialize, Serialize};
+
+/// Command paired with its correlation id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandEnvelope {
+    pub request_id: RequestId,
+    pub command: Command,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryDirection {
+    Older,
+    Newer,
+}
+
+/// Protocol-independent command set (see docs/phase-0/fake-telegram-api-contract.md).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "command", rename_all = "snake_case")]
+pub enum Command {
+    // Account
+    LoadAccounts,
+    StartAccount {
+        account_id: AccountId,
+    },
+    StopAccount {
+        account_id: AccountId,
+    },
+    LogoutAccount {
+        account_id: AccountId,
+    },
+    SetActiveAccount {
+        account_id: AccountId,
+    },
+    Reconnect,
+
+    // Auth
+    RequestLoginCode {
+        phone: String,
+    },
+    SubmitLoginCode {
+        code: String,
+    },
+    CheckPassword {
+        password: String,
+    },
+    CancelAuth,
+    SignUp {
+        first_name: String,
+        last_name: String,
+    },
+    RequestQrLogin,
+
+    // Dialogs
+    LoadDialogs {
+        folder_id: Option<FolderId>,
+    },
+    RefreshDialogs,
+    LoadFolders,
+
+    // History
+    LoadHistory {
+        peer_id: PeerId,
+        anchor: Option<MessageId>,
+        limit: u32,
+        direction: HistoryDirection,
+    },
+    LoadMessage {
+        peer_id: PeerId,
+        message_id: MessageId,
+    },
+    MarkRead {
+        peer_id: PeerId,
+        up_to_message_id: MessageId,
+    },
+
+    // Send
+    SendText {
+        peer_id: PeerId,
+        text: String,
+        reply_to: Option<MessageId>,
+    },
+    SendMedia {
+        peer_id: PeerId,
+        media_path: String,
+        caption: Option<String>,
+    },
+    SendAlbum {
+        peer_id: PeerId,
+        media_paths: Vec<String>,
+    },
+    EditMessage {
+        peer_id: PeerId,
+        message_id: MessageId,
+        text: String,
+    },
+    DeleteMessages {
+        peer_id: PeerId,
+        message_ids: Vec<MessageId>,
+    },
+    ForwardMessages {
+        from_peer: PeerId,
+        to_peer: PeerId,
+        message_ids: Vec<MessageId>,
+    },
+    SendTyping {
+        peer_id: PeerId,
+    },
+
+    // Media
+    DownloadMedia {
+        peer_id: PeerId,
+        message_id: MessageId,
+    },
+    CancelDownload {
+        request_id: RequestId,
+    },
+    UploadFile {
+        peer_id: PeerId,
+        path: String,
+    },
+    CancelUpload {
+        request_id: RequestId,
+    },
+
+    // Search
+    SearchLocal {
+        query: String,
+    },
+    SearchGlobal {
+        query: String,
+    },
+    SearchInChat {
+        peer_id: PeerId,
+        query: String,
+    },
+
+    // Profile / settings
+    LoadSelf,
+    UpdateProfile {
+        first_name: Option<String>,
+        last_name: Option<String>,
+        bio: Option<String>,
+    },
+    LoadSessions,
+    TerminateSession {
+        session_id: String,
+    },
+    UpdateFolderFilter {
+        folder_id: Option<FolderId>,
+    },
+}
+
+impl Command {
+    /// Commands explicitly deferred in the MVP contract.
+    pub fn is_deferred_mvp(&self) -> bool {
+        matches!(
+            self,
+            Self::SignUp { .. } | Self::RequestQrLogin | Self::UpdateFolderFilter { .. }
+        )
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::LoadAccounts => "LoadAccounts",
+            Self::StartAccount { .. } => "StartAccount",
+            Self::StopAccount { .. } => "StopAccount",
+            Self::LogoutAccount { .. } => "LogoutAccount",
+            Self::SetActiveAccount { .. } => "SetActiveAccount",
+            Self::Reconnect => "Reconnect",
+            Self::RequestLoginCode { .. } => "RequestLoginCode",
+            Self::SubmitLoginCode { .. } => "SubmitLoginCode",
+            Self::CheckPassword { .. } => "CheckPassword",
+            Self::CancelAuth => "CancelAuth",
+            Self::SignUp { .. } => "SignUp",
+            Self::RequestQrLogin => "RequestQrLogin",
+            Self::LoadDialogs { .. } => "LoadDialogs",
+            Self::RefreshDialogs => "RefreshDialogs",
+            Self::LoadFolders => "LoadFolders",
+            Self::LoadHistory { .. } => "LoadHistory",
+            Self::LoadMessage { .. } => "LoadMessage",
+            Self::MarkRead { .. } => "MarkRead",
+            Self::SendText { .. } => "SendText",
+            Self::SendMedia { .. } => "SendMedia",
+            Self::SendAlbum { .. } => "SendAlbum",
+            Self::EditMessage { .. } => "EditMessage",
+            Self::DeleteMessages { .. } => "DeleteMessages",
+            Self::ForwardMessages { .. } => "ForwardMessages",
+            Self::SendTyping { .. } => "SendTyping",
+            Self::DownloadMedia { .. } => "DownloadMedia",
+            Self::CancelDownload { .. } => "CancelDownload",
+            Self::UploadFile { .. } => "UploadFile",
+            Self::CancelUpload { .. } => "CancelUpload",
+            Self::SearchLocal { .. } => "SearchLocal",
+            Self::SearchGlobal { .. } => "SearchGlobal",
+            Self::SearchInChat { .. } => "SearchInChat",
+            Self::LoadSelf => "LoadSelf",
+            Self::UpdateProfile { .. } => "UpdateProfile",
+            Self::LoadSessions => "LoadSessions",
+            Self::TerminateSession { .. } => "TerminateSession",
+            Self::UpdateFolderFilter { .. } => "UpdateFolderFilter",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_command_serialization_roundtrip() {
+        let command = Command::LoadHistory {
+            peer_id: PeerId(42),
+            anchor: Some(MessageId(10)),
+            limit: 50,
+            direction: HistoryDirection::Older,
+        };
+        let json = serde_json::to_string(&command).unwrap();
+        let decoded: Command = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, command);
+    }
+
+    #[test]
+    fn test_deferred_mvp_commands_are_marked() {
+        assert!(Command::SignUp {
+            first_name: "a".into(),
+            last_name: "b".into()
+        }
+        .is_deferred_mvp());
+        assert!(Command::RequestQrLogin.is_deferred_mvp());
+        assert!(Command::UpdateFolderFilter { folder_id: None }.is_deferred_mvp());
+        assert!(!Command::LoadDialogs { folder_id: None }.is_deferred_mvp());
+    }
+}

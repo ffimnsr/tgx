@@ -1,0 +1,517 @@
+use super::support::{account_info, reconnect_with_backoff, search_kind, search_local};
+use super::*;
+
+impl<B: RuntimeBackend> RuntimeActor<B> {
+    pub(super) async fn handle_command(&mut self, envelope: CommandEnvelope) {
+        let CommandEnvelope {
+            request_id,
+            command,
+        } = envelope;
+        tracing::debug!(
+            account = %self.config.account_id,
+            request_id = %request_id,
+            command = command.name(),
+            "runtime command"
+        );
+        let now = Instant::now();
+        if let Some(seconds) = self.state.flood_wait_remaining(now) {
+            if !matches!(
+                command,
+                Command::CancelAuth | Command::CancelDownload { .. } | Command::CancelUpload { .. }
+            ) {
+                self.emit_error(
+                    Some(request_id),
+                    ApiError::Network(format!("FLOOD_WAIT_{}", seconds)),
+                )
+                .await;
+                return;
+            }
+        }
+
+        match command {
+            Command::RequestLoginCode { phone } => {
+                self.auth_request = Some(request_id);
+                let backend = self.backend.clone();
+                let phone_for_call = phone.clone();
+                self.spawn_request(request_id, RequestKind::RequestLoginCode, async move {
+                    backend.request_login_code(phone_for_call).await?;
+                    Ok(ActorReply::LoginCodeSent { phone })
+                });
+            }
+            Command::SubmitLoginCode { code } => {
+                self.auth_request = Some(request_id);
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::SubmitLoginCode, async move {
+                    let outcome = backend.submit_login_code(code).await?;
+                    Ok(ActorReply::SignIn(outcome))
+                });
+            }
+            Command::CheckPassword { password } => {
+                self.auth_request = Some(request_id);
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::CheckPassword, async move {
+                    let outcome = backend.check_password(password).await?;
+                    Ok(ActorReply::Password(outcome))
+                });
+            }
+            Command::SignUp {
+                first_name,
+                last_name,
+            } => {
+                self.auth_request = Some(request_id);
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::SignUp, async move {
+                    let outcome = backend.sign_up(first_name, last_name).await?;
+                    Ok(ActorReply::SignIn(outcome))
+                });
+            }
+            Command::RequestQrLogin => {
+                self.auth_request = Some(request_id);
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::RequestQrLogin, async move {
+                    backend.request_qr_login().await?;
+                    Ok(ActorReply::Unit)
+                });
+            }
+            Command::CancelAuth => {
+                if let Some(auth_id) = self.auth_request.take() {
+                    self.cancel_request(auth_id);
+                }
+                self.state.auth_attempt = None;
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::CancelAuth, async move {
+                    backend.cancel_auth().await?;
+                    Ok(ActorReply::Unit)
+                });
+            }
+            Command::LoadDialogs { folder_id } => {
+                self.state.active_folder = folder_id;
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LoadDialogs, async move {
+                    let page = backend.load_dialogs(folder_id, None, 100).await?;
+                    Ok(ActorReply::Dialogs(page))
+                });
+            }
+            Command::RefreshDialogs => {
+                let folder_id = self.state.active_folder;
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LoadDialogs, async move {
+                    let page = backend.load_dialogs(folder_id, None, 100).await?;
+                    Ok(ActorReply::Dialogs(page))
+                });
+            }
+            Command::LoadFolders => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LoadFolders, async move {
+                    let folders = backend.load_folders().await?;
+                    Ok(ActorReply::Folders(folders))
+                });
+            }
+            Command::LoadHistory {
+                peer_id,
+                anchor,
+                limit,
+                direction,
+            } => {
+                self.state.active_peer = Some(peer_id);
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LoadHistory, async move {
+                    let page = backend
+                        .load_history(peer_id, anchor, limit, direction)
+                        .await?;
+                    Ok(ActorReply::History { peer_id, page })
+                });
+            }
+            Command::LoadMessage {
+                peer_id,
+                message_id,
+            } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LoadMessage, async move {
+                    let message = backend.load_message(peer_id, message_id).await?;
+                    Ok(ActorReply::Message(message))
+                });
+            }
+            Command::MarkRead {
+                peer_id,
+                up_to_message_id,
+            } => {
+                self.state.active_peer = Some(peer_id);
+                let existing = self
+                    .state
+                    .pending_reads
+                    .get(&peer_id)
+                    .map(|pending| pending.up_to)
+                    .unwrap_or(MessageId(0));
+                let up_to = existing.max(up_to_message_id);
+                let deadline = now + self.config.read_receipt_debounce;
+                self.state
+                    .pending_reads
+                    .insert(peer_id, PendingRead { up_to, deadline });
+                if self.state.update_unread(peer_id, 0) {
+                    self.emit(Event::UnreadChanged {
+                        peer_id,
+                        unread_count: 0,
+                    })
+                    .await;
+                    self.persist_unread(peer_id).await;
+                }
+            }
+            Command::SendText {
+                peer_id,
+                text,
+                reply_to,
+            } => {
+                let (local_id, message) = self.state.new_local_message(peer_id, text, reply_to);
+                self.state.pending_sends.insert(
+                    local_id.clone(),
+                    PendingSend {
+                        request_id,
+                        message: message.clone(),
+                        attempts: 0,
+                    },
+                );
+                self.send_requests.insert(request_id, local_id.clone());
+                self.emit(Event::MessageUpserted {
+                    message: message.clone(),
+                })
+                .await;
+                let backend = self.backend.clone();
+                let text = message.text.clone();
+                self.spawn_request(request_id, RequestKind::SendText, async move {
+                    let sent = backend.send_text(peer_id, text, reply_to).await?;
+                    Ok(ActorReply::Sent(sent))
+                });
+            }
+            Command::SendMedia {
+                peer_id,
+                media_path,
+                caption,
+            } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::SendMedia, async move {
+                    let sent = backend.send_media(peer_id, media_path, caption).await?;
+                    Ok(ActorReply::Sent(sent))
+                });
+            }
+            Command::SendAlbum {
+                peer_id,
+                media_paths,
+            } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::SendAlbum, async move {
+                    let sent = backend.send_album(peer_id, media_paths).await?;
+                    Ok(ActorReply::SentMany(sent))
+                });
+            }
+            Command::EditMessage {
+                peer_id,
+                message_id,
+                text,
+            } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::EditMessage, async move {
+                    let edited = backend.edit_message(peer_id, message_id, text).await?;
+                    Ok(ActorReply::Sent(edited))
+                });
+            }
+            Command::DeleteMessages {
+                peer_id,
+                message_ids,
+            } => {
+                let backend = self.backend.clone();
+                let ids_for_call = message_ids.clone();
+                self.spawn_request(request_id, RequestKind::DeleteMessages, async move {
+                    backend.delete_messages(peer_id, ids_for_call).await?;
+                    Ok(ActorReply::Deleted {
+                        peer_id,
+                        message_ids,
+                    })
+                });
+            }
+            Command::ForwardMessages {
+                from_peer,
+                to_peer,
+                message_ids,
+            } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::ForwardMessages, async move {
+                    let sent = backend
+                        .forward_messages(from_peer, to_peer, message_ids)
+                        .await?;
+                    Ok(ActorReply::SentMany(sent))
+                });
+            }
+            Command::SendTyping { peer_id } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::SendTyping, async move {
+                    backend.send_typing(peer_id).await?;
+                    Ok(ActorReply::Typing { peer_id })
+                });
+            }
+            Command::DownloadMedia {
+                peer_id,
+                message_id,
+            } => {
+                let backend = self.backend.clone();
+                let target_path = self
+                    .config
+                    .media_cache_root
+                    .join(format!("peer_{}_msg_{}.bin", peer_id.0, message_id.0));
+                let target_for_reply = target_path.clone();
+                self.spawn_request(request_id, RequestKind::DownloadMedia, async move {
+                    let target_str = target_path.to_string_lossy().into_owned();
+                    let bytes = backend
+                        .download_media(peer_id, message_id, target_str)
+                        .await?;
+                    Ok(ActorReply::Downloaded {
+                        peer_id,
+                        message_id,
+                        path: target_for_reply.to_string_lossy().into_owned(),
+                        bytes,
+                    })
+                });
+            }
+            Command::UploadFile { peer_id, path } => {
+                let total = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+                self.emit(Event::UploadProgress {
+                    request_id,
+                    uploaded: 0,
+                    total,
+                })
+                .await;
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::UploadFile, async move {
+                    let message = backend.upload_file(peer_id, path).await?;
+                    Ok(ActorReply::Sent(message))
+                });
+            }
+            Command::CancelDownload { request_id: id }
+            | Command::CancelUpload { request_id: id } => {
+                self.cancel_request(id);
+            }
+            Command::SearchLocal { query } => {
+                self.spawn_search(request_id, SearchScope::Local, query, now);
+            }
+            Command::SearchGlobal { query } => {
+                self.spawn_search(request_id, SearchScope::Global, query, now);
+            }
+            Command::SearchInChat { peer_id, query } => {
+                self.spawn_search(request_id, SearchScope::Chat(peer_id), query, now);
+            }
+            Command::LoadSelf => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LoadSelf, async move {
+                    let peer = backend.load_self().await?;
+                    Ok(ActorReply::Peer(peer))
+                });
+            }
+            Command::UpdateProfile {
+                first_name,
+                last_name,
+                bio,
+            } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::UpdateProfile, async move {
+                    backend.update_profile(first_name, last_name, bio).await?;
+                    let peer = backend.load_self().await?;
+                    Ok(ActorReply::Peer(peer))
+                });
+            }
+            Command::LoadSessions => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LoadSessions, async move {
+                    let sessions = backend.load_sessions().await?;
+                    Ok(ActorReply::Sessions(sessions))
+                });
+            }
+            Command::TerminateSession { session_id } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::TerminateSession, async move {
+                    backend.terminate_session(session_id).await?;
+                    let sessions = backend.load_sessions().await?;
+                    Ok(ActorReply::Sessions(sessions))
+                });
+            }
+            Command::LoadAccounts => {
+                let accounts = match &self.store {
+                    Some(store) => match store.list_accounts().await {
+                        Ok(records) => records.into_iter().map(account_info).collect(),
+                        Err(error) => {
+                            self.emit_error(Some(request_id), ApiError::Storage(error.to_string()))
+                                .await;
+                            return;
+                        }
+                    },
+                    None => Vec::new(),
+                };
+                self.emit(Event::AccountsLoaded {
+                    request_id,
+                    accounts,
+                })
+                .await;
+            }
+            Command::StartAccount { account_id } => {
+                if account_id != self.config.account_id {
+                    self.emit_error(
+                        Some(request_id),
+                        ApiError::NotFound(format!("account {} not found", account_id)),
+                    )
+                    .await;
+                    return;
+                }
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::StartAccount, async move {
+                    backend.start().await?;
+                    Ok(ActorReply::Unit)
+                });
+            }
+            Command::StopAccount { account_id } => {
+                if account_id != self.config.account_id {
+                    self.emit_error(
+                        Some(request_id),
+                        ApiError::NotFound(format!("account {} not found", account_id)),
+                    )
+                    .await;
+                    return;
+                }
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::StopAccount, async move {
+                    backend.stop().await?;
+                    Ok(ActorReply::Unit)
+                });
+            }
+            Command::LogoutAccount { account_id } => {
+                if account_id != self.config.account_id {
+                    self.emit_error(
+                        Some(request_id),
+                        ApiError::NotFound(format!("account {} not found", account_id)),
+                    )
+                    .await;
+                    return;
+                }
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LogoutAccount, async move {
+                    backend.logout().await?;
+                    Ok(ActorReply::Unit)
+                });
+            }
+            Command::SetActiveAccount { account_id } => {
+                if account_id == self.config.account_id {
+                    self.state.active = true;
+                } else {
+                    self.emit_error(
+                        Some(request_id),
+                        ApiError::NotFound(format!("account {} not found", account_id)),
+                    )
+                    .await;
+                }
+            }
+            Command::Reconnect => {
+                self.spawn_reconnect(Some(request_id));
+            }
+            Command::UpdateFolderFilter { .. } => {
+                self.emit_error(
+                    Some(request_id),
+                    ApiError::unsupported("folder editing is deferred"),
+                )
+                .await;
+            }
+        }
+    }
+
+    pub(super) fn spawn_search(
+        &mut self,
+        request_id: RequestId,
+        scope: SearchScope,
+        query: String,
+        now: Instant,
+    ) {
+        if let Some(previous) = self.latest_search.insert(scope, request_id) {
+            self.cancel_request(previous);
+        }
+        self.search_scopes.insert(request_id, scope);
+        let backend = self.backend.clone();
+        let store = self.store.clone();
+        let debounce = self.config.search_debounce;
+        let snapshot: Vec<Message> = self.state.messages.values().cloned().collect();
+        let query_for_call = query.clone();
+        let token = CancellationToken::new();
+        self.tokens.insert(request_id, token.clone());
+        let span = tracing::info_span!(
+            "runtime.search",
+            account = %self.config.account_id,
+            request_id = %request_id,
+            scope = ?scope
+        );
+        let _ = now;
+        self.tasks.spawn(
+            async move {
+                if !debounce.is_zero() {
+                    tokio::select! {
+                        _ = tokio::time::sleep(debounce) => {}
+                        _ = token.cancelled() => {
+                            return Completion::Cancelled {
+                                request_id,
+                                kind: search_kind(scope),
+                            };
+                        }
+                    }
+                }
+                let result =
+                    match scope {
+                        SearchScope::Local => {
+                            match search_local(store.as_ref(), &snapshot, &query_for_call).await {
+                                Ok(messages) => Ok(ActorReply::SearchResults {
+                                    query: query_for_call,
+                                    messages,
+                                }),
+                                Err(error) => Err(error),
+                            }
+                        }
+                        SearchScope::Global => backend
+                            .search_global(query_for_call.clone())
+                            .await
+                            .map(|messages| ActorReply::SearchResults {
+                                query: query_for_call,
+                                messages,
+                            }),
+                        SearchScope::Chat(peer_id) => backend
+                            .search_in_chat(peer_id, query_for_call.clone())
+                            .await
+                            .map(|messages| ActorReply::SearchResults {
+                                query: query_for_call,
+                                messages,
+                            }),
+                    };
+                Completion::Command {
+                    request_id,
+                    kind: search_kind(scope),
+                    result: Box::new(result),
+                }
+            }
+            .instrument(span),
+        );
+    }
+
+    pub(super) fn spawn_reconnect(&mut self, request_id: Option<RequestId>) {
+        if self.reconnect_in_progress {
+            return;
+        }
+        self.reconnect_in_progress = true;
+        let backend = self.backend.clone();
+        let config = self.config.clone();
+        let span = tracing::info_span!(
+            "runtime.reconnect",
+            account = %self.config.account_id,
+            request_id = ?request_id
+        );
+        self.tasks.spawn(
+            async move {
+                let result = reconnect_with_backoff(&backend, &config).await;
+                Completion::Reconnect { request_id, result }
+            }
+            .instrument(span),
+        );
+    }
+}

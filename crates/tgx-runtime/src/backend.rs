@@ -1,0 +1,202 @@
+use std::future::Future;
+use std::pin::Pin;
+
+use tgx_core::api::{ApiError, HistoryDirection};
+use tgx_core::model::{AccountId, Dialog, Folder, FolderId, Message, MessageId, Peer, PeerId};
+use tokio::sync::mpsc;
+
+/// Boxed future used by the backend trait so both real and fake backends stay
+/// object-free while remaining `Send + 'static` for actor tasks.
+pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DialogPage {
+    pub dialogs: Vec<Dialog>,
+    pub peers: Vec<Peer>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryPage {
+    pub messages: Vec<Message>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignInOutcome {
+    Authorized { account_id: AccountId },
+    PasswordRequired { hint: Option<String> },
+    SignUpRequired,
+    InvalidCode,
+    Expired,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasswordOutcome {
+    Authorized { account_id: AccountId },
+    InvalidPassword,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionInfo {
+    pub id: String,
+    pub current: bool,
+    pub device: String,
+    pub platform: String,
+}
+
+/// Telegram update cursor used for gap detection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UpdateCursor {
+    pub pts: i64,
+    pub seq: i64,
+    pub date: i64,
+}
+
+/// Normalized update payloads; no grammers types cross this boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackendUpdate {
+    MessageUpsert(Message),
+    MessageEdited(Message),
+    MessageDeleted {
+        peer_id: PeerId,
+        message_id: MessageId,
+    },
+    ReadInbox {
+        peer_id: PeerId,
+        max_message_id: MessageId,
+    },
+    Typing {
+        peer_id: PeerId,
+        typing: bool,
+    },
+    Presence {
+        peer_id: PeerId,
+        online: bool,
+    },
+    Connection(tgx_core::api::ConnectionState),
+    FloodWait {
+        seconds: u64,
+    },
+    SessionRevoked(ApiError),
+    /// Reaction updates are accepted but deliberately do not mutate messages in
+    /// the MVP model.
+    ReactionsIgnored {
+        peer_id: PeerId,
+        message_id: MessageId,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateEnvelope {
+    pub cursor: Option<UpdateCursor>,
+    pub payload: BackendUpdate,
+}
+
+/// Transport boundary implemented by the live grammers backend and fakes.
+pub trait RuntimeBackend: Clone + Send + Sync + 'static {
+    fn subscribe_updates(&self) -> BoxFuture<Result<mpsc::Receiver<UpdateEnvelope>, ApiError>>;
+    fn start(&self) -> BoxFuture<Result<(), ApiError>>;
+    fn stop(&self) -> BoxFuture<Result<(), ApiError>>;
+    fn shutdown(&self) -> BoxFuture<Result<(), ApiError>>;
+    fn reconnect(&self) -> BoxFuture<Result<(), ApiError>>;
+    fn is_authorized(&self) -> BoxFuture<Result<bool, ApiError>>;
+
+    fn request_login_code(&self, phone: String) -> BoxFuture<Result<(), ApiError>>;
+    fn submit_login_code(&self, code: String) -> BoxFuture<Result<SignInOutcome, ApiError>>;
+    fn check_password(&self, password: String) -> BoxFuture<Result<PasswordOutcome, ApiError>>;
+    fn sign_up(
+        &self,
+        first_name: String,
+        last_name: String,
+    ) -> BoxFuture<Result<SignInOutcome, ApiError>>;
+    fn request_qr_login(&self) -> BoxFuture<Result<(), ApiError>>;
+    fn cancel_auth(&self) -> BoxFuture<Result<(), ApiError>>;
+    fn logout(&self) -> BoxFuture<Result<(), ApiError>>;
+
+    fn load_dialogs(
+        &self,
+        folder_id: Option<FolderId>,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> BoxFuture<Result<DialogPage, ApiError>>;
+    fn load_history(
+        &self,
+        peer_id: PeerId,
+        anchor: Option<MessageId>,
+        limit: u32,
+        direction: HistoryDirection,
+    ) -> BoxFuture<Result<HistoryPage, ApiError>>;
+    fn load_message(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+    ) -> BoxFuture<Result<Option<Message>, ApiError>>;
+    fn mark_read(
+        &self,
+        peer_id: PeerId,
+        up_to_message_id: MessageId,
+    ) -> BoxFuture<Result<(), ApiError>>;
+
+    fn send_text(
+        &self,
+        peer_id: PeerId,
+        text: String,
+        reply_to: Option<MessageId>,
+    ) -> BoxFuture<Result<Message, ApiError>>;
+    fn send_media(
+        &self,
+        peer_id: PeerId,
+        media_path: String,
+        caption: Option<String>,
+    ) -> BoxFuture<Result<Message, ApiError>>;
+    fn upload_file(&self, peer_id: PeerId, path: String) -> BoxFuture<Result<Message, ApiError>>;
+    fn download_media(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        target_path: String,
+    ) -> BoxFuture<Result<Option<u64>, ApiError>>;
+    fn send_album(
+        &self,
+        peer_id: PeerId,
+        media_paths: Vec<String>,
+    ) -> BoxFuture<Result<Vec<Message>, ApiError>>;
+    fn edit_message(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        text: String,
+    ) -> BoxFuture<Result<Message, ApiError>>;
+    fn delete_messages(
+        &self,
+        peer_id: PeerId,
+        message_ids: Vec<MessageId>,
+    ) -> BoxFuture<Result<(), ApiError>>;
+    fn forward_messages(
+        &self,
+        from_peer: PeerId,
+        to_peer: PeerId,
+        message_ids: Vec<MessageId>,
+    ) -> BoxFuture<Result<Vec<Message>, ApiError>>;
+    fn send_typing(&self, peer_id: PeerId) -> BoxFuture<Result<(), ApiError>>;
+
+    fn load_folders(&self) -> BoxFuture<Result<Vec<Folder>, ApiError>>;
+    fn search_global(&self, query: String) -> BoxFuture<Result<Vec<Message>, ApiError>>;
+    fn search_in_chat(
+        &self,
+        peer_id: PeerId,
+        query: String,
+    ) -> BoxFuture<Result<Vec<Message>, ApiError>>;
+
+    fn load_self(&self) -> BoxFuture<Result<Peer, ApiError>>;
+    fn update_profile(
+        &self,
+        first_name: Option<String>,
+        last_name: Option<String>,
+        bio: Option<String>,
+    ) -> BoxFuture<Result<(), ApiError>>;
+    fn load_sessions(&self) -> BoxFuture<Result<Vec<SessionInfo>, ApiError>>;
+    fn terminate_session(&self, session_id: String) -> BoxFuture<Result<(), ApiError>>;
+}

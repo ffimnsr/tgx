@@ -1,0 +1,511 @@
+use super::*;
+
+impl<B: RuntimeBackend> RuntimeActor<B> {
+    pub(super) async fn handle_completion(&mut self, completion: Completion) {
+        match completion {
+            Completion::Cancelled { request_id, kind } => {
+                self.tokens.remove(&request_id);
+                if kind == RequestKind::SendText {
+                    if let Some(local_id) = self.send_requests.remove(&request_id) {
+                        self.state.mark_send_failed(&local_id);
+                        self.emit(Event::MessageSendFailed {
+                            local_id,
+                            error: ApiError::Network("request cancelled".to_string()),
+                        })
+                        .await;
+                    }
+                }
+            }
+            Completion::Command {
+                request_id,
+                kind,
+                result,
+            } => {
+                self.tokens.remove(&request_id);
+                match *result {
+                    Ok(reply) => self.handle_reply(request_id, kind, reply).await,
+                    Err(error) => {
+                        self.search_scopes.remove(&request_id);
+                        self.handle_request_error(request_id, kind, error).await
+                    }
+                }
+            }
+            Completion::ReadFlush {
+                peer_id,
+                up_to,
+                result,
+            } => match result {
+                Ok(()) => {
+                    self.emit(Event::ReadReceiptChanged {
+                        peer_id,
+                        up_to_message_id: up_to,
+                    })
+                    .await;
+                }
+                Err(error) => {
+                    self.handle_request_error(RequestId(0), RequestKind::Media, error)
+                        .await;
+                }
+            },
+            Completion::Reconnect { request_id, result } => {
+                self.reconnect_in_progress = false;
+                match result {
+                    Ok(()) => {
+                        self.state.connection = ConnectionState::Connected;
+                        self.emit(Event::Reconnected {
+                            request_id: request_id.unwrap_or(RequestId(0)),
+                        })
+                        .await;
+                        self.emit(Event::ConnectionChanged {
+                            state: ConnectionState::Connected,
+                        })
+                        .await;
+                    }
+                    Err(error) => {
+                        self.handle_request_error(
+                            request_id.unwrap_or(RequestId(0)),
+                            RequestKind::Reconnect,
+                            error,
+                        )
+                        .await;
+                    }
+                }
+            }
+            Completion::UpdateReconcile {
+                request_id,
+                peer_id,
+                result,
+            } => match result {
+                Ok(page) => {
+                    let changed = self.state.merge_messages(&page.messages);
+                    for message in &changed {
+                        self.persist_message(message).await;
+                    }
+                    self.emit(Event::HistoryPageLoaded {
+                        request_id,
+                        peer_id,
+                        messages: changed,
+                        has_more: page.has_more,
+                    })
+                    .await;
+                }
+                Err(error) => {
+                    self.emit_error(Some(request_id), error).await;
+                }
+            },
+        }
+    }
+
+    pub(super) async fn handle_reply(
+        &mut self,
+        request_id: RequestId,
+        kind: RequestKind,
+        reply: ActorReply,
+    ) {
+        match (kind, reply) {
+            (RequestKind::RequestLoginCode, ActorReply::LoginCodeSent { phone }) => {
+                self.state.auth_state = AuthState::WaitingForCode;
+                self.state.auth_attempt = Some(request_id.0);
+                self.emit(Event::CodeSent { request_id, phone }).await;
+                self.emit(Event::AuthStateChanged {
+                    request_id,
+                    state: AuthState::WaitingForCode,
+                })
+                .await;
+            }
+            (RequestKind::SubmitLoginCode, ActorReply::SignIn(outcome)) => {
+                self.handle_sign_in_outcome(request_id, outcome).await;
+            }
+            (RequestKind::CheckPassword, ActorReply::Password(outcome)) => match outcome {
+                PasswordOutcome::Authorized { account_id } => {
+                    self.complete_login(request_id, account_id).await;
+                }
+                PasswordOutcome::InvalidPassword => {
+                    self.emit(Event::AuthFailed {
+                        request_id,
+                        error: ApiError::Auth("password_hash_invalid".to_string()),
+                    })
+                    .await;
+                }
+            },
+            (RequestKind::SignUp, ActorReply::SignIn(outcome)) => {
+                self.handle_sign_in_outcome(request_id, outcome).await;
+            }
+            (RequestKind::RequestQrLogin, ActorReply::Unit) => {
+                self.emit(Event::AuthFailed {
+                    request_id,
+                    error: ApiError::unsupported("QR login is deferred"),
+                })
+                .await;
+            }
+            (RequestKind::CancelAuth, ActorReply::Unit) => {
+                self.state.auth_state = AuthState::LoggedOut;
+                self.state.auth_attempt = None;
+                self.emit(Event::AuthStateChanged {
+                    request_id,
+                    state: AuthState::LoggedOut,
+                })
+                .await;
+            }
+            (RequestKind::LoadDialogs, ActorReply::Dialogs(page)) => {
+                self.state.merge_peers(&page.peers);
+                self.state.merge_dialogs(&page.dialogs);
+                for peer in &page.peers {
+                    self.persist_peer(peer).await;
+                }
+                for dialog in &page.dialogs {
+                    self.persist_dialog(dialog).await;
+                }
+                let dialogs = self.state.sorted_dialogs(self.state.active_folder);
+                let peers: Vec<Peer> = dialogs
+                    .iter()
+                    .filter_map(|dialog| self.state.peers.get(&dialog.peer_id).cloned())
+                    .collect();
+                self.emit(Event::DialogsLoaded {
+                    request_id,
+                    dialogs,
+                    peers,
+                })
+                .await;
+            }
+            (RequestKind::LoadFolders, ActorReply::Folders(folders)) => {
+                self.state.folders = folders.clone();
+                for folder in &folders {
+                    self.persist_folder(folder).await;
+                }
+                self.emit(Event::FolderListLoaded {
+                    request_id,
+                    folders,
+                })
+                .await;
+            }
+            (RequestKind::LoadHistory, ActorReply::History { peer_id, page }) => {
+                let changed = self.state.merge_messages(&page.messages);
+                for message in &changed {
+                    self.persist_message(message).await;
+                }
+                self.emit(Event::HistoryPageLoaded {
+                    request_id,
+                    peer_id,
+                    messages: changed,
+                    has_more: page.has_more,
+                })
+                .await;
+            }
+            (RequestKind::LoadMessage, ActorReply::Message(Some(message))) => {
+                let changed = self.state.upsert_message(message.clone());
+                if changed {
+                    self.persist_message(&message).await;
+                }
+                self.emit(Event::MessageUpserted { message }).await;
+            }
+            (RequestKind::LoadMessage, ActorReply::Message(None)) => {
+                self.emit_error(
+                    Some(request_id),
+                    ApiError::NotFound("message not found".to_string()),
+                )
+                .await;
+            }
+            (RequestKind::SendText, ActorReply::Sent(mut message)) => {
+                let local_id = self.send_requests.remove(&request_id).or_else(|| {
+                    self.state
+                        .pending_sends
+                        .values()
+                        .find(|pending| pending.request_id == request_id)
+                        .and_then(|pending| pending.message.local_id.clone())
+                });
+                if let Some(local_id) = local_id {
+                    self.state.pending_sends.remove(&local_id);
+                    message.send_state = SendState::Sent;
+                    message.local_id = Some(local_id.clone());
+                    self.state.upsert_message(message.clone());
+                    self.persist_message(&message).await;
+                    self.emit(Event::MessageSendAcked { local_id, message })
+                        .await;
+                } else {
+                    self.state.upsert_message(message.clone());
+                    self.persist_message(&message).await;
+                    self.emit(Event::MessageUpserted { message }).await;
+                }
+            }
+            (RequestKind::SendMedia, ActorReply::Sent(message)) => {
+                self.state.upsert_message(message.clone());
+                self.persist_message(&message).await;
+                self.emit(Event::MessageUpserted { message }).await;
+            }
+            (RequestKind::UploadFile, ActorReply::Sent(message)) => {
+                self.state.upsert_message(message.clone());
+                self.persist_message(&message).await;
+                self.emit(Event::UploadFinished {
+                    request_id,
+                    message: Some(message.clone()),
+                })
+                .await;
+                self.emit(Event::MessageUpserted { message }).await;
+            }
+            (
+                RequestKind::DownloadMedia,
+                ActorReply::Downloaded {
+                    peer_id,
+                    message_id,
+                    path,
+                    bytes,
+                },
+            ) => {
+                self.emit(Event::DownloadProgress {
+                    request_id,
+                    peer_id,
+                    message_id,
+                    downloaded: bytes.unwrap_or(0),
+                    total: bytes,
+                })
+                .await;
+                self.emit(Event::DownloadFinished {
+                    request_id,
+                    path: Some(path),
+                })
+                .await;
+            }
+            (RequestKind::SendAlbum, ActorReply::SentMany(messages))
+            | (RequestKind::ForwardMessages, ActorReply::SentMany(messages)) => {
+                for message in messages {
+                    self.state.upsert_message(message.clone());
+                    self.persist_message(&message).await;
+                    self.emit(Event::MessageUpserted { message }).await;
+                }
+            }
+            (RequestKind::EditMessage, ActorReply::Sent(message)) => {
+                self.state.upsert_message(message.clone());
+                self.persist_message(&message).await;
+                self.emit(Event::MessageEdited { message }).await;
+            }
+            (
+                RequestKind::DeleteMessages,
+                ActorReply::Deleted {
+                    peer_id,
+                    message_ids,
+                },
+            ) => {
+                for message_id in message_ids {
+                    self.state.delete_message(peer_id, message_id);
+                    if let Some(store) = &self.store {
+                        let _ = store.delete_message(peer_id.0, message_id.0 as i64).await;
+                    }
+                    self.emit(Event::MessageDeleted {
+                        peer_id,
+                        message_id,
+                    })
+                    .await;
+                }
+            }
+            (RequestKind::SendTyping, ActorReply::Typing { peer_id }) => {
+                self.emit(Event::TypingChanged {
+                    peer_id,
+                    typing: true,
+                })
+                .await;
+                let deadline = Instant::now() + self.config.typing_ttl;
+                self.state.schedule_typing(peer_id, deadline);
+            }
+            (RequestKind::SearchLocal, ActorReply::SearchResults { query, messages })
+            | (RequestKind::SearchGlobal, ActorReply::SearchResults { query, messages })
+            | (RequestKind::SearchInChat, ActorReply::SearchResults { query, messages }) => {
+                let scope = self
+                    .search_scopes
+                    .remove(&request_id)
+                    .unwrap_or(match kind {
+                        RequestKind::SearchLocal => SearchScope::Local,
+                        RequestKind::SearchGlobal => SearchScope::Global,
+                        RequestKind::SearchInChat => self
+                            .state
+                            .active_peer
+                            .map(SearchScope::Chat)
+                            .unwrap_or(SearchScope::Global),
+                        _ => SearchScope::Global,
+                    });
+                if self.latest_search.get(&scope) == Some(&request_id) {
+                    self.emit(Event::SearchResults {
+                        request_id,
+                        query,
+                        messages,
+                    })
+                    .await;
+                }
+            }
+            (RequestKind::LoadSelf, ActorReply::Peer(peer))
+            | (RequestKind::UpdateProfile, ActorReply::Peer(peer)) => {
+                self.state.peers.insert(peer.id, peer.clone());
+                self.emit(Event::SelfUpdated { peer }).await;
+            }
+            (RequestKind::LoadSessions, ActorReply::Sessions(sessions))
+            | (RequestKind::TerminateSession, ActorReply::Sessions(sessions)) => {
+                let session_ids = sessions.into_iter().map(|session| session.id).collect();
+                self.emit(Event::SessionListUpdated {
+                    request_id,
+                    session_ids,
+                })
+                .await;
+            }
+            (RequestKind::StartAccount, ActorReply::Unit) => {
+                self.state.connection = ConnectionState::Connected;
+                self.emit(Event::ConnectionChanged {
+                    state: ConnectionState::Connected,
+                })
+                .await;
+            }
+            (RequestKind::StopAccount, ActorReply::Unit) => {
+                self.state.connection = ConnectionState::Disconnected;
+                self.emit(Event::ConnectionChanged {
+                    state: ConnectionState::Disconnected,
+                })
+                .await;
+            }
+            (RequestKind::LogoutAccount, ActorReply::Unit) => {
+                self.state.auth_state = AuthState::LoggedOut;
+                self.state.connection = ConnectionState::Disconnected;
+                self.emit(Event::AuthStateChanged {
+                    request_id,
+                    state: AuthState::LoggedOut,
+                })
+                .await;
+                if let (Some(store), Ok(account_id)) =
+                    (&self.store, self.config.account_id.0.parse::<i64>())
+                {
+                    let _ = store.remove_account(account_id).await;
+                }
+            }
+            _ => {
+                self.emit_error(
+                    Some(request_id),
+                    ApiError::Internal("unexpected runtime reply".to_string()),
+                )
+                .await;
+            }
+        }
+    }
+
+    pub(super) async fn handle_sign_in_outcome(
+        &mut self,
+        request_id: RequestId,
+        outcome: SignInOutcome,
+    ) {
+        match outcome {
+            SignInOutcome::Authorized { account_id } => {
+                self.complete_login(request_id, account_id).await;
+            }
+            SignInOutcome::PasswordRequired { hint } => {
+                self.state.auth_state = AuthState::WaitingForPassword;
+                self.emit(Event::PasswordRequired { request_id, hint })
+                    .await;
+                self.emit(Event::AuthStateChanged {
+                    request_id,
+                    state: AuthState::WaitingForPassword,
+                })
+                .await;
+            }
+            SignInOutcome::SignUpRequired => {
+                self.state.auth_state = AuthState::LoggedOut;
+                self.state.auth_attempt = None;
+                self.emit(Event::AuthFailed {
+                    request_id,
+                    error: ApiError::Auth("sign_up_required".to_string()),
+                })
+                .await;
+            }
+            SignInOutcome::InvalidCode => {
+                self.emit(Event::AuthFailed {
+                    request_id,
+                    error: ApiError::Auth("phone_code_invalid".to_string()),
+                })
+                .await;
+            }
+            SignInOutcome::Expired => {
+                self.state.auth_state = AuthState::LoggedOut;
+                self.state.auth_attempt = None;
+                self.emit(Event::AuthFailed {
+                    request_id,
+                    error: ApiError::Auth("phone_code_expired".to_string()),
+                })
+                .await;
+            }
+        }
+    }
+
+    pub(super) async fn complete_login(&mut self, request_id: RequestId, account_id: AccountId) {
+        self.state.auth_state = AuthState::Authorized;
+        self.state.auth_attempt = None;
+        self.auth_request = None;
+        self.emit(Event::LoginCompleted {
+            request_id,
+            account_id,
+        })
+        .await;
+        self.emit(Event::AuthStateChanged {
+            request_id,
+            state: AuthState::Authorized,
+        })
+        .await;
+    }
+
+    pub(super) async fn handle_request_error(
+        &mut self,
+        request_id: RequestId,
+        kind: RequestKind,
+        error: ApiError,
+    ) {
+        if let Some(seconds) = flood_wait_seconds(&error.to_string()) {
+            self.state.set_flood_wait(Instant::now(), seconds);
+            self.emit(Event::FloodWaitStarted {
+                request_id,
+                seconds,
+            })
+            .await;
+        }
+        if is_invalid_session_error(&error.to_string()) {
+            self.state.auth_state = AuthState::LoggedOut;
+            self.state.connection = ConnectionState::Disconnected;
+            self.emit(Event::SessionRevoked {
+                error: error.clone(),
+            })
+            .await;
+            self.emit(Event::AuthStateChanged {
+                request_id,
+                state: AuthState::LoggedOut,
+            })
+            .await;
+        }
+
+        match kind {
+            RequestKind::SendText => {
+                if let Some(local_id) = self.send_requests.remove(&request_id) {
+                    self.state.mark_send_failed(&local_id);
+                    self.emit(Event::MessageSendFailed { local_id, error })
+                        .await;
+                } else {
+                    self.emit_error(Some(request_id), error).await;
+                }
+            }
+            RequestKind::RequestLoginCode
+            | RequestKind::SubmitLoginCode
+            | RequestKind::CheckPassword
+            | RequestKind::SignUp
+            | RequestKind::RequestQrLogin
+            | RequestKind::CancelAuth => {
+                self.emit(Event::AuthFailed { request_id, error }).await;
+            }
+            RequestKind::Reconnect => {
+                if !is_invalid_session_error(&error.to_string()) {
+                    self.state.connection = ConnectionState::Disconnected;
+                    self.emit(Event::ConnectionChanged {
+                        state: ConnectionState::Disconnected,
+                    })
+                    .await;
+                }
+                self.emit_error(Some(request_id), error).await;
+            }
+            _ => {
+                self.emit_error(Some(request_id), error).await;
+            }
+        }
+    }
+}

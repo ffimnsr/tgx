@@ -1,3 +1,13 @@
+[workspace]
+members = [
+    ".",
+    "crates/tgx-core",
+    "crates/tgx-store",
+    "crates/tgx-runtime",
+    "crates/tgx-desktop",
+]
+resolver = "2"
+
 [package]
 name = "tgx"
 version = "0.2.2"
@@ -5,14 +15,19 @@ edition = "2021"
 description = "A CLI tool for downloading Telegram media via MTProto"
 license = "MIT"
 authors = ["Edward Fitz Abucay"]
+repository = "https://github.com/ffimnsr/tgx"
+readme = "README.md"
+keywords = ["telegram", "mtproto", "download", "cli"]
+categories = ["command-line-utilities"]
 
 [[bin]]
 name = "tgx"
 path = "src/main.rs"
 
 [dependencies]
+tgx-core = { path = "crates/tgx-core" }
 grammers-client = "0.9"
-grammers-session = "0.9"
+grammers-session = { version = "0.9", default-features = false }
 clap = { version = "4.6.1", features = ["derive"] }
 clap_complete = "4.6.1"
 tokio = { version = "1.52.0", features = ["full"] }
@@ -26,3 +41,11 @@ regex = "1"
 dotenvy = "0.15"
 toml = "1.1.2"
 sha2 = "0.10"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[dev-dependencies]
+tempfile = "3"

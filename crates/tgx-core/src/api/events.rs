@@ -1,0 +1,205 @@
+use crate::api::ApiError;
+use crate::model::{
+    AccountId, AccountInfo, Dialog, Folder, LocalMessageId, Message, MessageId, Peer, PeerId,
+    RequestId,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthState {
+    LoggedOut,
+    WaitingForCode,
+    WaitingForPassword,
+    Authorized,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionState {
+    Disconnected,
+    Connecting,
+    Connected,
+    Reconnecting,
+}
+
+/// Normalized events emitted by the Telegram runtime or deterministic fakes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Event {
+    // Auth
+    AuthStateChanged {
+        request_id: RequestId,
+        state: AuthState,
+    },
+    CodeSent {
+        request_id: RequestId,
+        phone: String,
+    },
+    PasswordRequired {
+        request_id: RequestId,
+        hint: Option<String>,
+    },
+    LoginCompleted {
+        request_id: RequestId,
+        account_id: AccountId,
+    },
+    AuthFailed {
+        request_id: RequestId,
+        error: ApiError,
+    },
+
+    // Accounts
+    AccountsLoaded {
+        request_id: RequestId,
+        accounts: Vec<AccountInfo>,
+    },
+
+    // Connection
+    ConnectionChanged {
+        state: ConnectionState,
+    },
+    FloodWaitStarted {
+        request_id: RequestId,
+        seconds: u64,
+    },
+    Reconnected {
+        request_id: RequestId,
+    },
+    SessionRevoked {
+        error: ApiError,
+    },
+
+    // Dialogs / history
+    DialogsLoaded {
+        request_id: RequestId,
+        dialogs: Vec<Dialog>,
+        #[serde(default)]
+        peers: Vec<Peer>,
+    },
+    FolderListLoaded {
+        request_id: RequestId,
+        folders: Vec<Folder>,
+    },
+    HistoryPageLoaded {
+        request_id: RequestId,
+        peer_id: PeerId,
+        messages: Vec<Message>,
+        has_more: bool,
+    },
+    HistoryGapDetected {
+        request_id: RequestId,
+        peer_id: PeerId,
+    },
+
+    // Messages
+    MessageUpserted {
+        message: Message,
+    },
+    MessageEdited {
+        message: Message,
+    },
+    MessageDeleted {
+        peer_id: PeerId,
+        message_id: MessageId,
+    },
+    MessageSendAcked {
+        local_id: LocalMessageId,
+        message: Message,
+    },
+    MessageSendFailed {
+        local_id: LocalMessageId,
+        error: ApiError,
+    },
+
+    // Presence / read
+    UnreadChanged {
+        peer_id: PeerId,
+        unread_count: u32,
+    },
+    TypingChanged {
+        peer_id: PeerId,
+        typing: bool,
+    },
+    PresenceChanged {
+        peer_id: PeerId,
+        online: bool,
+    },
+    ReadReceiptChanged {
+        peer_id: PeerId,
+        up_to_message_id: MessageId,
+    },
+
+    // Media
+    DownloadProgress {
+        request_id: RequestId,
+        peer_id: PeerId,
+        message_id: MessageId,
+        downloaded: u64,
+        total: Option<u64>,
+    },
+    DownloadFinished {
+        request_id: RequestId,
+        path: Option<String>,
+    },
+    UploadProgress {
+        request_id: RequestId,
+        uploaded: u64,
+        total: u64,
+    },
+    UploadFinished {
+        request_id: RequestId,
+        message: Option<Message>,
+    },
+    ThumbnailReady {
+        request_id: RequestId,
+        message_id: MessageId,
+        path: String,
+    },
+
+    // Other
+    SearchResults {
+        request_id: RequestId,
+        query: String,
+        messages: Vec<Message>,
+    },
+    SelfUpdated {
+        peer: Peer,
+    },
+    SessionListUpdated {
+        request_id: RequestId,
+        session_ids: Vec<String>,
+    },
+    Error {
+        request_id: Option<RequestId>,
+        error: ApiError,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_event_serialization_roundtrip() {
+        let event = Event::HistoryPageLoaded {
+            request_id: RequestId(1),
+            peer_id: PeerId(2),
+            messages: Vec::new(),
+            has_more: true,
+        };
+        let json = serde_json::to_string(&event).unwrap();
+        let decoded: Event = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, event);
+    }
+
+    #[test]
+    fn test_connection_event_roundtrip() {
+        let event = Event::ConnectionChanged {
+            state: ConnectionState::Reconnecting,
+        };
+        let json = serde_json::to_string(&event).unwrap();
+        let decoded: Event = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, event);
+    }
+}

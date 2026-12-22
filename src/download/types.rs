@@ -1,6 +1,8 @@
-use anyhow::{bail, Result};
 use std::path::PathBuf;
 use std::time::Duration;
+
+pub use tgx_core::retry::RetryConfig;
+pub use tgx_core::timeout::TimeoutConfig;
 
 /// Options for the `download` command.
 pub struct DownloadArgs {
@@ -115,60 +117,12 @@ pub enum CaptionSidecarFormat {
     Json,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct RetryConfig {
-    pub(crate) retries: u32,
-    pub(crate) initial_delay: Duration,
-    pub(crate) max_delay: Duration,
-}
-
-impl RetryConfig {
-    pub fn new(retries: u32, initial_delay: Duration, max_delay: Duration) -> Result<Self> {
-        if initial_delay.is_zero() {
-            bail!("retry_delay_ms must be greater than zero");
-        }
-        if max_delay < initial_delay {
-            bail!("max_retry_delay_ms must be greater than or equal to retry_delay_ms");
-        }
-
-        Ok(Self {
-            retries,
-            initial_delay,
-            max_delay,
-        })
-    }
-
-    pub(crate) fn delay_for_attempt(&self, attempt: u32) -> Duration {
-        let factor = 2u32.saturating_pow(attempt.saturating_sub(1));
-        let base = self.initial_delay.saturating_mul(factor);
-        let capped = base.min(self.max_delay);
-        capped.saturating_add(Duration::from_millis(((attempt as u64) * 137) % 251))
-    }
-}
-
-impl Default for RetryConfig {
-    fn default() -> Self {
-        Self {
-            retries: 3,
-            initial_delay: Duration::from_secs(1),
-            max_delay: Duration::from_secs(30),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-pub(crate) struct TimeoutConfig {
-    pub(crate) request_timeout: Option<Duration>,
-    pub(crate) item_timeout: Option<Duration>,
-    pub(crate) batch_timeout: Option<Duration>,
-}
-
-impl TimeoutConfig {
-    pub(crate) fn from_args(args: &DownloadArgs) -> Self {
-        Self {
-            request_timeout: args.request_timeout,
-            item_timeout: args.item_timeout,
-            batch_timeout: args.batch_timeout,
+impl DownloadArgs {
+    pub(crate) fn timeouts(&self) -> TimeoutConfig {
+        TimeoutConfig {
+            request_timeout: self.request_timeout,
+            item_timeout: self.item_timeout,
+            batch_timeout: self.batch_timeout,
         }
     }
 }

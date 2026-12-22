@@ -1,0 +1,25 @@
+[package]
+name = "tgx-desktop"
+version = "0.2.2"
+edition = "2021"
+description = "Headless boot and auth state machine for the tgx desktop application"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+argon2 = "0.5"
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+getrandom = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+zeroize = "1"
+tgx-core = { path = "../tgx-core" }
+tgx-runtime = { path = "../tgx-runtime" }
+tgx-store = { path = "../tgx-store" }
+tokio = { version = "1.52.0", features = ["full"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1.52.0", features = ["full", "test-util"] }

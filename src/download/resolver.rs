@@ -1,7 +1,6 @@
 use anyhow::{bail, Context, Result};
 use grammers_client::message::Message;
 use grammers_client::peer::Peer;
-use grammers_client::tl;
 use grammers_session::types::PeerRef;
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
@@ -176,25 +175,16 @@ async fn fetch_reply_ids_once(
     loop {
         client.wait_for_pacing().await;
         let current_client = client.client().await;
-        let response = run_request(
+        let batch = tgx_core::api::raw_tl::get_reply_ids(
+            &current_client,
+            peer_ref,
+            msg_id,
+            offset_id,
+            offset_date,
+            100,
             timeouts.request_timeout,
-            "Comment thread request timed out",
-            current_client.invoke(&tl::functions::messages::GetReplies {
-                peer: peer_ref.into(),
-                msg_id,
-                offset_id,
-                offset_date,
-                add_offset: 0,
-                limit: 100,
-                max_id: 0,
-                min_id: 0,
-                hash: 0,
-            }),
         )
-        .await
-        .with_context(|| format!("Failed to fetch comments for message id={}", msg_id))??;
-
-        let batch = raw_message_ids(response);
+        .await?;
         if batch.is_empty() {
             break;
         }
@@ -217,29 +207,13 @@ async fn resolve_comment_peer_ref(
 ) -> Result<PeerRef> {
     client.wait_for_pacing().await;
     let current_client = client.client().await;
-    let response = run_request(
+    tgx_core::api::raw_tl::get_discussion_peer_ref(
+        &current_client,
+        peer_ref,
+        msg_id,
         timeouts.request_timeout,
-        "Discussion lookup timed out",
-        current_client.invoke(&tl::functions::messages::GetDiscussionMessage {
-            peer: peer_ref.into(),
-            msg_id,
-        }),
     )
     .await
-    .with_context(|| format!("Failed to resolve discussion for message id={}", msg_id))??;
-
-    let tl::enums::messages::DiscussionMessage::Message(discussion) = response;
-
-    for chat in discussion.chats {
-        let peer = Peer::from_raw(&current_client, chat);
-        if let Some(reply_peer_ref) = peer.to_ref().await {
-            if reply_peer_ref.id != peer_ref.id {
-                return Ok(reply_peer_ref);
-            }
-        }
-    }
-
-    Ok(peer_ref)
 }
 
 async fn fetch_messages_by_ids(
@@ -266,26 +240,6 @@ async fn fetch_messages_by_ids(
     messages.sort_by_key(Message::id);
     messages.dedup_by_key(|message| message.id());
     Ok(messages)
-}
-
-fn raw_message_ids(messages: tl::enums::messages::Messages) -> Vec<i32> {
-    use tl::enums::messages::Messages;
-
-    let messages = match messages {
-        Messages::Messages(result) => result.messages,
-        Messages::Slice(result) => result.messages,
-        Messages::ChannelMessages(result) => result.messages,
-        Messages::NotModified(_) => Vec::new(),
-    };
-
-    messages
-        .into_iter()
-        .filter_map(|message| match message {
-            tl::enums::Message::Empty(_) => None,
-            tl::enums::Message::Message(message) => Some(message.id),
-            tl::enums::Message::Service(message) => Some(message.id),
-        })
-        .collect()
 }
 
 async fn fetch_grouped_messages(

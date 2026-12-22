@@ -1,0 +1,47 @@
+33:// ── batch source types ─────────────────────────────────────────────────────────
+36:pub(crate) enum BatchSource {
+42:pub(crate) struct BatchLineRange {
+47:impl BatchLineRange {
+75:pub(crate) struct BatchEntry {
+80:pub(crate) struct BatchContext {
+110:pub(crate) struct ManifestReplayContext {
+138:struct LinkJobContext<'a> {
+170:struct BatchTaskResult {
+176:struct BatchResultContext<'a> {
+187:// ── batch source helpers ───────────────────────────────────────────────────────
+189:pub(crate) fn resolve_batch_source(
+212:pub(crate) fn checkpoint_path_for_batch_source(
+226:pub(crate) fn normalize_link_key(link: &str) -> String {
+239:pub(crate) fn checkpoint_path_for(list_path: &Path, override_path: Option<PathBuf>) -> PathBuf {
+251:// ── streaming batch input ──────────────────────────────────────────────────────
+257:pub(crate) fn spawn_batch_entry_stream(
+276:fn vec_to_entry_receiver(
+287:async fn stream_entries_task(
+390:fn parse_line(
+484:// ── CSV helpers (kept for direct use in tests) ─────────────────────────────────
+486:pub(crate) fn parse_csv_record(line: &str) -> Result<Vec<String>> {
+518:fn is_probably_link(value: &str) -> bool {
+525:fn extract_csv_link(row: &[String], selected_column: Option<usize>) -> Option<String> {
+540:// ── batch entry loading (only used in tests) ──────────────────────────────────
+542:#[cfg(test)]
+545:struct SourceLine {
+550:#[cfg(test)]
+551:fn parse_text_batch_entries(lines: &[SourceLine], line_range: BatchLineRange) -> Vec<BatchEntry> {
+568:#[cfg(test)]
+569:fn parse_csv_batch_entries(
+611:#[cfg(test)]
+612:fn parse_jsonl_batch_entries(
+658:// ── batch run-level entry points ───────────────────────────────────────────────
+666:pub(crate) async fn run_batch_downloads(
+707:pub(crate) async fn run_manifest_replay(
+767:// ── job loop ───────────────────────────────────────────────────────────────────
+769:async fn run_link_jobs(mut ctx: LinkJobContext<'_>) -> Result<()> {
+988:async fn handle_batch_result(result: BatchTaskResult, ctx: BatchResultContext<'_>) -> Result<()> {
+1078:pub(crate) fn should_stop_batch(
+1090:pub(crate) fn emit_download_result(value: &Value) -> Result<()> {
+1116:pub(crate) fn maybe_archive_result(path: Option<&Path>, value: &Value) -> Result<()> {
+1130:pub(crate) async fn load_completed_links(path: &Path) -> Result<HashSet<String>> {
+1146:pub(crate) async fn load_failed_links(path: &Path) -> Result<Vec<BatchEntry>> {
+1164:// ── tests ──────────────────────────────────────────────────────────────────────
+1166:#[cfg(test)]
+1167:mod tests {

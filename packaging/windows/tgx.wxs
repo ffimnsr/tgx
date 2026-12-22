@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  WiX v3 installer source for tgx (optional; portable zip is the baseline).
+  Build on Windows:
+    candle.exe packaging\windows\tgx.wxs -dVersion=0.2.2
+    light.exe tgx.wixobj
+  Supply tgx.ico and a signed tgx.exe before building. Replace UpgradeCode only
+  for a new product line; keep it stable across upgrades.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="tgx" Language="1033" Version="$(var.Version)"
+           Manufacturer="ffimnsr" UpgradeCode="6F6D5E6A-6D2B-4C6E-9A4B-6C0D2F5A9B31">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of tgx is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="tgx">
+          <Component Id="TgxExe" Guid="*" Win64="yes">
+            <File Id="TgxExeFile" Source="tgx.exe" KeyPath="yes" />
+            <ProgId Id="tgx.tg" Description="Telegram link" Advertise="yes">
+              <Extension Id="tg" ContentType="application/x-tgx-link">
+                <Verb Id="open" Command="Open" Argument="&quot;%1&quot;" />
+              </Extension>
+            </ProgId>
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="tgx">
+          <Component Id="StartMenuShortcut" Guid="*">
+            <Shortcut Id="TgxStartMenu" Name="tgx" Target="[INSTALLDIR]tgx.exe"
+                      WorkingDirectory="INSTALLDIR" />
+            <RemoveFolder Id="RemoveStartMenuFolder" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\tgx" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Title="tgx" Level="1">
+      <ComponentRef Id="TgxExe" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Product>
+</Wix>

@@ -7,13 +7,13 @@
 //!
 //! | Module | Responsibility |
 //! |--------|---------------|
-//! | [`types`] | Argument structs, enums, RetryConfig, TimeoutConfig |
-//! | [`client`] | ResilientClient, DownloadCaches |
-//! | [`retry`] | Retry helpers |
-//! | [`resolver`] | Peer / message resolution |
-//! | [`describe`] | Value serialisation of Telegram objects |
-//! | [`transfer`] | File download I/O |
-//! | [`batch`] | Batch input streaming, job loop, checkpointing |
+//! | `types` | Argument structs, enums, RetryConfig, TimeoutConfig |
+//! | `client` | ResilientClient, DownloadCaches |
+//! | `retry` | Retry helpers |
+//! | `resolver` | Peer / message resolution |
+//! | `describe` | Value serialisation of Telegram objects |
+//! | `transfer` | File download I/O |
+//! | `batch` | Batch input streaming, job loop, checkpointing |
 
 pub(crate) mod batch;
 pub(crate) mod client;
@@ -21,6 +21,8 @@ pub(crate) mod describe;
 pub(crate) mod resolver;
 pub(crate) mod retry;
 pub(crate) mod transfer;
+pub(crate) mod transfer_path;
+pub(crate) mod transfer_stream;
 pub(crate) mod types;
 
 // ── re-exports of the public API ───────────────────────────────────────────────
@@ -88,7 +90,7 @@ pub async fn cmd_download(
     let client = Arc::new(ResilientClient::new(api_id, session_path, session_options).await?);
     ensure_authorized(&client).await?;
     let caches = Arc::new(DownloadCaches::default());
-    let timeouts = TimeoutConfig::from_args(&args);
+    let timeouts = args.timeouts();
     let batch_source = resolve_batch_source(&args)?;
     let is_batch_mode = batch_source.is_some() || args.retry_from.is_some();
     let _ = &args.log_file;
