@@ -84,6 +84,7 @@ pub enum BackendUpdate {
     ReadInbox {
         peer_id: PeerId,
         max_message_id: MessageId,
+        unread_count: Option<u32>,
     },
     Typing {
         peer_id: PeerId,
@@ -102,6 +103,11 @@ pub enum BackendUpdate {
     DialogPreview {
         peer_id: PeerId,
         preview: String,
+    },
+    DialogsChunk {
+        dialogs: Vec<Dialog>,
+        peers: Vec<Peer>,
+        previews: Vec<(PeerId, String)>,
     },
     MessageMarkup {
         peer_id: PeerId,

@@ -317,42 +317,186 @@ pub(crate) fn convert_media(media: &GrammersMedia) -> Option<Media> {
     }
 }
 
-pub(crate) fn convert_update(update: GrammersUpdate) -> Option<BackendUpdate> {
+pub(crate) fn convert_update(update: GrammersUpdate) -> Vec<BackendUpdate> {
     match update {
         GrammersUpdate::NewMessage(message) => {
-            Some(BackendUpdate::MessageUpsert(convert_message(&message)))
+            let mut updates = Vec::with_capacity(2);
+            if let Some(peer) = message.peer() {
+                updates.push(BackendUpdate::PeerUpdated(convert_peer(peer)));
+            }
+            updates.push(BackendUpdate::MessageUpsert(convert_message(&message)));
+            updates
         }
         GrammersUpdate::MessageEdited(message) => {
-            Some(BackendUpdate::MessageEdited(convert_message(&message)))
+            let mut updates = Vec::with_capacity(2);
+            if let Some(peer) = message.peer() {
+                updates.push(BackendUpdate::PeerUpdated(convert_peer(peer)));
+            }
+            updates.push(BackendUpdate::MessageEdited(convert_message(&message)));
+            updates
         }
         GrammersUpdate::MessageDeleted(deletion) => {
-            let channel_id = deletion.channel_id();
-            let peer_id = PeerId(channel_id.unwrap_or(0));
-            let first = deletion.messages().first().copied();
-            first.map(|message_id| BackendUpdate::MessageDeleted {
-                peer_id,
-                message_id: MessageId(message_id),
-            })
+            let peer_id = deletion.channel_id().map(PeerId).unwrap_or(PeerId(0));
+            deletion
+                .messages()
+                .iter()
+                .map(|message_id| BackendUpdate::MessageDeleted {
+                    peer_id,
+                    message_id: MessageId(*message_id),
+                })
+                .collect()
         }
         GrammersUpdate::Raw(raw) => match raw.raw {
             grammers_client::tl::enums::Update::ReadHistoryInbox(update) => {
-                Some(BackendUpdate::ReadInbox {
+                vec![BackendUpdate::ReadInbox {
                     peer_id: PeerId(session_peer_bare(SessionPeerId::from(update.peer))),
                     max_message_id: MessageId(update.max_id),
-                })
+                    unread_count: Some(update.still_unread_count.max(0) as u32),
+                }]
+            }
+            grammers_client::tl::enums::Update::ReadChannelInbox(update) => {
+                vec![BackendUpdate::ReadInbox {
+                    peer_id: PeerId(update.channel_id),
+                    max_message_id: MessageId(update.max_id),
+                    unread_count: Some(update.still_unread_count.max(0) as u32),
+                }]
             }
             grammers_client::tl::enums::Update::UserTyping(update) => {
-                let typing = !matches!(
-                    update.action,
-                    grammers_client::tl::enums::SendMessageAction::SendMessageCancelAction
-                );
-                Some(BackendUpdate::Typing {
-                    peer_id: PeerId(update.user_id),
-                    typing,
-                })
+                vec![typing_update(PeerId(update.user_id), update.action)]
             }
-            _ => None,
+            grammers_client::tl::enums::Update::ChatUserTyping(update) => {
+                vec![typing_update(PeerId(update.chat_id), update.action)]
+            }
+            grammers_client::tl::enums::Update::ChannelUserTyping(update) => {
+                vec![typing_update(PeerId(update.channel_id), update.action)]
+            }
+            grammers_client::tl::enums::Update::MessageReactions(update) => {
+                vec![BackendUpdate::ReactionsIgnored {
+                    peer_id: PeerId(session_peer_bare(SessionPeerId::from(update.peer))),
+                    message_id: MessageId(update.msg_id),
+                }]
+            }
+            _ => Vec::new(),
         },
-        _ => None,
+        _ => Vec::new(),
+    }
+}
+
+fn typing_update(
+    peer_id: PeerId,
+    action: grammers_client::tl::enums::SendMessageAction,
+) -> BackendUpdate {
+    let typing = !matches!(
+        action,
+        grammers_client::tl::enums::SendMessageAction::SendMessageCancelAction
+    );
+    BackendUpdate::Typing { peer_id, typing }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grammers_client::tl;
+    use grammers_client::update::{MessageDeletion, Raw};
+    use grammers_session::updates::State;
+
+    fn raw(update: tl::enums::Update) -> GrammersUpdate {
+        GrammersUpdate::Raw(Raw {
+            raw: update,
+            state: State {
+                date: 0,
+                seq: 0,
+                message_box: None,
+            },
+        })
+    }
+
+    #[test]
+    fn read_channel_inbox_preserves_still_unread_count() {
+        let updates = convert_update(raw(tl::enums::Update::ReadChannelInbox(
+            tl::types::UpdateReadChannelInbox {
+                folder_id: None,
+                channel_id: 42,
+                max_id: 100,
+                still_unread_count: 3,
+                pts: 7,
+            },
+        )));
+        assert_eq!(
+            updates,
+            vec![BackendUpdate::ReadInbox {
+                peer_id: PeerId(42),
+                max_message_id: MessageId(100),
+                unread_count: Some(3),
+            }]
+        );
+    }
+
+    #[test]
+    fn chat_and_channel_typing_map_peer_ids_and_cancel() {
+        let from = tl::enums::Peer::User(tl::types::PeerUser { user_id: 9 });
+        let chat = convert_update(raw(tl::enums::Update::ChatUserTyping(
+            tl::types::UpdateChatUserTyping {
+                chat_id: 55,
+                from_id: from.clone(),
+                action: tl::enums::SendMessageAction::SendMessageTypingAction,
+            },
+        )));
+        assert_eq!(
+            chat,
+            vec![BackendUpdate::Typing {
+                peer_id: PeerId(55),
+                typing: true,
+            }]
+        );
+        let channel = convert_update(raw(tl::enums::Update::ChannelUserTyping(
+            tl::types::UpdateChannelUserTyping {
+                channel_id: 77,
+                top_msg_id: None,
+                from_id: from,
+                action: tl::enums::SendMessageAction::SendMessageCancelAction,
+            },
+        )));
+        assert_eq!(
+            channel,
+            vec![BackendUpdate::Typing {
+                peer_id: PeerId(77),
+                typing: false,
+            }]
+        );
+    }
+
+    #[test]
+    fn channel_delete_emits_every_message_id() {
+        let update = GrammersUpdate::MessageDeleted(MessageDeletion {
+            raw: tl::enums::Update::DeleteChannelMessages(tl::types::UpdateDeleteChannelMessages {
+                channel_id: 42,
+                messages: vec![3, 5, 8],
+                pts: 9,
+                pts_count: 3,
+            }),
+            state: State {
+                date: 0,
+                seq: 0,
+                message_box: None,
+            },
+        });
+        assert_eq!(
+            convert_update(update),
+            vec![
+                BackendUpdate::MessageDeleted {
+                    peer_id: PeerId(42),
+                    message_id: MessageId(3),
+                },
+                BackendUpdate::MessageDeleted {
+                    peer_id: PeerId(42),
+                    message_id: MessageId(5),
+                },
+                BackendUpdate::MessageDeleted {
+                    peer_id: PeerId(42),
+                    message_id: MessageId(8),
+                },
+            ]
+        );
     }
 }

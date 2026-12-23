@@ -397,7 +397,10 @@ impl Session for PersistentSession {
                         "INSERT INTO update_state (pts, qts, date, seq) VALUES (?1, ?2, ?3, ?4)",
                         params![state.pts, state.qts, state.date, state.seq],
                     );
-                    let _ = transaction.execute("DELETE FROM channel_state", []);
+                    // Keep channel states seeded by `iter_dialogs` that the
+                    // update message box has not observed yet. Deleting them
+                    // would lose catch-up checkpoints for every channel that
+                    // has not produced a live update since startup.
                     for channel in state.channels {
                         let _ = transaction.execute(
                             "INSERT OR REPLACE INTO channel_state (peer_id, pts) VALUES (?1, ?2)",
@@ -459,5 +462,34 @@ impl Session for PersistentSession {
             }
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn sync_all_preserves_channel_states_seeded_by_dialogs() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = PersistentSession::open(&dir.path().join("session")).unwrap();
+        session
+            .set_update_state(UpdateState::Channel { id: 42, pts: 7 })
+            .await
+            .unwrap();
+        session
+            .set_update_state(UpdateState::All(UpdatesState {
+                pts: 100,
+                qts: 1,
+                date: 5,
+                seq: 2,
+                channels: vec![ChannelState { id: 99, pts: 3 }],
+            }))
+            .await
+            .unwrap();
+        let state = session.updates_state().await.unwrap();
+        assert_eq!(state.pts, 100);
+        assert!(state.channels.contains(&ChannelState { id: 42, pts: 7 }));
+        assert!(state.channels.contains(&ChannelState { id: 99, pts: 3 }));
     }
 }

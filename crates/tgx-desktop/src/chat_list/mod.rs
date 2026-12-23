@@ -91,10 +91,16 @@ impl ChatListState {
         peers: Vec<Peer>,
         previews: Vec<(PeerId, String)>,
     ) {
+        let mut peers_changed = false;
         for peer in peers {
-            self.peers.insert(peer.id, peer);
+            if self.peers.get(&peer.id) != Some(&peer) {
+                self.peers.insert(peer.id, peer);
+                peers_changed = true;
+            }
         }
-        self.peers_revision = self.peers_revision.wrapping_add(1);
+        if peers_changed {
+            self.peers_revision = self.peers_revision.wrapping_add(1);
+        }
         for (peer_id, preview) in previews {
             self.previews.insert(peer_id, preview);
         }

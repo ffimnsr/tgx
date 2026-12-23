@@ -72,17 +72,31 @@ impl RuntimeState {
         }
     }
 
-    pub fn merge_peers(&mut self, peers: &[Peer]) {
+    pub fn merge_peers(&mut self, peers: &[Peer]) -> Vec<Peer> {
+        let mut changed = Vec::new();
         for peer in peers {
-            self.peers.insert(peer.id, peer.clone());
+            if self.peers.get(&peer.id) != Some(peer) {
+                self.peers.insert(peer.id, peer.clone());
+                changed.push(peer.clone());
+            }
         }
+        changed
     }
 
-    pub fn merge_dialogs(&mut self, dialogs: &[Dialog]) {
+    pub fn merge_dialogs(&mut self, dialogs: &[Dialog]) -> Vec<Dialog> {
+        let mut changed = Vec::new();
         for dialog in dialogs {
-            self.dialogs.insert(dialog.peer_id, dialog.clone());
-            self.unread.insert(dialog.peer_id, dialog.unread_count);
+            let merged = match self.dialogs.get(&dialog.peer_id) {
+                Some(existing) => merge_dialog_fields(existing, dialog),
+                None => dialog.clone(),
+            };
+            self.unread.insert(merged.peer_id, merged.unread_count);
+            if self.dialogs.get(&dialog.peer_id) != Some(&merged) {
+                self.dialogs.insert(merged.peer_id, merged.clone());
+                changed.push(merged);
+            }
         }
+        changed
     }
 
     pub fn sorted_dialogs(&self, folder_id: Option<FolderId>) -> Vec<Dialog> {
@@ -254,8 +268,75 @@ impl RuntimeState {
     }
 }
 
+fn merge_dialog_fields(existing: &Dialog, incoming: &Dialog) -> Dialog {
+    let existing_last = existing.last_message_id.unwrap_or(MessageId(0));
+    let incoming_last = incoming.last_message_id.unwrap_or(MessageId(0));
+    let incoming_newer = incoming_last > existing_last
+        || (incoming_last == existing_last
+            && incoming.last_message_date > existing.last_message_date);
+    if incoming_newer {
+        return incoming.clone();
+    }
+    Dialog {
+        peer_id: existing.peer_id,
+        folder_id: incoming.folder_id,
+        pinned: incoming.pinned,
+        unread_count: existing.unread_count,
+        read_inbox_max_id: existing.read_inbox_max_id.max(incoming.read_inbox_max_id),
+        read_outbox_max_id: existing.read_outbox_max_id.max(incoming.read_outbox_max_id),
+        last_message_id: existing.last_message_id,
+        last_message_date: existing.last_message_date,
+        mute_until: incoming.mute_until,
+        sort_key: existing.sort_key,
+    }
+}
+
 impl Default for RuntimeState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dialog(unread_count: u32, last_message_id: i32, date: i64) -> Dialog {
+        Dialog {
+            peer_id: PeerId(10),
+            folder_id: None,
+            pinned: false,
+            unread_count,
+            read_inbox_max_id: 0,
+            read_outbox_max_id: 0,
+            last_message_id: Some(MessageId(last_message_id)),
+            last_message_date: Some(date),
+            mute_until: None,
+            sort_key: date,
+        }
+    }
+
+    #[test]
+    fn stale_dialog_snapshot_keeps_live_unread_and_last_message() {
+        let mut state = RuntimeState::new();
+        state.merge_dialogs(&[dialog(0, 2, 20)]);
+        let changed = state.merge_dialogs(&[dialog(7, 1, 10)]);
+        assert!(changed.is_empty());
+        let merged = state.dialogs.get(&PeerId(10)).unwrap();
+        assert_eq!(merged.unread_count, 0);
+        assert_eq!(merged.last_message_id, Some(MessageId(2)));
+        assert_eq!(state.unread.get(&PeerId(10)), Some(&0));
+    }
+
+    #[test]
+    fn newer_dialog_snapshot_replaces_live_values() {
+        let mut state = RuntimeState::new();
+        state.merge_dialogs(&[dialog(1, 2, 20)]);
+        let changed = state.merge_dialogs(&[dialog(3, 4, 30)]);
+        assert_eq!(changed.len(), 1);
+        let merged = state.dialogs.get(&PeerId(10)).unwrap();
+        assert_eq!(merged.unread_count, 3);
+        assert_eq!(merged.last_message_id, Some(MessageId(4)));
+        assert_eq!(state.unread.get(&PeerId(10)), Some(&3));
     }
 }

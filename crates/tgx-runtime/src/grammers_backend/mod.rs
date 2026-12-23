@@ -19,8 +19,8 @@ use tgx_core::error::CoreError;
 use tgx_core::model::{AccountId, Folder, FolderId, Message, MessageId, Peer, PeerId};
 
 use crate::avatars::{
-    avatar_cache_dir, avatar_file_path, cached_avatar_path, peer_photo_id, spawn_avatar_downloads,
-    user_photo_id, AvatarDownloadJob,
+    avatar_cache_dir, avatar_file_path, cached_avatar_path, chat_photo_for_ref, peer_photo_id,
+    spawn_avatar_downloads, user_photo_id, AvatarDownloadJob,
 };
 use crate::backend::{
     BackendUpdate, BoxFuture, DialogPage, EmailCodeInfo, HistoryPage, PasswordOutcome,
@@ -153,7 +153,7 @@ impl GrammersBackend {
         let tx = self.inner.updates_tx.clone();
         tokio::spawn(async move {
             let mut stream = match client
-                .stream_updates(updates, UpdatesConfiguration::default())
+                .stream_updates(updates, UpdatesConfiguration { catch_up: true })
                 .await
             {
                 Ok(stream) => stream,
@@ -162,9 +162,12 @@ impl GrammersBackend {
                     return;
                 }
             };
+            let mut dirty = false;
+            let mut last_sync = tokio::time::Instant::now();
             loop {
                 match stream.next().await {
                     Ok(update) => {
+                        dirty = true;
                         let extra_markup = match &update {
                             grammers_client::update::Update::NewMessage(msg)
                             | grammers_client::update::Update::MessageEdited(msg) => {
@@ -181,22 +184,30 @@ impl GrammersBackend {
                             }
                             _ => None,
                         };
-                        if let Some(payload) = convert_update(update) {
+                        let mut payloads = convert_update(update);
+                        if let Some(payload) = extra_markup {
+                            payloads.push(payload);
+                        }
+                        let mut closed = false;
+                        for payload in payloads {
                             let envelope = UpdateEnvelope {
                                 cursor: None,
                                 payload,
                             };
                             if tx.send(envelope).await.is_err() {
+                                closed = true;
                                 break;
                             }
                         }
-                        if let Some(payload) = extra_markup {
-                            let _ = tx
-                                .send(UpdateEnvelope {
-                                    cursor: None,
-                                    payload,
-                                })
-                                .await;
+                        if closed {
+                            break;
+                        }
+                        if last_sync.elapsed() >= Duration::from_secs(2) {
+                            if let Err(error) = stream.sync_update_state().await {
+                                tracing::warn!(error = %error, "failed to persist update state");
+                            }
+                            dirty = false;
+                            last_sync = tokio::time::Instant::now();
                         }
                     }
                     Err(error) => {
@@ -222,6 +233,11 @@ impl GrammersBackend {
                             .await;
                         break;
                     }
+                }
+            }
+            if dirty {
+                if let Err(error) = stream.sync_update_state().await {
+                    tracing::warn!(error = %error, "failed to persist update state on shutdown");
                 }
             }
         });

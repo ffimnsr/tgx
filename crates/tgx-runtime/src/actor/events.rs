@@ -180,12 +180,12 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             }
             (RequestKind::LoadDialogs, ActorReply::Dialogs(page)) => {
                 self.mark_connected_if_needed().await;
-                self.state.merge_peers(&page.peers);
-                self.state.merge_dialogs(&page.dialogs);
-                for peer in &page.peers {
+                let changed_peers = self.state.merge_peers(&page.peers);
+                let changed_dialogs = self.state.merge_dialogs(&page.dialogs);
+                for peer in &changed_peers {
                     self.persist_peer(peer).await;
                 }
-                for dialog in &page.dialogs {
+                for dialog in &changed_dialogs {
                     self.persist_dialog(dialog).await;
                 }
                 let dialogs = self.state.sorted_dialogs(self.state.active_folder);

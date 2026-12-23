@@ -7,6 +7,7 @@ use std::sync::Arc;
 use grammers_client::media::ChatPhoto;
 use grammers_client::peer::{Peer as GrammersPeer, User as GrammersUser};
 use grammers_client::Client;
+use grammers_session::types::PeerRef;
 use tokio::sync::{mpsc, Semaphore};
 
 use tgx_core::model::{Peer, PeerId};
@@ -38,6 +39,21 @@ pub(crate) fn peer_photo_id(peer: &GrammersPeer) -> Option<i64> {
 
 pub(crate) fn user_photo_id(user: &GrammersUser) -> Option<i64> {
     user.photo().map(|p| p.photo_id)
+}
+
+/// Build an avatar download location from the dialog's existing peer ref so
+/// dialog loading never needs an extra session lookup per row.
+pub(crate) fn chat_photo_for_ref(peer_ref: PeerRef, photo_id: i64, big: bool) -> ChatPhoto {
+    let peer: grammers_client::tl::enums::InputPeer = peer_ref.into();
+    ChatPhoto {
+        raw: grammers_client::tl::enums::InputFileLocation::InputPeerPhotoFileLocation(
+            grammers_client::tl::types::InputPeerPhotoFileLocation {
+                big,
+                peer,
+                photo_id,
+            },
+        ),
+    }
 }
 
 pub(crate) fn avatar_file_path(cache_dir: &Path, peer_id: PeerId, photo_id: i64) -> PathBuf {

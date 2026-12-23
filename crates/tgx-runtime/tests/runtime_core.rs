@@ -228,6 +228,101 @@ async fn update_gap_triggers_reconcile_without_duplicates() {
 }
 
 #[tokio::test]
+async fn live_updates_create_dialog_track_unread_and_fallback_delete() {
+    let fake = FakeBackend::new("1");
+    let handle = spawn_runtime(fake.clone(), None, config("1"));
+    handle.barrier().await.unwrap();
+
+    fake.send_update(UpdateEnvelope {
+        cursor: None,
+        payload: BackendUpdate::PeerUpdated(peer(10, "A")),
+    })
+    .await
+    .unwrap();
+    fake.send_update(UpdateEnvelope {
+        cursor: None,
+        payload: BackendUpdate::MessageUpsert(message(10, 1, "hello")),
+    })
+    .await
+    .unwrap();
+    let created = recv_matching(&handle, |event| {
+        matches!(event, Event::DialogsLoaded { .. })
+    })
+    .await;
+    match created {
+        Event::DialogsLoaded { dialogs, .. } => {
+            assert_eq!(dialogs.len(), 1);
+            assert_eq!(dialogs[0].peer_id, PeerId(10));
+            assert_eq!(dialogs[0].unread_count, 1);
+            assert_eq!(dialogs[0].last_message_id, Some(MessageId(1)));
+        }
+        _ => unreachable!(),
+    }
+
+    fake.send_update(UpdateEnvelope {
+        cursor: None,
+        payload: BackendUpdate::MessageUpsert(message(10, 2, "world")),
+    })
+    .await
+    .unwrap();
+    let unread = recv_matching(&handle, |event| {
+        matches!(event, Event::UnreadChanged { .. })
+    })
+    .await;
+    assert!(matches!(
+        unread,
+        Event::UnreadChanged {
+            peer_id: PeerId(10),
+            unread_count: 2,
+        }
+    ));
+
+    fake.send_update(UpdateEnvelope {
+        cursor: None,
+        payload: BackendUpdate::ReadInbox {
+            peer_id: PeerId(10),
+            max_message_id: MessageId(2),
+            unread_count: Some(0),
+        },
+    })
+    .await
+    .unwrap();
+    let read = recv_matching(&handle, |event| {
+        matches!(event, Event::UnreadChanged { .. })
+    })
+    .await;
+    assert!(matches!(
+        read,
+        Event::UnreadChanged {
+            peer_id: PeerId(10),
+            unread_count: 0,
+        }
+    ));
+
+    fake.send_update(UpdateEnvelope {
+        cursor: None,
+        payload: BackendUpdate::MessageDeleted {
+            peer_id: PeerId(0),
+            message_id: MessageId(2),
+        },
+    })
+    .await
+    .unwrap();
+    let deleted = recv_matching(&handle, |event| {
+        matches!(event, Event::MessageDeleted { .. })
+    })
+    .await;
+    assert!(matches!(
+        deleted,
+        Event::MessageDeleted {
+            peer_id: PeerId(10),
+            message_id: MessageId(2),
+        }
+    ));
+    handle.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn dialog_loading_pagination_and_folder_filtering() {
     let dir = tempfile::tempdir().unwrap();
     let store = temp_store(dir.path(), "runtime");

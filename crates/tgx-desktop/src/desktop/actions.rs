@@ -12,6 +12,8 @@ use tgx_desktop::theme::{ResolvedTheme, ThemeMode};
 
 use super::{next_language, next_theme, Desktop, Message};
 
+const HISTORY_PRELOAD_SCREENS: f32 = 3.0;
+
 impl Desktop {
     pub(crate) fn handle_sync_message(&mut self, message: Message) -> Task<Message> {
         let Some(app) = self.app.as_mut() else {
@@ -75,6 +77,18 @@ impl Desktop {
                     - self.message_scroll.viewport_height())
                 .max(0.0);
                 app.main.chat_pane.at_bottom = self.applied_scroll_offset + 24.0 >= max_offset;
+                let preload_threshold =
+                    self.message_scroll.viewport_height() * HISTORY_PRELOAD_SCREENS;
+                let should_preload = app.main.chat_pane.history_loaded
+                    && app.main.chat_pane.has_more_older
+                    && !app.main.chat_pane.loading_older
+                    && self.applied_scroll_offset <= preload_threshold;
+                let command = should_preload
+                    .then(|| app.main.load_older_history())
+                    .flatten();
+                if let Some(command) = command {
+                    return self.dispatch_command(command);
+                }
             }
             Message::JumpToBottom => {
                 let _ = app.jump_to_bottom();

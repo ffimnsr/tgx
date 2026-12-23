@@ -1,7 +1,169 @@
 use super::support::dialog_record;
 use super::*;
 
+const PERSIST_QUEUE_CAPACITY: usize = 1024;
+
+enum PersistJob {
+    Message(NewMessage),
+    DeleteMessage {
+        peer_id: PeerId,
+        message_id: MessageId,
+    },
+    Peer(PeerRecord),
+    Dialog(DialogRecord),
+}
+
+/// Bounded FIFO writer that keeps SQLite off the update-ingestion path while
+/// preserving per-stream write order.
+pub(super) struct PersistQueue {
+    tx: Option<mpsc::Sender<PersistJob>>,
+    join: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl PersistQueue {
+    pub(super) fn new(store: Option<StoreHandle>) -> Self {
+        let Some(store) = store else {
+            return Self {
+                tx: None,
+                join: None,
+            };
+        };
+        let (tx, mut rx) = mpsc::channel::<PersistJob>(PERSIST_QUEUE_CAPACITY);
+        let join = tokio::spawn(async move {
+            while let Some(job) = rx.recv().await {
+                let result = match job {
+                    PersistJob::Message(message) => store.upsert_message(message).await,
+                    PersistJob::DeleteMessage {
+                        peer_id,
+                        message_id,
+                    } => store
+                        .delete_message(peer_id.0, message_id.0 as i64)
+                        .await
+                        .map(|_| ()),
+                    PersistJob::Peer(peer) => store.upsert_peer(peer).await,
+                    PersistJob::Dialog(dialog) => store.upsert_dialog(dialog).await,
+                };
+                if let Err(error) = result {
+                    tracing::warn!(error = %error, "background persistence write failed");
+                }
+            }
+        });
+        Self {
+            tx: Some(tx),
+            join: Some(join),
+        }
+    }
+
+    fn send(&self, job: PersistJob) {
+        let Some(tx) = &self.tx else {
+            return;
+        };
+        if tx.try_send(job).is_err() {
+            tracing::warn!("background persistence queue is full; dropping cache write");
+        }
+    }
+
+    pub(super) fn enqueue_message(&self, message: &Message) {
+        if let Some(record) = message_record(message) {
+            self.send(PersistJob::Message(record));
+        }
+    }
+
+    pub(super) fn enqueue_delete(&self, peer_id: PeerId, message_id: MessageId) {
+        self.send(PersistJob::DeleteMessage {
+            peer_id,
+            message_id,
+        });
+    }
+
+    pub(super) fn enqueue_peer(&self, peer: &Peer) {
+        self.send(PersistJob::Peer(peer_record(peer)));
+    }
+
+    pub(super) fn enqueue_dialog(&self, dialog: &Dialog) {
+        self.send(PersistJob::Dialog(dialog_record(dialog)));
+    }
+
+    pub(super) fn enqueue_dialog_preview(&self, dialog: &Dialog, preview: &str) {
+        let mut record = dialog_record(dialog);
+        record.last_message_preview = Some(preview.to_string());
+        self.send(PersistJob::Dialog(record));
+    }
+
+    pub(super) async fn close(&mut self) {
+        self.tx.take();
+        if let Some(join) = self.join.take() {
+            let _ = join.await;
+        }
+    }
+}
+
+fn peer_record(peer: &Peer) -> PeerRecord {
+    PeerRecord {
+        peer_id: peer.id.0,
+        kind: format!("{:?}", peer.kind).to_lowercase(),
+        access_hash: None,
+        username: peer.username.clone(),
+        title: Some(peer.display_name.clone()),
+        phone: peer.phone.clone(),
+    }
+}
+
+fn message_record(message: &Message) -> Option<NewMessage> {
+    // Optimistic local messages have id 0 and are persisted by the durable
+    // outbox instead; writing them here would collide on the primary key.
+    if message.id.0 <= 0 {
+        return None;
+    }
+    let entities_json = serde_json::to_string(&message.entities).unwrap_or_else(|_| "[]".into());
+    let media_json = message
+        .media
+        .as_ref()
+        .and_then(|media| serde_json::to_string(media).ok());
+    Some(NewMessage {
+        peer_id: message.peer_id.0,
+        message_id: message.id.0 as i64,
+        sender_id: message.sender_id.map(|peer| peer.0),
+        date: message.date,
+        edited_at: message.edit_date,
+        text: message.text.clone(),
+        entities_json,
+        media_json,
+        reply_to_message_id: message.reply_to_message_id.map(|id| id.0 as i64),
+        forward_json: message
+            .forward_from
+            .as_ref()
+            .and_then(|from| serde_json::to_string(from).ok()),
+        dedupe_key: None,
+        outbound: message.outbound,
+    })
+}
+
 impl<B: RuntimeBackend> RuntimeActor<B> {
+    fn dialog_from_message(&self, message: &Message) -> Option<(Dialog, Peer)> {
+        let peer = self.state.peers.get(&message.peer_id)?.clone();
+        let unread = if message.outbound || self.state.active_peer == Some(message.peer_id) {
+            0
+        } else {
+            1
+        };
+        Some((
+            Dialog {
+                peer_id: message.peer_id,
+                folder_id: None,
+                pinned: false,
+                unread_count: unread,
+                read_inbox_max_id: 0,
+                read_outbox_max_id: 0,
+                last_message_id: Some(message.id),
+                last_message_date: Some(message.date),
+                mute_until: None,
+                sort_key: message.date,
+            },
+            peer,
+        ))
+    }
+
     pub(super) async fn handle_update(&mut self, envelope: UpdateEnvelope) {
         let UpdateEnvelope { cursor, payload } = envelope;
         let now = Instant::now();
@@ -37,13 +199,63 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         match payload {
             BackendUpdate::MessageUpsert(message) => {
                 if self.state.upsert_message(message.clone()) {
-                    self.persist_message(&message).await;
+                    if message.id.0 > 0 && !self.state.dialogs.contains_key(&message.peer_id) {
+                        if let Some((dialog, peer)) = self.dialog_from_message(&message) {
+                            self.state.dialogs.insert(dialog.peer_id, dialog.clone());
+                            self.state
+                                .unread
+                                .insert(dialog.peer_id, dialog.unread_count);
+                            self.persist.enqueue_peer(&peer);
+                            self.persist.enqueue_dialog(&dialog);
+                            self.emit(Event::DialogsLoaded {
+                                request_id: RequestId(0),
+                                dialogs: vec![dialog],
+                                peers: vec![peer],
+                            })
+                            .await;
+                        }
+                    }
+                    let mut updated_dialog = None;
+                    let mut unread_changed = None;
+                    if message.id.0 > 0 {
+                        let active = self.state.active_peer == Some(message.peer_id);
+                        if let Some(dialog) = self.state.dialogs.get_mut(&message.peer_id) {
+                            let previous_last = dialog.last_message_id;
+                            let advanced = previous_last
+                                .map(|id| message.id > id)
+                                .unwrap_or(message.id.0 > 0);
+                            if advanced {
+                                dialog.last_message_id = Some(message.id);
+                                dialog.last_message_date = Some(message.date);
+                                dialog.sort_key = message.date;
+                                if previous_last.is_some() && !message.outbound && !active {
+                                    dialog.unread_count = dialog.unread_count.saturating_add(1);
+                                    unread_changed = Some(dialog.unread_count);
+                                }
+                                updated_dialog = Some(dialog.clone());
+                            }
+                        }
+                    }
+                    if let Some(count) = unread_changed {
+                        self.state.update_unread(message.peer_id, count);
+                    }
+                    if let Some(dialog) = &updated_dialog {
+                        self.persist.enqueue_dialog(dialog);
+                    }
+                    if let Some(unread_count) = unread_changed {
+                        self.emit(Event::UnreadChanged {
+                            peer_id: message.peer_id,
+                            unread_count,
+                        })
+                        .await;
+                    }
+                    self.persist.enqueue_message(&message);
                     self.emit(Event::MessageUpserted { message }).await;
                 }
             }
             BackendUpdate::MessageEdited(message) => {
                 if self.state.upsert_message(message.clone()) {
-                    self.persist_message(&message).await;
+                    self.persist.enqueue_message(&message);
                     self.emit(Event::MessageEdited { message }).await;
                 }
             }
@@ -51,12 +263,38 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 peer_id,
                 message_id,
             } => {
-                if self.state.delete_message(peer_id, message_id) {
-                    if let Some(store) = &self.store {
-                        let _ = store.delete_message(peer_id.0, message_id.0 as i64).await;
+                let mut targets = Vec::new();
+                if peer_id.0 != 0 {
+                    targets.push(peer_id);
+                } else {
+                    targets.extend(
+                        self.state
+                            .messages
+                            .keys()
+                            .filter(|(_, id)| *id == message_id)
+                            .map(|(peer, _)| *peer),
+                    );
+                    targets.sort();
+                    targets.dedup();
+                }
+                for peer in targets {
+                    if !self.state.delete_message(peer, message_id) {
+                        continue;
+                    }
+                    self.persist.enqueue_delete(peer, message_id);
+                    let dialog_update = self.state.dialogs.get_mut(&peer).and_then(|dialog| {
+                        if dialog.last_message_id == Some(message_id) {
+                            dialog.last_message_id = None;
+                            Some(dialog.clone())
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(dialog) = dialog_update {
+                        self.persist.enqueue_dialog(&dialog);
                     }
                     self.emit(Event::MessageDeleted {
-                        peer_id,
+                        peer_id: peer,
                         message_id,
                     })
                     .await;
@@ -65,27 +303,39 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             BackendUpdate::ReadInbox {
                 peer_id,
                 max_message_id,
+                unread_count,
             } => {
-                let unread = self
-                    .state
-                    .dialogs
-                    .get(&peer_id)
-                    .and_then(|dialog| dialog.last_message_id)
-                    .map(|last| {
-                        if last.0 > max_message_id.0 {
-                            (last.0 - max_message_id.0) as u32
-                        } else {
-                            0
-                        }
-                    })
-                    .unwrap_or(0);
-                if self.state.update_unread(peer_id, unread) {
+                let unread = unread_count.unwrap_or_else(|| {
+                    self.state
+                        .dialogs
+                        .get(&peer_id)
+                        .and_then(|dialog| dialog.last_message_id)
+                        .map(|last| {
+                            if last.0 > max_message_id.0 {
+                                (last.0 - max_message_id.0) as u32
+                            } else {
+                                0
+                            }
+                        })
+                        .unwrap_or(0)
+                });
+                let max_changed = self.state.dialogs.get_mut(&peer_id).is_some_and(|dialog| {
+                    let previous = dialog.read_inbox_max_id;
+                    dialog.read_inbox_max_id = previous.max(max_message_id.0);
+                    dialog.read_inbox_max_id != previous
+                });
+                let unread_changed = self.state.update_unread(peer_id, unread);
+                if unread_changed || max_changed {
+                    if let Some(dialog) = self.state.dialogs.get(&peer_id).cloned() {
+                        self.persist.enqueue_dialog(&dialog);
+                    }
+                }
+                if unread_changed {
                     self.emit(Event::UnreadChanged {
                         peer_id,
                         unread_count: unread,
                     })
                     .await;
-                    self.persist_unread(peer_id).await;
                 }
             }
             BackendUpdate::Typing { peer_id, typing } => {
@@ -134,20 +384,47 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 .await;
             }
             BackendUpdate::PeerUpdated(peer) => {
-                self.state.peers.insert(peer.id, peer.clone());
-                self.persist_peer(&peer).await;
-                self.emit(Event::PeerUpdated { peer }).await;
+                if self.state.peers.get(&peer.id) != Some(&peer) {
+                    self.state.peers.insert(peer.id, peer.clone());
+                    self.persist.enqueue_peer(&peer);
+                    self.emit(Event::PeerUpdated { peer }).await;
+                }
             }
             BackendUpdate::DialogPreview { peer_id, preview } => {
                 if let Some(dialog) = self.state.dialogs.get(&peer_id).cloned() {
-                    if let Some(store) = &self.store {
-                        let mut record = dialog_record(&dialog);
-                        record.last_message_preview = Some(preview.clone());
-                        let _ = store.upsert_dialog(record).await;
-                    }
+                    self.persist.enqueue_dialog_preview(&dialog, &preview);
                 }
                 self.emit(Event::DialogPreviewUpdated { peer_id, preview })
                     .await;
+            }
+            BackendUpdate::DialogsChunk {
+                dialogs,
+                peers,
+                previews,
+            } => {
+                let changed_peers = self.state.merge_peers(&peers);
+                let changed_dialogs = self.state.merge_dialogs(&dialogs);
+                for peer in &changed_peers {
+                    self.persist.enqueue_peer(peer);
+                }
+                for dialog in &changed_dialogs {
+                    self.persist.enqueue_dialog(dialog);
+                }
+                for (peer_id, preview) in previews {
+                    if let Some(dialog) = self.state.dialogs.get(&peer_id).cloned() {
+                        self.persist.enqueue_dialog_preview(&dialog, &preview);
+                    }
+                    self.emit(Event::DialogPreviewUpdated { peer_id, preview })
+                        .await;
+                }
+                if !changed_dialogs.is_empty() || !changed_peers.is_empty() {
+                    self.emit(Event::DialogsLoaded {
+                        request_id: RequestId(0),
+                        dialogs: changed_dialogs,
+                        peers: changed_peers,
+                    })
+                    .await;
+                }
             }
             BackendUpdate::MessageMarkup {
                 peer_id,
@@ -215,34 +492,8 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         let Some(store) = &self.store else {
             return;
         };
-        // Optimistic local messages have id 0 and are persisted by the
-        // durable outbox instead; writing them here would collide on the
-        // (peer_id, message_id) primary key.
-        if message.id.0 <= 0 {
+        let Some(record) = message_record(message) else {
             return;
-        }
-        let entities_json =
-            serde_json::to_string(&message.entities).unwrap_or_else(|_| "[]".into());
-        let media_json = message
-            .media
-            .as_ref()
-            .and_then(|media| serde_json::to_string(media).ok());
-        let record = NewMessage {
-            peer_id: message.peer_id.0,
-            message_id: message.id.0 as i64,
-            sender_id: message.sender_id.map(|peer| peer.0),
-            date: message.date,
-            edited_at: message.edit_date,
-            text: message.text.clone(),
-            entities_json,
-            media_json,
-            reply_to_message_id: message.reply_to_message_id.map(|id| id.0 as i64),
-            forward_json: message
-                .forward_from
-                .as_ref()
-                .and_then(|from| serde_json::to_string(from).ok()),
-            dedupe_key: None,
-            outbound: message.outbound,
         };
         if let Err(error) = store.upsert_message(record).await {
             self.emit_error(None, ApiError::Storage(error.to_string()))
@@ -254,14 +505,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         let Some(store) = &self.store else {
             return;
         };
-        let record = PeerRecord {
-            peer_id: peer.id.0,
-            kind: format!("{:?}", peer.kind).to_lowercase(),
-            access_hash: None,
-            username: peer.username.clone(),
-            title: Some(peer.display_name.clone()),
-            phone: peer.phone.clone(),
-        };
+        let record = peer_record(peer);
         if let Err(error) = store.upsert_peer(record).await {
             self.emit_error(None, ApiError::Storage(error.to_string()))
                 .await;

@@ -1,5 +1,7 @@
 use super::*;
 
+const DIALOG_BATCH_SIZE: usize = 25;
+
 impl RuntimeBackend for GrammersBackend {
     fn subscribe_updates(&self) -> BoxFuture<Result<mpsc::Receiver<UpdateEnvelope>, ApiError>> {
         let backend = self.clone();
@@ -293,34 +295,66 @@ impl RuntimeBackend for GrammersBackend {
             let mut dialogs = Vec::new();
             let mut peers = Vec::new();
             let mut avatar_jobs = Vec::new();
+            let mut batch_dialogs = Vec::new();
+            let mut batch_peers = Vec::new();
+            let mut batch_previews = Vec::new();
             let avatar_dir = avatar_cache_dir();
+            let updates_tx = backend.inner.updates_tx.clone();
             while let Some(dialog) = iter.next().await.map_err(invocation_error)? {
                 let mut model_peer = convert_peer(dialog.peer());
                 let peer_id = model_peer.id;
-                backend.cache_peer_ref(peer_id, dialog.peer_ref());
+                let peer_ref = dialog.peer_ref();
+                backend.cache_peer_ref(peer_id, peer_ref);
 
                 let photo_id = peer_photo_id(dialog.peer());
                 if let Some(cached) = cached_avatar_path(&avatar_dir, peer_id, photo_id) {
                     model_peer.avatar_ref = Some(cached);
                 } else if let Some(pid) = photo_id {
-                    if let Ok(Some(chat_photo)) = dialog.peer().photo(false).await {
-                        avatar_jobs.push(AvatarDownloadJob {
-                            peer: model_peer.clone(),
-                            photo: chat_photo,
-                            target: avatar_file_path(&avatar_dir, peer_id, pid),
-                        });
-                    }
-                }
-
-                if let Some(preview) = dialog_preview(&dialog) {
-                    let _ = backend.inner.updates_tx.try_send(UpdateEnvelope {
-                        cursor: None,
-                        payload: BackendUpdate::DialogPreview { peer_id, preview },
+                    avatar_jobs.push(AvatarDownloadJob {
+                        peer: model_peer.clone(),
+                        photo: chat_photo_for_ref(peer_ref, pid, false),
+                        target: avatar_file_path(&avatar_dir, peer_id, pid),
                     });
                 }
 
-                peers.push(model_peer);
-                dialogs.push(convert_dialog(&dialog));
+                if let Some(preview) = dialog_preview(&dialog) {
+                    batch_previews.push((peer_id, preview));
+                }
+                let dialog_model = convert_dialog(&dialog);
+                peers.push(model_peer.clone());
+                dialogs.push(dialog_model.clone());
+                batch_peers.push(model_peer);
+                batch_dialogs.push(dialog_model);
+                if batch_dialogs.len() >= DIALOG_BATCH_SIZE {
+                    let payload = BackendUpdate::DialogsChunk {
+                        dialogs: std::mem::take(&mut batch_dialogs),
+                        peers: std::mem::take(&mut batch_peers),
+                        previews: std::mem::take(&mut batch_previews),
+                    };
+                    if updates_tx
+                        .send(UpdateEnvelope {
+                            cursor: None,
+                            payload,
+                        })
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+            if !batch_dialogs.is_empty() {
+                let payload = BackendUpdate::DialogsChunk {
+                    dialogs: batch_dialogs,
+                    peers: batch_peers,
+                    previews: batch_previews,
+                };
+                let _ = updates_tx
+                    .send(UpdateEnvelope {
+                        cursor: None,
+                        payload,
+                    })
+                    .await;
             }
             spawn_avatar_downloads(client, backend.inner.updates_tx.clone(), avatar_jobs);
             Ok(DialogPage {
@@ -343,11 +377,11 @@ impl RuntimeBackend for GrammersBackend {
         Box::pin(async move {
             let client = backend.client().await?;
             let peer_ref = backend.resolve_peer_ref(peer_id).await?;
-            let mut iter = client.iter_messages(peer_ref);
+            let limit = limit.max(1) as usize;
+            let mut iter = client.iter_messages(peer_ref).limit(limit + 1);
             if let Some(anchor) = anchor {
                 iter = iter.offset_id(anchor.0);
             }
-            let limit = limit.max(1) as usize;
             let mut messages = Vec::new();
             while let Some(message) = iter.next().await.map_err(invocation_error)? {
                 let converted = convert_message(&message);

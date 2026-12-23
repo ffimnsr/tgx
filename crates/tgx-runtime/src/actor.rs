@@ -251,6 +251,7 @@ enum Completion {
 struct RuntimeActor<B: RuntimeBackend> {
     backend: B,
     store: Option<StoreHandle>,
+    persist: persistence::PersistQueue,
     config: RuntimeConfig,
     command_rx: mpsc::Receiver<RuntimeMessage>,
     event_tx: mpsc::Sender<Event>,
@@ -275,9 +276,11 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         command_rx: mpsc::Receiver<RuntimeMessage>,
         event_tx: mpsc::Sender<Event>,
     ) -> Self {
+        let persist = persistence::PersistQueue::new(store.clone());
         Self {
             backend,
             store,
+            persist,
             config,
             command_rx,
             event_tx,
@@ -367,6 +370,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         while let Some(joined) = self.tasks.join_next().await {
             let _ = joined;
         }
+        self.persist.close().await;
         let backend_result = self.backend.shutdown().await;
         if let Some(store) = &self.store {
             let _ = store.shutdown().await;
