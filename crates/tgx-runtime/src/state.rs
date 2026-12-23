@@ -286,11 +286,17 @@ fn merge_dialog_fields(existing: &Dialog, incoming: &Dialog) -> Dialog {
     if incoming_newer {
         return incoming.clone();
     }
+    let same_position =
+        incoming_last == existing_last && incoming.last_message_date == existing.last_message_date;
     Dialog {
         peer_id: existing.peer_id,
         folder_id: incoming.folder_id,
         pinned: incoming.pinned,
-        unread_count: existing.unread_count,
+        unread_count: if same_position {
+            existing.unread_count.min(incoming.unread_count)
+        } else {
+            existing.unread_count
+        },
         read_inbox_max_id: existing.read_inbox_max_id.max(incoming.read_inbox_max_id),
         read_outbox_max_id: existing.read_outbox_max_id.max(incoming.read_outbox_max_id),
         last_message_id: existing.last_message_id,
@@ -358,6 +364,17 @@ mod tests {
             state.peers.get(&PeerId(10)).unwrap().avatar_ref.as_deref(),
             Some("/cache/peer_10_1.jpg")
         );
+    }
+
+    #[test]
+    fn refreshed_dialog_snapshot_clears_unread_when_position_unchanged() {
+        let mut state = RuntimeState::new();
+        state.merge_dialogs(&[dialog(2, 5, 100)]);
+        let changed = state.merge_dialogs(&[dialog(0, 5, 100)]);
+        assert_eq!(changed.len(), 1);
+        let merged = state.dialogs.get(&PeerId(10)).unwrap();
+        assert_eq!(merged.unread_count, 0);
+        assert_eq!(state.unread.get(&PeerId(10)), Some(&0));
     }
 
     #[test]

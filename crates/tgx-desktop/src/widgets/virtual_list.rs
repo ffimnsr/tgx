@@ -5,10 +5,13 @@
 //! height stable across scroll updates, so `iced` preserves the viewport
 //! offset while rows are recycled.
 
+use std::rc::Rc;
+
 use iced::widget::{scrollable, space, Column};
 use iced::{Element, Length};
 
 use crate::message_list::VirtualList;
+use crate::widgets::measure;
 
 pub const VIRTUAL_LIST_ID: &str = "tgx-virtual-list";
 
@@ -20,27 +23,35 @@ pub fn id() -> iced::widget::Id {
 ///
 /// `render_row` is called once per visible row. `on_scroll` receives the
 /// absolute vertical viewport offset in pixels.
-pub fn view<'a, Message: 'a>(
+pub fn view<'a, Message: Clone + 'a>(
     list: &'a VirtualList,
     mut render_row: impl FnMut(usize) -> Element<'a, Message>,
     on_scroll: impl Fn(f32) -> Message + 'a,
+    on_measure_row: impl Fn(usize, f32) -> Message + 'a,
+    on_measure_viewport: impl Fn(f32) -> Message + 'a,
 ) -> Element<'a, Message> {
     let range = list.visible_range();
     let top = list.offset_for(range.start);
     let bottom = (list.total_height() - list.offset_for(range.end)).max(0.0);
+    let on_measure_row: Rc<dyn Fn(usize, f32) -> Message + 'a> = Rc::new(on_measure_row);
 
     let mut content = Column::new().spacing(0);
     if top > 0.0 {
         content = content.push(space().height(Length::Fixed(top)));
     }
     for index in range.start..range.end {
-        content = content.push(render_row(index));
+        let on_measure = Rc::clone(&on_measure_row);
+        let row =
+            measure::measure_height(render_row(index), list.height_for(index), move |height| {
+                on_measure(index, height)
+            });
+        content = content.push(row);
     }
     if bottom > 0.0 {
         content = content.push(space().height(Length::Fixed(bottom)));
     }
 
-    scrollable(content)
+    let scrollable = scrollable(content)
         .id(id())
         .width(Length::Fill)
         .height(Length::Fill)
@@ -50,8 +61,9 @@ pub fn view<'a, Message: 'a>(
                 .scroller_width(6)
                 .margin(2),
         ))
-        .on_scroll(move |viewport| on_scroll(viewport.absolute_offset().y))
-        .into()
+        .on_scroll(move |viewport| on_scroll(viewport.absolute_offset().y));
+
+    measure::measure_height(scrollable, list.viewport_height(), on_measure_viewport)
 }
 
 #[cfg(test)]
@@ -78,6 +90,8 @@ mod tests {
                 rendered.push(index);
                 iced::widget::text(format!("row {index}")).into()
             },
+            |_| (),
+            |_, _| (),
             |_| (),
         );
         assert_eq!(rendered, (0..list.visible_range().end).collect::<Vec<_>>());
@@ -124,6 +138,8 @@ mod tests {
                     rendered.set(rendered.get() + 1);
                     iced::widget::text(format!("row {index}")).into()
                 },
+                |_| (),
+                |_, _| (),
                 |_| (),
             );
             max_rows = max_rows.max(rendered.get());

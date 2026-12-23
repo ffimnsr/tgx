@@ -296,6 +296,54 @@ impl VirtualList {
             .unwrap_or(self.estimated_height)
     }
 
+    /// Apply a height measured from the rendered widget while preserving the
+    /// visible anchor, or pin the list to the bottom when it was already there.
+    pub fn update_measured_height(&mut self, index: usize, height: f32) -> bool {
+        if index >= self.item_count || self.fixed_height.is_some() {
+            return false;
+        }
+        let height = valid_height(height, self.estimated_height);
+        let previous = self.heights[index];
+        if (height - previous).abs() <= MEASURE_EPSILON {
+            return false;
+        }
+        let was_at_bottom = self.is_at_bottom();
+        let anchor = self.anchor();
+        self.heights[index] = height;
+        let delta = height - previous;
+        if self.prefix.len() == self.item_count + 1 {
+            for entry in &mut self.prefix[index + 1..] {
+                *entry += delta;
+            }
+        } else {
+            self.rebuild_prefix();
+        }
+        self.restore_anchor(was_at_bottom, anchor);
+        true
+    }
+
+    /// Apply the actual viewport height reported by the rendered scrollable.
+    pub fn set_measured_viewport(&mut self, height: f32) -> bool {
+        let height = valid_viewport(height);
+        if (height - self.viewport_height).abs() <= MEASURE_EPSILON {
+            return false;
+        }
+        let was_at_bottom = self.is_at_bottom();
+        let anchor = self.anchor();
+        self.viewport_height = height;
+        self.restore_anchor(was_at_bottom, anchor);
+        true
+    }
+
+    fn restore_anchor(&mut self, was_at_bottom: bool, anchor: ScrollAnchor) {
+        if was_at_bottom {
+            self.scroll_offset = self.max_scroll_offset();
+            return;
+        }
+        let base = self.offset_for(anchor.index);
+        self.scroll_offset = (base + anchor.offset).min(self.max_scroll_offset());
+    }
+
     /// Vertical offset of `index` from the top of the list.
     pub fn offset_for(&self, index: usize) -> f32 {
         if let Some(height) = self.fixed_height {
@@ -424,6 +472,8 @@ impl VirtualList {
     }
 }
 
+const MEASURE_EPSILON: f32 = 0.05;
+
 fn valid_height(value: f32, fallback: f32) -> f32 {
     if value.is_finite() && value > 0.0 {
         value
@@ -525,6 +575,28 @@ mod tests {
         list.update_height(0, 120.0);
         assert_eq!(list.total_height(), 120.0 + 72.0 + 180.0);
         assert_eq!(list.offset_for(2), 192.0);
+    }
+
+    #[test]
+    fn measured_heights_preserve_anchor_and_bottom_pin() {
+        let mut anchored = VirtualList::estimated(10, 72.0, 200.0, 2);
+        anchored.set_scroll_offset(72.0 * 4.0 + 10.0);
+        let before = anchored.anchor();
+        assert!(anchored.update_measured_height(1, 120.0));
+        let after = anchored.anchor();
+        assert_eq!(after.index, before.index);
+        assert!((after.offset - before.offset).abs() < 0.01);
+        assert!(!anchored.update_measured_height(1, 120.01));
+
+        let mut pinned = VirtualList::with_heights(vec![72.0; 5], 72.0, 144.0, 1);
+        pinned.scroll_to_bottom();
+        assert!(pinned.update_measured_height(3, 120.0));
+        assert!(pinned.is_at_bottom());
+        assert_eq!(pinned.scroll_offset(), pinned.max_scroll_offset());
+
+        assert!(pinned.set_measured_viewport(300.0));
+        assert!(pinned.is_at_bottom());
+        assert!(!pinned.set_measured_viewport(300.01));
     }
 
     #[test]

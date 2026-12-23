@@ -12,8 +12,6 @@ use tgx_desktop::theme::{ResolvedTheme, ThemeMode};
 
 use super::{next_language, next_theme, Desktop, InfoTab, Message};
 
-const HISTORY_PRELOAD_SCREENS: f32 = 3.0;
-
 impl Desktop {
     pub(crate) fn handle_sync_message(&mut self, message: Message) -> Task<Message> {
         if super::community_actions::is_community_sync_message(&message) {
@@ -78,25 +76,17 @@ impl Desktop {
                 app.main.chat_list.set_scroll_offset(offset);
                 app.main.chat_list.set_viewport(viewport);
             }
-            Message::ScrollMessages(offset) => {
-                self.message_scroll.set_scroll_offset(offset);
-                self.applied_scroll_offset = self.message_scroll.scroll_offset();
-                let max_offset = (self.message_scroll.total_height()
-                    - self.message_scroll.viewport_height())
-                .max(0.0);
-                app.main.chat_pane.at_bottom = self.applied_scroll_offset + 24.0 >= max_offset;
-                let preload_threshold =
-                    self.message_scroll.viewport_height() * HISTORY_PRELOAD_SCREENS;
-                let should_preload = app.main.chat_pane.history_loaded
-                    && app.main.chat_pane.has_more_older
-                    && !app.main.chat_pane.loading_older
-                    && self.applied_scroll_offset <= preload_threshold;
-                let command = should_preload
-                    .then(|| app.main.load_older_history())
-                    .flatten();
-                if let Some(command) = command {
-                    return self.dispatch_command(command);
-                }
+            Message::ScrollMessages(offset) => return self.handle_scroll_messages(offset),
+            Message::RowHeightMeasured {
+                peer_id,
+                revision,
+                index,
+                height,
+            } => {
+                return self.handle_message_row_measured(peer_id, revision, index, height);
+            }
+            Message::ViewportHeightMeasured(height) => {
+                return self.handle_message_viewport_measured(height);
             }
             Message::JumpToBottom => {
                 let _ = app.jump_to_bottom();

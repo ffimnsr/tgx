@@ -97,10 +97,18 @@ pub fn chat_pane<'a>(
             .into()
     } else {
         let mut message_stack_items: Vec<Element<'_, Message>> = Vec::new();
+        let revision = app.main.chat_pane.render_revision();
         let list = virtual_list::view(
             state.message_scroll(),
             |index| message_item(state, items, index, app, palette),
             Message::ScrollMessages,
+            move |index, height| Message::RowHeightMeasured {
+                peer_id,
+                revision,
+                index,
+                height,
+            },
+            Message::ViewportHeightMeasured,
         );
         message_stack_items.push(container(list).height(Fill).width(Fill).into());
 

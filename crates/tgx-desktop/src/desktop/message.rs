@@ -76,6 +76,13 @@ pub enum Message {
     ChatSearchPrev,
     CloseChatSearch,
     ScrollMessages(f32),
+    RowHeightMeasured {
+        peer_id: PeerId,
+        revision: u64,
+        index: usize,
+        height: f32,
+    },
+    ViewportHeightMeasured(f32),
     JumpToBottom,
     MainBack,
     LoadOlder,

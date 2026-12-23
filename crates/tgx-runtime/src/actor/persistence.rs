@@ -397,8 +397,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 .await;
             }
             BackendUpdate::PeerUpdated(peer) => {
-                if self.state.peers.get(&peer.id) != Some(&peer) {
-                    self.state.peers.insert(peer.id, peer.clone());
+                for peer in self.state.merge_peers(std::slice::from_ref(&peer)) {
                     self.persist.enqueue_peer(&peer);
                     self.emit(Event::PeerUpdated { peer }).await;
                 }

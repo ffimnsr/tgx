@@ -67,6 +67,16 @@ pub fn format_time(timestamp: i64) -> String {
     format!("{:02}:{:02}", secs / 3600, (secs % 3600) / 60)
 }
 
+pub const MAX_UNREAD_DISPLAY: u32 = 99_999;
+
+pub fn format_unread_count(count: u32) -> String {
+    if count > MAX_UNREAD_DISPLAY {
+        format!("{MAX_UNREAD_DISPLAY}+")
+    } else {
+        count.to_string()
+    }
+}
+
 pub fn row_for(
     dialog: &Dialog,
     peer: Option<&Peer>,
@@ -151,5 +161,19 @@ pub fn context_action_outcome(
                 message: MessageKey::MainActionUnavailable,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_unread_count_caps_at_99999_plus() {
+        assert_eq!(format_unread_count(0), "0");
+        assert_eq!(format_unread_count(999), "999");
+        assert_eq!(format_unread_count(99_999), "99999");
+        assert_eq!(format_unread_count(100_000), "99999+");
+        assert_eq!(format_unread_count(u32::MAX), "99999+");
     }
 }

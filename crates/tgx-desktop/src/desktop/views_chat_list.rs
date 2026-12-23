@@ -1,10 +1,11 @@
 //! Telegram Desktop chat list column: docked search header, compact folder strip
 //! (in Medium/Narrow modes), connection banner, and virtualized 64px chat rows.
 
+use iced::widget::text::Wrapping;
 use iced::widget::{button, column, container, row, scrollable, space, text, text_input, Column};
 use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
-use tgx_desktop::chat_list::{ChatRow, DEFAULT_ROW_HEIGHT};
+use tgx_desktop::chat_list::{format_unread_count, ChatRow, DEFAULT_ROW_HEIGHT};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::layout::{FolderRailPlacement, LayoutMode};
 use tgx_desktop::theme::ThemePalette;
@@ -236,21 +237,25 @@ fn chat_row<'a>(app: &'a App, row_data: ChatRow, palette: ThemePalette) -> Eleme
     let preview_text = if row_data.typing {
         app.label(MessageKey::MainTyping)
     } else {
-        style::truncate_line(&row_data.last_message, 30)
+        style::truncate_line(&row_data.last_message, 256)
     };
+    let preview = container(
+        text(preview_text)
+            .size(13)
+            .color(preview_color)
+            .width(Fill)
+            .wrapping(Wrapping::None),
+    )
+    .width(Fill)
+    .clip(true);
 
-    let mut bottom_line = row![text(preview_text).size(13).color(preview_color)]
+    let mut bottom_line = row![preview]
         .spacing(6.0)
         .align_y(Alignment::Center)
         .width(Fill);
-    bottom_line = bottom_line.push(space().width(Fill));
 
     if row_data.unread_count > 0 {
-        let count_str = if row_data.unread_count > 999 {
-            "999+".to_string()
-        } else {
-            row_data.unread_count.to_string()
-        };
+        let count_str = format_unread_count(row_data.unread_count);
         let (badge_bg, badge_fg) = if selected {
             (Color::WHITE, style::color(palette.colors.chat_active))
         } else if row_data.muted {

@@ -17,7 +17,8 @@ use crate::view_state::PaneStatus;
 
 pub use rows::{
     avatar_color, avatar_initials, context_action_outcome, dialog_matches_folder, format_time,
-    row_for, ChatContextAction, ChatRow, ContextActionOutcome, FolderTab,
+    format_unread_count, row_for, ChatContextAction, ChatRow, ContextActionOutcome, FolderTab,
+    MAX_UNREAD_DISPLAY,
 };
 pub use search::{ChatSearch, SearchPhase, SEARCH_DEBOUNCE};
 pub use virtualize::{visible_range, VisibleRange, DEFAULT_OVERSCAN, DEFAULT_ROW_HEIGHT};
@@ -76,6 +77,13 @@ impl Default for ChatListState {
     }
 }
 
+fn merge_peer_avatar(existing: Option<&Peer>, mut peer: Peer) -> Peer {
+    if peer.avatar_ref.is_none() {
+        peer.avatar_ref = existing.and_then(|existing| existing.avatar_ref.clone());
+    }
+    peer
+}
+
 impl ChatListState {
     pub fn new() -> Self {
         Self::default()
@@ -92,12 +100,8 @@ impl ChatListState {
         previews: Vec<(PeerId, String)>,
     ) {
         let mut peers_changed = false;
-        for mut peer in peers {
-            if peer.avatar_ref.is_none() {
-                if let Some(existing) = self.peers.get(&peer.id) {
-                    peer.avatar_ref = existing.avatar_ref.clone();
-                }
-            }
+        for peer in peers {
+            let peer = merge_peer_avatar(self.peers.get(&peer.id), peer);
             if self.peers.get(&peer.id) != Some(&peer) {
                 self.peers.insert(peer.id, peer);
                 peers_changed = true;
@@ -401,9 +405,10 @@ impl ChatListState {
                 messages,
             } => self.on_search_results(*request_id, query, messages),
             Event::PeerUpdated { peer } => {
-                let changed = self.peers.get(&peer.id) != Some(peer);
+                let peer = merge_peer_avatar(self.peers.get(&peer.id), peer.clone());
+                let changed = self.peers.get(&peer.id) != Some(&peer);
                 if changed {
-                    self.peers.insert(peer.id, peer.clone());
+                    self.peers.insert(peer.id, peer);
                     self.peers_revision = self.peers_revision.wrapping_add(1);
                 }
                 changed
@@ -901,6 +906,14 @@ mod tests {
         assert_eq!(row.last_message, "Hello from Telegram");
 
         list.apply_dialogs(vec![dialog(10, 0, 100)], vec![peer(10, "Ada")]);
+        assert_eq!(
+            list.row(PeerId(10)).unwrap().avatar_path.as_deref(),
+            Some("/tmp/peer_10_1.jpg")
+        );
+
+        assert!(!list.apply_event(&Event::PeerUpdated {
+            peer: peer(10, "Ada")
+        }));
         assert_eq!(
             list.row(PeerId(10)).unwrap().avatar_path.as_deref(),
             Some("/tmp/peer_10_1.jpg")
