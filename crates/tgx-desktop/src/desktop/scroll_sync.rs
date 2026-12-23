@@ -7,7 +7,8 @@ use iced::Task;
 
 use tgx_core::model::{MessageId, PeerId, PeerKind};
 use tgx_desktop::message_list::{
-    append_items, estimated_item_height, MessageListItem, VirtualList, DEFAULT_MESSAGE_ESTIMATE,
+    append_items, estimated_item_height, MediaTracker, MessageBubble, MessageListItem, VirtualList,
+    DEFAULT_MESSAGE_ESTIMATE,
 };
 
 use super::{Desktop, Message, MESSAGE_OVERSCAN};
@@ -79,6 +80,10 @@ impl Desktop {
     }
 
     pub(super) fn sync_message_scroll(&mut self) {
+        let media_updates = match self.app.as_mut() {
+            Some(app) => app.main.chat_pane.take_media_updates(),
+            None => return,
+        };
         let Some(app) = self.app.as_ref() else {
             return;
         };
@@ -92,6 +97,13 @@ impl Desktop {
         let render_changed = self.last_render_revision != render_revision;
         let peers_changed = self.last_peers_revision != peers_revision;
         if !chat_changed && !render_changed && !peers_changed {
+            if !media_updates.is_empty() {
+                patch_media_updates(
+                    &mut self.message_items,
+                    &media_updates,
+                    &app.main.chat_pane.media,
+                );
+            }
             self.apply_message_jump();
             return;
         }
@@ -152,6 +164,13 @@ impl Desktop {
                     .map(|item| estimated_item_height(item, show_sender))
                     .collect();
                 self.message_scroll.set_heights(heights);
+            }
+            if !media_updates.is_empty() {
+                patch_media_updates(
+                    &mut self.message_items,
+                    &media_updates,
+                    &app.main.chat_pane.media,
+                );
             }
             if app.main.chat_pane.at_bottom {
                 self.message_scroll.scroll_to_bottom();
@@ -228,6 +247,35 @@ impl Desktop {
                 y: Some(target),
             },
         )
+    }
+}
+
+fn patch_media_updates(
+    items: &mut [MessageListItem],
+    message_ids: &[MessageId],
+    media: &MediaTracker,
+) {
+    for item in items {
+        match item {
+            MessageListItem::Message(bubble) => {
+                patch_bubble_media(bubble, message_ids, media);
+            }
+            MessageListItem::Album { bubbles, .. } => {
+                for bubble in bubbles {
+                    patch_bubble_media(bubble, message_ids, media);
+                }
+            }
+            MessageListItem::DateSeparator { .. } | MessageListItem::Service { .. } => {}
+        }
+    }
+}
+
+fn patch_bubble_media(bubble: &mut MessageBubble, message_ids: &[MessageId], media: &MediaTracker) {
+    if bubble.media.is_none() || !message_ids.contains(&bubble.message_id) {
+        return;
+    }
+    if let Some(state) = media.get(bubble.message_id) {
+        bubble.media = Some(state.clone());
     }
 }
 
@@ -312,6 +360,7 @@ mod tests {
             info_tab: InfoTab::Media,
             player: tgx_desktop::media::MediaPlaybackController::new(),
             media_viewer_open: false,
+            video_frame_handle: None,
             select_text_editor: None,
             forward_message_ids: None,
         }

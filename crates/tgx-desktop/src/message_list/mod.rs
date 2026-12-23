@@ -122,6 +122,7 @@ pub struct MessageListState {
     pub incremental_updates: u32,
     render_revision: u64,
     non_append_revision: u64,
+    media_changed: Vec<MessageId>,
 }
 
 impl MessageListState {
@@ -159,6 +160,18 @@ impl MessageListState {
     fn touch_structural(&mut self) {
         self.render_revision = self.render_revision.wrapping_add(1);
         self.non_append_revision = self.non_append_revision.wrapping_add(1);
+    }
+
+    fn queue_media_update(&mut self, message_id: MessageId) {
+        if !self.media_changed.contains(&message_id) {
+            self.media_changed.push(message_id);
+        }
+    }
+
+    /// Drain message ids whose media state changed without invalidating
+    /// message structure or text layout. Callers patch cached bubbles in place.
+    pub fn take_media_updates(&mut self) -> Vec<MessageId> {
+        std::mem::take(&mut self.media_changed)
     }
 
     pub fn set_self_peer_id(&mut self, peer_id: PeerId) {
@@ -549,12 +562,12 @@ impl MessageListState {
                         .media
                         .on_progress(*peer_id, *message_id, *downloaded, *total)
                 {
-                    self.touch_structural();
+                    self.queue_media_update(*message_id);
                 }
             }
             Event::DownloadFinished { request_id, path } => {
-                if self.media.on_finished(*request_id, path.clone()).is_some() {
-                    self.touch_structural();
+                if let Some(message_id) = self.media.on_finished(*request_id, path.clone()) {
+                    self.queue_media_update(message_id);
                 }
             }
             Event::ThumbnailReady {
@@ -564,15 +577,15 @@ impl MessageListState {
                 ..
             } if self.peer_id == Some(*peer_id) => {
                 if self.media.on_thumbnail(*message_id, path.clone()) {
-                    self.touch_structural();
+                    self.queue_media_update(*message_id);
                 }
             }
             Event::Error {
                 request_id: Some(request_id),
                 error,
             } => {
-                if self.media.on_error(*request_id, error).is_some() {
-                    self.touch_structural();
+                if let Some(message_id) = self.media.on_error(*request_id, error) {
+                    self.queue_media_update(message_id);
                 }
             }
             Event::ReadReceiptChanged {
@@ -716,6 +729,7 @@ impl MessageListState {
         message_id: MessageId,
     ) {
         self.media.begin_download(request_id, message_id);
+        self.queue_media_update(message_id);
     }
 
     pub fn open_context_menu(&mut self, message_id: MessageId) -> Option<MessageContextMenu> {

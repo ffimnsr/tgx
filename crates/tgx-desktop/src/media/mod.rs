@@ -19,8 +19,8 @@ pub use decode::{
 };
 pub use perf::{ProgressCoalescer, StreamingFixtureSource};
 pub use player::{
-    format_media_time, MediaPlaybackController, MediaPlaybackTarget, PlaybackSnapshot,
-    PlaybackStatus, VideoFrame,
+    format_media_time, update_video_frame_handle, MediaPlaybackController, MediaPlaybackTarget,
+    PlaybackSnapshot, PlaybackStatus, VideoFrame,
 };
 pub use security::{
     format_size, is_executable_extension, requires_explicit_open, summarize_media,

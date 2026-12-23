@@ -55,6 +55,7 @@ fn ui_overlays_and_escape_stack_unwinds_in_tdesktop_order() {
         info_tab: InfoTab::Media,
         player: tgx_desktop::media::MediaPlaybackController::new(),
         media_viewer_open: false,
+        video_frame_handle: None,
         select_text_editor: None,
         forward_message_ids: None,
     };
@@ -157,6 +158,7 @@ fn switching_chat_keeps_app_mounted_without_splash() {
         info_tab: InfoTab::Media,
         player: tgx_desktop::media::MediaPlaybackController::new(),
         media_viewer_open: false,
+        video_frame_handle: None,
         select_text_editor: None,
         forward_message_ids: None,
     };
@@ -221,6 +223,7 @@ fn message_context_menu_select_text_and_multi_selection_work() {
         info_tab: InfoTab::Media,
         player: tgx_desktop::media::MediaPlaybackController::new(),
         media_viewer_open: false,
+        video_frame_handle: None,
         select_text_editor: None,
         forward_message_ids: None,
     };
@@ -319,6 +322,7 @@ fn visible_media_queues_thumbnail_once() {
         info_tab: InfoTab::Media,
         player: tgx_desktop::media::MediaPlaybackController::new(),
         media_viewer_open: false,
+        video_frame_handle: None,
         select_text_editor: None,
         forward_message_ids: None,
     };
@@ -331,6 +335,112 @@ fn visible_media_queues_thumbnail_once() {
         }]
     );
     assert!(desktop.visible_media_thumbnail_commands().is_empty());
+}
+
+#[test]
+fn media_thumbnail_event_patches_bubble_without_full_rebuild() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut app = App::new_booting(dir.path().join("missing-config.toml"));
+    app.screen = Screen::Main;
+    let peer = PeerId(77);
+    app.main.chat_pane.select(peer);
+    app.main.chat_pane.upsert_message(tgx_core::model::Message {
+        id: MessageId(203),
+        peer_id: peer,
+        sender_id: None,
+        date: 1_700_000_000,
+        edit_date: None,
+        text: String::new(),
+        entities: Vec::new(),
+        media: Some(tgx_core::model::Media {
+            id: tgx_core::model::MediaId("photo:2".into()),
+            kind: MediaKind::Photo,
+            mime_type: Some("image/jpeg".into()),
+            size: Some(1024),
+            file_name: None,
+            width: Some(640),
+            height: Some(480),
+            duration: None,
+            downloadable: true,
+        }),
+        reply_to_message_id: None,
+        grouped_id: None,
+        forward_from: None,
+        outbound: false,
+        service: None,
+        reactions: Vec::new(),
+        send_state: tgx_core::model::SendState::Sent,
+        local_id: None,
+    });
+    let mut desktop = Desktop {
+        app: Some(app),
+        paths: DesktopPaths {
+            config_path: dir.path().join("config.toml"),
+            db_path: dir.path().join("store.db"),
+            session_path: dir.path().join("session"),
+            cache_root: None,
+        },
+        message_scroll: VirtualList::estimated(
+            0,
+            DEFAULT_MESSAGE_ESTIMATE,
+            520.0,
+            MESSAGE_OVERSCAN,
+        ),
+        message_items: Vec::new(),
+        last_render_revision: 0,
+        last_non_append_revision: 0,
+        last_peers_revision: 0,
+        cached_message_count: 0,
+        applied_scroll_offset: 0.0,
+        last_chat: None,
+        last_first_message: None,
+        last_screen: Some(Screen::Main),
+        window_height: INITIAL_WINDOW_HEIGHT,
+        runtime_starting: false,
+        status_error: None,
+        closing: false,
+        drawer_accounts_open: false,
+        settings_home: false,
+        info_tab: InfoTab::Media,
+        player: tgx_desktop::media::MediaPlaybackController::new(),
+        media_viewer_open: false,
+        video_frame_handle: None,
+        select_text_editor: None,
+        forward_message_ids: None,
+    };
+    desktop.sync_message_scroll();
+    let render_before = desktop.app().unwrap().main.chat_pane.render_revision();
+    let non_append_before = desktop.app().unwrap().main.chat_pane.non_append_revision();
+
+    desktop.app.as_mut().unwrap().main.chat_pane.apply_event(
+        &tgx_core::api::Event::ThumbnailReady {
+            request_id: tgx_core::api::RequestId(77),
+            peer_id: peer,
+            message_id: MessageId(203),
+            path: "thumb-203.jpg".into(),
+        },
+    );
+    desktop.sync_message_scroll();
+
+    let bubble_media = desktop
+        .message_items()
+        .iter()
+        .find_map(|item| match item {
+            MessageListItem::Message(bubble) if bubble.message_id == MessageId(203) => {
+                bubble.media.as_ref()
+            }
+            _ => None,
+        })
+        .expect("bubble media");
+    assert_eq!(bubble_media.thumbnail_path(), Some("thumb-203.jpg"));
+    assert_eq!(
+        desktop.app().unwrap().main.chat_pane.render_revision(),
+        render_before
+    );
+    assert_eq!(
+        desktop.app().unwrap().main.chat_pane.non_append_revision(),
+        non_append_before
+    );
 }
 
 #[test]
@@ -393,6 +503,7 @@ fn jump_to_message_scrolls_desktop_virtual_list_and_clears_target() {
         info_tab: InfoTab::Media,
         player: tgx_desktop::media::MediaPlaybackController::new(),
         media_viewer_open: false,
+        video_frame_handle: None,
         select_text_editor: None,
         forward_message_ids: None,
     };

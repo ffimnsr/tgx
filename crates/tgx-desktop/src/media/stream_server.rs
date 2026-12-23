@@ -196,6 +196,7 @@ fn accept_loop(listener: TcpListener, stream: Arc<SharedMediaStream>, cancelled:
 }
 
 fn handle_connection(mut socket: TcpStream, stream: Arc<SharedMediaStream>) {
+    let _ = socket.set_nodelay(true);
     let _ = socket.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = socket.set_write_timeout(Some(Duration::from_secs(8)));
     let Some(request) = read_request(&mut socket) else {

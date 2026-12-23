@@ -401,6 +401,49 @@ fn media_events_drive_placeholder_progress_and_finish() {
 }
 
 #[test]
+fn media_updates_queue_targeted_patches_without_structural_revision() {
+    let mut state = MessageListState::new();
+    state.select(PeerId(10));
+    let mut msg = message(1, 100, "");
+    msg.media = Some(media());
+    state.upsert_message(msg);
+    state.apply_history_page_has_more(PeerId(10), Vec::new(), false);
+    let _ = state.take_media_updates();
+    let render = state.render_revision();
+    let non_append = state.non_append_revision();
+
+    state.apply_event(&Event::ThumbnailReady {
+        request_id: RequestId(11),
+        peer_id: PeerId(10),
+        message_id: MessageId(1),
+        path: "thumb.jpg".into(),
+    });
+    assert_eq!(state.render_revision(), render);
+    assert_eq!(state.non_append_revision(), non_append);
+    assert_eq!(state.take_media_updates(), vec![MessageId(1)]);
+    assert!(state.take_media_updates().is_empty());
+
+    let request_id = RequestId(12);
+    state.note_download_request(request_id, MessageId(1));
+    assert_eq!(state.take_media_updates(), vec![MessageId(1)]);
+    state.apply_event(&Event::DownloadProgress {
+        request_id,
+        peer_id: PeerId(10),
+        message_id: MessageId(1),
+        downloaded: 100,
+        total: Some(1000),
+    });
+    assert_eq!(state.take_media_updates(), vec![MessageId(1)]);
+    state.apply_event(&Event::DownloadFinished {
+        request_id,
+        path: Some("cache/photo.jpg".into()),
+    });
+    assert_eq!(state.take_media_updates(), vec![MessageId(1)]);
+    assert_eq!(state.render_revision(), render);
+    assert_eq!(state.non_append_revision(), non_append);
+}
+
+#[test]
 fn read_receipts_are_bounded_and_track_visible_messages() {
     let mut state = MessageListState::new();
     state.select(PeerId(10));

@@ -77,6 +77,11 @@ impl ProgressiveMediaBuffer {
         self
     }
 
+    pub fn with_prefetch_chunks(mut self, prefetch_chunks: usize) -> Self {
+        self.prefetch_chunks = prefetch_chunks;
+        self
+    }
+
     /// Attach a sparse local cache file (must live inside the validated media
     /// cache root) so evicted RAM chunks remain seekable locally without
     /// re-fetching over MTProto.
@@ -375,6 +380,22 @@ mod tests {
             buf.take_fetch_requests(),
             vec![(chunk * 5) as u64, (chunk * 6) as u64]
         );
+    }
+
+    #[test]
+    fn prefetch_window_is_configurable_for_streaming_read_ahead() {
+        let chunk = 4096usize;
+        let total = (chunk * 32) as u64;
+        let mut buf = ProgressiveMediaBuffer::new(PeerId(1), MessageId(2), Some(total))
+            .with_chunk_size(chunk)
+            .with_prefetch_chunks(3);
+        assert_eq!(buf.take_fetch_requests().len(), 4);
+        let StreamRead::NeedChunks(needed) = buf.read_at((chunk * 8) as u64, 4) else {
+            panic!("expected NeedChunks");
+        };
+        assert_eq!(needed.len(), 4);
+        assert_eq!(needed[0], (chunk * 8) as u64);
+        assert_eq!(needed[3], (chunk * 11) as u64);
     }
 
     #[test]

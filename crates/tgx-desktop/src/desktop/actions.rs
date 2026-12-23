@@ -781,6 +781,7 @@ impl Desktop {
                 let Some(media) = msg.media.clone() else {
                     return Task::none();
                 };
+                self.video_frame_handle = None;
                 let title = media
                     .file_name
                     .clone()
@@ -857,6 +858,7 @@ impl Desktop {
             }
             Message::PlayerStop => {
                 self.media_viewer_open = false;
+                self.video_frame_handle = None;
                 self.player.stop();
             }
             Message::EscapePressed => {

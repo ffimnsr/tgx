@@ -8,6 +8,8 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
+use iced::advanced::graphics::core::Bytes;
+use iced::widget::image;
 use tgx_core::model::{MediaKind, MessageId, PeerId};
 
 use super::stream::ProgressiveMediaBuffer;
@@ -63,8 +65,25 @@ impl MediaPlaybackTarget {
 pub struct VideoFrame {
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
+    pub rgba: Bytes,
     pub seq: u64,
+}
+
+/// Replace the cached frame image handle only when a new GStreamer frame
+/// sequence arrives. Reusing the handle avoids re-uploading identical frames.
+pub fn update_video_frame_handle(
+    cached: &mut Option<(u64, image::Handle)>,
+    frame: Option<Arc<VideoFrame>>,
+) -> bool {
+    let Some(frame) = frame else {
+        return cached.take().is_some();
+    };
+    if cached.as_ref().is_some_and(|(seq, _)| *seq == frame.seq) {
+        return false;
+    }
+    let handle = image::Handle::from_rgba(frame.width, frame.height, frame.rgba.clone());
+    *cached = Some((frame.seq, handle));
+    true
 }
 
 /// Immutable UI snapshot polled by the iced view layer.
@@ -99,7 +118,7 @@ impl Default for PlaybackSnapshot {
 /// RGBA frame extraction for in-app iced rendering.
 struct GstPipelineHandle {
     playbin: gst::Element,
-    latest_frame: Arc<Mutex<Option<VideoFrame>>>,
+    latest_frame: Arc<Mutex<Option<Arc<VideoFrame>>>>,
 }
 
 impl GstPipelineHandle {
@@ -116,7 +135,7 @@ impl GstPipelineHandle {
             .build()
             .map_err(|e| format!("Failed to construct GStreamer playbin: {e}"))?;
 
-        let latest_frame: Arc<Mutex<Option<VideoFrame>>> = Arc::new(Mutex::new(None));
+        let latest_frame: Arc<Mutex<Option<Arc<VideoFrame>>>> = Arc::new(Mutex::new(None));
 
         if with_video {
             let appsink = gst_app::AppSink::builder()
@@ -158,12 +177,12 @@ impl GstPipelineHandle {
                             let next_seq =
                                 seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                             if let Ok(mut guard) = frame_slot.lock() {
-                                *guard = Some(VideoFrame {
+                                *guard = Some(Arc::new(VideoFrame {
                                     width,
                                     height,
-                                    rgba,
+                                    rgba: Bytes::from(rgba),
                                     seq: next_seq,
-                                });
+                                }));
                             }
                         }
                         Ok(gst::FlowSuccess::Ok)
@@ -248,7 +267,7 @@ impl GstPipelineHandle {
         update
     }
 
-    fn latest_frame(&self) -> Option<VideoFrame> {
+    fn latest_frame(&self) -> Option<Arc<VideoFrame>> {
         self.latest_frame.lock().ok().and_then(|g| g.clone())
     }
 }
@@ -312,7 +331,7 @@ impl MediaPlaybackController {
         &self.snapshot
     }
 
-    pub fn latest_video_frame(&self) -> Option<VideoFrame> {
+    pub fn latest_video_frame(&self) -> Option<Arc<VideoFrame>> {
         self.pipeline
             .as_ref()
             .and_then(GstPipelineHandle::latest_frame)
@@ -363,6 +382,8 @@ impl MediaPlaybackController {
         self.stop();
         let buffer =
             ProgressiveMediaBuffer::new(target.peer_id, target.message_id, target.total_bytes)
+                .with_prefetch_chunks(16)
+                .with_max_cached_chunks(64)
                 .with_disk_backing(backing_path.clone());
         let stream = SharedMediaStream::new(buffer);
         let server = match StreamServer::start(Arc::clone(&stream)) {
@@ -694,5 +715,37 @@ mod tests {
         assert_eq!(ctrl.snapshot().status, PlaybackStatus::Idle);
         assert_eq!(format_media_time(65.0), "01:05");
         assert_eq!(format_media_time(3661.0), "1:01:01");
+    }
+
+    #[test]
+    fn video_frame_handle_cache_reuses_same_sequence_until_new_frame() {
+        let mut cached = None;
+        let frame = Arc::new(VideoFrame {
+            width: 2,
+            height: 1,
+            rgba: Bytes::from(vec![1u8; 8]),
+            seq: 1,
+        });
+        assert!(update_video_frame_handle(
+            &mut cached,
+            Some(Arc::clone(&frame))
+        ));
+        let first_id = cached.as_ref().unwrap().1.id();
+        assert!(!update_video_frame_handle(
+            &mut cached,
+            Some(Arc::clone(&frame))
+        ));
+        assert_eq!(cached.as_ref().unwrap().1.id(), first_id);
+
+        let next = Arc::new(VideoFrame {
+            width: 2,
+            height: 1,
+            rgba: Bytes::from(vec![2u8; 8]),
+            seq: 2,
+        });
+        assert!(update_video_frame_handle(&mut cached, Some(next)));
+        assert_ne!(cached.as_ref().unwrap().1.id(), first_id);
+        assert!(update_video_frame_handle(&mut cached, None));
+        assert!(cached.is_none());
     }
 }

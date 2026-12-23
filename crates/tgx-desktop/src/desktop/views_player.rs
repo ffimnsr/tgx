@@ -10,6 +10,7 @@ use tgx_desktop::media::format_size;
 use tgx_desktop::media::player::{format_media_time, PlaybackSnapshot, PlaybackStatus};
 use tgx_desktop::message_list::{MediaPhase, MediaViewState, MessageBubble};
 use tgx_desktop::theme::ThemePalette;
+use tgx_desktop::widgets::video_frame::video_frame;
 use tgx_desktop::App;
 
 use super::icons::{icon, Icon};
@@ -553,20 +554,12 @@ pub fn media_viewer_overlay<'a>(
     .padding(Padding::from([12.0, 18.0]))
     .width(Fill);
 
-    let viewport: Element<'a, Message> = if let Some(frame) = state.player.latest_video_frame() {
-        let handle = image::Handle::from_rgba(frame.width, frame.height, frame.rgba);
-        container(
-            image(handle)
-                .content_fit(ContentFit::Contain)
-                .width(Fill)
-                .height(Fill),
-        )
-        .width(Fill)
-        .height(Fill)
-        .center_x(Fill)
-        .center_y(Fill)
-        .padding(16.0)
-        .into()
+    let viewport: Element<'a, Message> = if let Some((_, handle)) = &state.video_frame_handle {
+        container(video_frame(handle.clone()))
+            .width(Fill)
+            .height(Fill)
+            .padding(16.0)
+            .into()
     } else {
         let subtitle = match &snapshot.status {
             PlaybackStatus::Error(err) => format!("Playback error: {err}"),

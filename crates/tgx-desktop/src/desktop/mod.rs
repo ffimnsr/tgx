@@ -51,6 +51,8 @@ use tgx_desktop::{App, KeyAction, Screen};
 use view::view;
 
 const TICK_INTERVAL: Duration = Duration::from_millis(50);
+const VIDEO_TICK_INTERVAL: Duration = Duration::from_millis(33);
+const MAX_THUMBNAIL_REQUESTS_PER_TICK: usize = 4;
 const MIN_WINDOW_WIDTH: u32 = 480;
 const MIN_WINDOW_HEIGHT: u32 = 360;
 const MESSAGE_OVERSCAN: usize = 2;
@@ -115,6 +117,7 @@ pub struct Desktop {
     pub(crate) info_tab: InfoTab,
     pub(crate) player: tgx_desktop::media::MediaPlaybackController,
     pub(crate) media_viewer_open: bool,
+    pub(crate) video_frame_handle: Option<(u64, iced::widget::image::Handle)>,
     pub(crate) select_text_editor: Option<(MessageId, iced::widget::text_editor::Content)>,
     pub(crate) forward_message_ids: Option<Vec<MessageId>>,
 }
@@ -160,6 +163,7 @@ impl Desktop {
             info_tab: InfoTab::Media,
             player: tgx_desktop::media::MediaPlaybackController::new(),
             media_viewer_open: false,
+            video_frame_handle: None,
             select_text_editor: None,
             forward_message_ids: None,
         };
@@ -181,7 +185,7 @@ impl Desktop {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let tick = iced::time::every(TICK_INTERVAL).map(|_| Message::Tick);
+        let tick = iced::time::every(self.tick_interval()).map(|_| Message::Tick);
         let window = iced::window::events().map(|(_, event)| match event {
             iced::window::Event::Resized(size) => {
                 Message::WindowResized(size.width.round() as u32, size.height.round() as u32)
@@ -217,6 +221,22 @@ impl Desktop {
 
     pub fn view(&self) -> iced::Element<'_, Message> {
         view(self)
+    }
+
+    fn tick_interval(&self) -> Duration {
+        let snapshot = self.player.snapshot();
+        if self.media_viewer_open
+            && snapshot.has_video
+            && matches!(
+                snapshot.status,
+                tgx_desktop::media::PlaybackStatus::Playing
+                    | tgx_desktop::media::PlaybackStatus::Buffering
+            )
+        {
+            VIDEO_TICK_INTERVAL
+        } else {
+            TICK_INTERVAL
+        }
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -416,6 +436,7 @@ impl Desktop {
             screen_changed = self.last_screen != Some(app.screen);
         }
         self.player.poll();
+        self.sync_video_frame_handle();
         for (peer_id, message_id, offset) in self.player.take_stream_requests() {
             stream_commands.push(Command::StreamMediaChunk {
                 peer_id,
@@ -749,6 +770,9 @@ impl Desktop {
         };
         let mut commands = Vec::new();
         for message_id in candidates {
+            if commands.len() >= MAX_THUMBNAIL_REQUESTS_PER_TICK {
+                break;
+            }
             if app.main.chat_pane.media.request_thumbnail(message_id) {
                 commands.push(Command::DownloadThumbnail {
                     peer_id,
@@ -761,6 +785,11 @@ impl Desktop {
 
     pub(crate) fn app(&self) -> Option<&App> {
         self.app.as_ref()
+    }
+
+    fn sync_video_frame_handle(&mut self) {
+        let frame = self.player.latest_video_frame();
+        let _ = tgx_desktop::media::update_video_frame_handle(&mut self.video_frame_handle, frame);
     }
 
     pub(crate) fn message_scroll(&self) -> &VirtualList {
