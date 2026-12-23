@@ -1,13 +1,16 @@
 //! Desktop shell state, runtime wiring, and async action bridge.
 
 mod actions;
+mod async_actions;
 mod community_actions;
 mod icons;
+mod image_cache;
 mod interactions;
 mod message;
 mod scroll_sync;
 mod streaming;
 mod style;
+mod subscriptions;
 mod tasks;
 mod view;
 mod views_auth;
@@ -30,6 +33,7 @@ mod views_tools;
 
 pub use message::Message;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -50,12 +54,11 @@ use tgx_desktop::{App, KeyAction, Screen};
 
 use view::view;
 
-const TICK_INTERVAL: Duration = Duration::from_millis(50);
-const VIDEO_TICK_INTERVAL: Duration = Duration::from_millis(33);
+const HOUSEKEEPING_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_THUMBNAIL_REQUESTS_PER_TICK: usize = 4;
 const MIN_WINDOW_WIDTH: u32 = 480;
 const MIN_WINDOW_HEIGHT: u32 = 360;
-const MESSAGE_OVERSCAN: usize = 2;
+const MESSAGE_OVERSCAN: usize = 5;
 
 pub const INITIAL_WINDOW_HEIGHT: u32 = 720;
 
@@ -100,6 +103,7 @@ pub struct Desktop {
     paths: DesktopPaths,
     pub(crate) message_scroll: VirtualList,
     message_items: Vec<MessageListItem>,
+    message_index: HashMap<MessageId, usize>,
     last_render_revision: u64,
     last_non_append_revision: u64,
     last_peers_revision: u64,
@@ -146,6 +150,7 @@ impl Desktop {
                 MESSAGE_OVERSCAN,
             ),
             message_items: Vec::new(),
+            message_index: HashMap::new(),
             last_render_revision: 0,
             last_non_append_revision: 0,
             last_peers_revision: 0,
@@ -185,7 +190,19 @@ impl Desktop {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let tick = iced::time::every(self.tick_interval()).map(|_| Message::Tick);
+        let mut subs = Vec::with_capacity(7);
+        if let Some(runtime) = self.app.as_ref().and_then(|app| app.runtime.clone()) {
+            subs.push(subscriptions::runtime_events(runtime));
+        }
+        if self.media_viewer_open {
+            if let Some((pipeline_id, rx)) = self.player.video_frame_subscription() {
+                subs.push(subscriptions::video_frames(pipeline_id, rx));
+            }
+        }
+        subs.push(subscriptions::decoded_images());
+        if self.needs_housekeeping_tick() {
+            subs.push(iced::time::every(HOUSEKEEPING_INTERVAL).map(|_| Message::Tick));
+        }
         let window = iced::window::events().map(|(_, event)| match event {
             iced::window::Event::Resized(size) => {
                 Message::WindowResized(size.width.round() as u32, size.height.round() as u32)
@@ -216,27 +233,43 @@ impl Desktop {
             iced::theme::Mode::Dark => Message::OsThemeChanged(SystemTheme::Dark),
             _ => Message::OsThemeChanged(SystemTheme::Light),
         });
-        Subscription::batch([tick, window, keys, os_theme])
+        subs.push(window);
+        subs.push(keys);
+        subs.push(os_theme);
+        Subscription::batch(subs)
     }
 
     pub fn view(&self) -> iced::Element<'_, Message> {
         view(self)
     }
 
-    fn tick_interval(&self) -> Duration {
-        let snapshot = self.player.snapshot();
-        if self.media_viewer_open
-            && snapshot.has_video
-            && matches!(
-                snapshot.status,
-                tgx_desktop::media::PlaybackStatus::Playing
-                    | tgx_desktop::media::PlaybackStatus::Buffering
-            )
-        {
-            VIDEO_TICK_INTERVAL
-        } else {
-            TICK_INTERVAL
+    /// Run a lightweight housekeeping timer only when time-driven UI state is
+    /// active (playback clock, toasts, flood-wait countdown, QR auth poll, or
+    /// debounced draft/search/passcode timers). Idle windows run zero timers.
+    fn needs_housekeeping_tick(&self) -> bool {
+        let playback_active = !matches!(
+            self.player.snapshot().status,
+            tgx_desktop::media::PlaybackStatus::Idle
+                | tgx_desktop::media::PlaybackStatus::Paused
+                | tgx_desktop::media::PlaybackStatus::Ended
+                | tgx_desktop::media::PlaybackStatus::Error(_)
+        );
+        if playback_active {
+            return true;
         }
+        let Some(app) = self.app.as_ref() else {
+            return false;
+        };
+        !app.toasts.is_empty()
+            || app.main.banner.flood_seconds().is_some()
+            || app.auth.flood_seconds.is_some()
+            || app.main.composer.draft.is_dirty()
+            || app.passcode.is_configured()
+            || (app.screen == Screen::Auth && app.runtime.is_some())
+            || matches!(
+                app.main.message_search.phase,
+                tgx_desktop::search::MessageSearchPhase::Debouncing
+            )
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -265,6 +298,61 @@ impl Desktop {
                 } else {
                     Task::none()
                 }
+            }
+            Message::RuntimeEvents(events) => self.handle_runtime_events(events),
+            Message::VideoFrameReady => {
+                self.sync_video_frame_handle();
+                Task::none()
+            }
+            Message::ImageDecoded => Task::none(),
+            Message::ChatCacheHydrated {
+                peer_id,
+                messages,
+                draft,
+                cached_thumbs,
+            } => self.handle_chat_cache_hydrated(peer_id, messages, draft, cached_thumbs),
+            Message::DiskThumbnailsReady { peer_id, thumbs } => {
+                self.handle_disk_thumbnails_ready(peer_id, thumbs)
+            }
+            Message::DownloadRequestStarted { message_id, result } => {
+                match result {
+                    Ok(req_id) => {
+                        if let Some(app) = self.app.as_mut() {
+                            app.main.chat_pane.note_download_request(req_id, message_id);
+                        }
+                        self.sync_message_scroll();
+                    }
+                    Err(_) => {
+                        self.status_error = Some(MessageKey::MainErrorTitle);
+                    }
+                }
+                Task::none()
+            }
+            Message::CacheCleared(ok) => {
+                if ok {
+                    self.status_error = None;
+                    if let Some(app) = self.app.as_mut() {
+                        app.push_toast(MessageKey::SettingsCacheCleared, None, Instant::now());
+                    }
+                } else {
+                    self.status_error = Some(MessageKey::MainErrorTitle);
+                }
+                Task::none()
+            }
+            Message::AccountsSynced(accounts) => {
+                if let Some(app) = self.app.as_mut() {
+                    app.accounts = accounts;
+                    app.sync_account_switcher();
+                }
+                Task::none()
+            }
+            Message::ChatSearchStarted(result) => {
+                if let Ok(req_id) = result {
+                    if let Some(app) = self.app.as_mut() {
+                        app.note_message_search_request(req_id);
+                    }
+                }
+                Task::none()
             }
             Message::AuthCommandReady(result) => {
                 if let Some(app) = &mut self.app {
@@ -313,39 +401,16 @@ impl Desktop {
             Message::CodeInput(value) => self.code_input(value),
             Message::ResendCode => self.resend_code(),
             Message::AuthBack => self.auth_back(),
-            Message::SwitchExistingAccount => self.run_in_place(|app| {
-                iced::futures::executor::block_on(tasks::switch_existing_account(app))
-            }),
+            Message::SwitchExistingAccount => self.switch_existing_account_non_blocking(),
             Message::LockedSubmit => self.locked_submit(),
-            Message::ChooseFolder(folder_id) => self.run_in_place(|app| {
-                iced::futures::executor::block_on(tasks::select_folder(app, folder_id))
-            }),
-            Message::RefreshChats => self
-                .run_in_place(|app| iced::futures::executor::block_on(tasks::refresh_chats(app))),
-            Message::OpenChat(peer_id) => self.run_in_place(|app| {
-                app.main.news.close();
-                iced::futures::executor::block_on(tasks::open_chat(app, peer_id))
-            }),
-            Message::LoadOlder => {
-                self.run_in_place(|app| iced::futures::executor::block_on(tasks::load_older(app)))
-            }
-            Message::SendComposer => self
-                .run_in_place(|app| iced::futures::executor::block_on(tasks::send_composer(app))),
-            Message::DownloadMedia(message_id) => self.run_in_place(|app| {
-                iced::futures::executor::block_on(tasks::download_media(app, message_id))
-            }),
-            Message::ConfirmClearCache => self.run_in_place(|app| {
-                iced::futures::executor::block_on(tasks::confirm_clear_cache(app))
-            }),
-            Message::LogoutConfirm => {
-                let clear = self
-                    .app
-                    .as_ref()
-                    .is_some_and(|app| app.logout.clear_local_data);
-                self.run_in_place(|app| {
-                    iced::futures::executor::block_on(tasks::confirm_logout(app, clear))
-                })
-            }
+            Message::ChooseFolder(folder_id) => self.choose_folder_non_blocking(folder_id),
+            Message::RefreshChats => self.refresh_chats_non_blocking(),
+            Message::OpenChat(peer_id) => self.open_chat_non_blocking(peer_id, None),
+            Message::LoadOlder => self.load_older_non_blocking(),
+            Message::SendComposer => self.send_composer_non_blocking(),
+            Message::DownloadMedia(message_id) => self.download_media_non_blocking(message_id),
+            Message::ConfirmClearCache => self.confirm_clear_cache_non_blocking(),
+            Message::LogoutConfirm => self.confirm_logout_non_blocking(),
             Message::RecoverRetry => match self.app.take() {
                 Some(app) => {
                     self.runtime_starting = false;
@@ -365,25 +430,15 @@ impl Desktop {
         }
     }
 
-    fn run_in_place<F>(&mut self, action: F) -> Task<Message>
-    where
-        F: FnOnce(&mut App) -> Option<MessageKey>,
-    {
-        let Some(app) = self.app.as_mut() else {
-            return Task::none();
-        };
-        let error = action(app);
-        self.status_error = error;
-        self.after_app_change()
-    }
-
     fn tick(&mut self) -> Task<Message> {
         let now = Instant::now();
         let now_unix = tgx_core::session::unix_timestamp() as i64;
-        let mut events_seen = false;
         let mut screen_changed = false;
         let mut qr_command = None;
-        let mut stream_commands = Vec::new();
+        let mut draft_persist = None;
+        let mut search_command = None;
+        let mut tasks = Vec::new();
+
         if let Some(app) = self.app.as_mut() {
             app.tick_main();
             app.auth.tick_flood();
@@ -400,74 +455,51 @@ impl Desktop {
                     tgx_desktop::auth::QrTickAction::None => {}
                 }
             }
-
-            loop {
-                match iced::futures::executor::block_on(app.poll_event()) {
-                    Ok(Some(commands)) => {
-                        events_seen = true;
-                        for command in commands {
-                            let _ = iced::futures::executor::block_on(app.send_command(command));
-                        }
-                    }
-                    Ok(None) => break,
-                    Err(_) => break,
+            if let Some(snapshot) = app.main.composer.tick_draft(now) {
+                app.main.composer.mark_draft_saved();
+                if let Some(store) = app.store.clone() {
+                    draft_persist = Some((store, snapshot));
                 }
             }
-            for chunk in std::mem::take(&mut app.main.incoming_stream_chunks) {
-                let next_offsets = self.player.on_stream_chunk(
-                    chunk.peer_id,
-                    chunk.message_id,
-                    chunk.offset,
-                    chunk.bytes,
-                    chunk.total_size,
-                    chunk.eof,
-                );
-                for next_offset in next_offsets {
-                    stream_commands.push(Command::StreamMediaChunk {
-                        peer_id: chunk.peer_id,
-                        message_id: chunk.message_id,
-                        offset: next_offset,
-                        limit: tgx_core::api::raw_tl_stream::MEDIA_STREAM_CHUNK_SIZE as u32,
-                    });
-                }
-            }
-            let _ = iced::futures::executor::block_on(app.tick_composer_draft(now));
-            let _ = iced::futures::executor::block_on(app.run_message_search_tick(now));
+            search_command = app.message_search_tick_command(now);
             screen_changed = self.last_screen != Some(app.screen);
         }
+
         self.player.poll();
         self.sync_video_frame_handle();
+
         for (peer_id, message_id, offset) in self.player.take_stream_requests() {
-            stream_commands.push(Command::StreamMediaChunk {
+            tasks.push(self.dispatch_command(Command::StreamMediaChunk {
                 peer_id,
                 message_id,
                 offset,
                 limit: tgx_core::api::raw_tl_stream::MEDIA_STREAM_CHUNK_SIZE as u32,
-            });
+            }));
         }
-        if !stream_commands.is_empty() {
-            let tasks: Vec<Task<Message>> = stream_commands
-                .into_iter()
-                .map(|cmd| self.dispatch_command(cmd))
-                .collect();
-            return Task::batch(tasks);
+        if let Some((store, snapshot)) = draft_persist {
+            tasks.push(async_actions::persist_draft_task(store, snapshot));
+        }
+        if let Some(command) = search_command {
+            if let Some(runtime) = self.app.as_ref().and_then(|app| app.runtime.clone()) {
+                tasks.push(Task::perform(
+                    async move { runtime.send(command).await },
+                    Message::ChatSearchStarted,
+                ));
+            }
         }
         if let Some(command) = qr_command {
-            return self.launch_auth_command(command);
+            tasks.push(self.launch_auth_command(command));
         }
         if screen_changed {
-            return self.after_app_change();
-        }
-        if events_seen {
+            tasks.push(self.after_app_change());
+        } else {
             self.sync_message_scroll();
-        }
-        let mut tasks = Vec::new();
-        if events_seen {
             tasks.push(self.message_scroll_task());
+            for command in self.visible_media_thumbnail_commands() {
+                tasks.push(self.dispatch_command(command));
+            }
         }
-        for command in self.visible_media_thumbnail_commands() {
-            tasks.push(self.dispatch_command(command));
-        }
+
         if tasks.is_empty() {
             Task::none()
         } else {

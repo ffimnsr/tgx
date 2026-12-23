@@ -1,7 +1,9 @@
 //! Top-level iced UI message enum for the desktop shell.
 
-use tgx_core::api::{ApiError, RequestId};
-use tgx_core::model::{AccountId, FolderId, MessageId, NewsFeedType, PeerId, ReactionKind};
+use tgx_core::api::{ApiError, Event, RequestId};
+use tgx_core::model::{
+    AccountId, FolderId, Message as CoreMessage, MessageId, NewsFeedType, PeerId, ReactionKind,
+};
 
 use tgx_desktop::composer::formatting::{FormatStyle, SchedulePreset};
 use tgx_desktop::i18n::MessageKey;
@@ -9,6 +11,8 @@ use tgx_desktop::menu::SettingsSection;
 use tgx_desktop::message_list::{LinkTarget, MessageContextAction};
 use tgx_desktop::theme::{SystemTheme, ThemeMode};
 use tgx_desktop::tools::PickerTab;
+use tgx_store::accounts::AccountRecord;
+use tgx_store::drafts::DraftRecord;
 
 use super::{InfoTab, SharedApp};
 use tgx_runtime::RuntimeHandle;
@@ -18,6 +22,26 @@ pub enum Message {
     Booted(SharedApp),
     AppReturned(SharedApp, Option<MessageKey>),
     RuntimeReady(RuntimeHandle),
+    RuntimeEvents(Vec<Event>),
+    VideoFrameReady,
+    ImageDecoded,
+    ChatCacheHydrated {
+        peer_id: PeerId,
+        messages: Option<Vec<CoreMessage>>,
+        draft: Option<DraftRecord>,
+        cached_thumbs: Vec<(MessageId, String)>,
+    },
+    DiskThumbnailsReady {
+        peer_id: PeerId,
+        thumbs: Vec<(MessageId, String)>,
+    },
+    DownloadRequestStarted {
+        message_id: MessageId,
+        result: Result<RequestId, ApiError>,
+    },
+    CacheCleared(bool),
+    AccountsSynced(Vec<AccountRecord>),
+    ChatSearchStarted(Result<RequestId, ApiError>),
     AuthCommandReady(Result<RequestId, ApiError>),
     CommandReady(Result<RequestId, ApiError>),
     Tick,

@@ -208,30 +208,39 @@ pub fn photo_viewer_overlay<'a>(
     .padding(Padding::from([12.0, 18.0]))
     .width(Fill);
 
-    let center_media: Element<'_, Message> =
-        match viewer.current().and_then(|item| item.path.as_deref()) {
-            Some(path) if std::path::Path::new(path).exists() => container(
-                image(image::Handle::from_path(path))
-                    .width(Length::Fixed((540.0 * viewer.zoom).clamp(180.0, 1100.0)))
-                    .height(Length::Fixed((400.0 * viewer.zoom).clamp(140.0, 820.0))),
-            )
-            .center_x(Fill)
-            .center_y(Fill)
-            .into(),
-            _ => container(
-                column![
-                    icon(Icon::Photo, 48.0, Color::from_rgba(1.0, 1.0, 1.0, 0.65)),
-                    text("Image not downloaded locally yet")
-                        .size(14)
-                        .color(Color::from_rgba(1.0, 1.0, 1.0, 0.85)),
-                ]
-                .spacing(12.0)
-                .align_x(Alignment::Center),
-            )
-            .center_x(Fill)
-            .center_y(Fill)
-            .into(),
-        };
+    let center_media: Element<'_, Message> = match viewer
+        .current()
+        .and_then(|item| item.path.as_deref())
+        .and_then(|path| style::cached_image_handle_sized(path, super::image_cache::VIEWER_MAX_DIM))
+    {
+        Some(handle) => container(
+            image(handle)
+                .width(Length::Fixed((540.0 * viewer.zoom).clamp(180.0, 1100.0)))
+                .height(Length::Fixed((400.0 * viewer.zoom).clamp(140.0, 820.0))),
+        )
+        .center_x(Fill)
+        .center_y(Fill)
+        .into(),
+        None => container(
+            column![
+                icon(Icon::Photo, 48.0, Color::from_rgba(1.0, 1.0, 1.0, 0.65)),
+                text(
+                    if viewer.current().and_then(|i| i.path.as_deref()).is_some() {
+                        "Loading image..."
+                    } else {
+                        "Image not downloaded locally yet"
+                    }
+                )
+                .size(14)
+                .color(Color::from_rgba(1.0, 1.0, 1.0, 0.85)),
+            ]
+            .spacing(12.0)
+            .align_x(Alignment::Center),
+        )
+        .center_x(Fill)
+        .center_y(Fill)
+        .into(),
+    };
 
     let prev_btn = button(icon(
         Icon::ChevronLeft,

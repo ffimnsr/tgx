@@ -45,8 +45,32 @@ impl RuntimeHandle {
         &self.account_id
     }
 
+    /// Stable runtime identity suitable for subscription deduplication.
+    pub fn subscription_id(&self) -> usize {
+        Arc::as_ptr(&self.event_rx) as usize
+    }
+
     pub fn is_closed(&self) -> bool {
         self.command_tx.is_closed()
+    }
+
+    /// Allocate the next request id and enqueue a command without blocking.
+    pub fn try_send(&self, command: Command) -> Result<RequestId, ApiError> {
+        let request_id = RequestId(self.next_request_id.fetch_add(1, Ordering::SeqCst));
+        self.command_tx
+            .try_send(RuntimeMessage::Command(CommandEnvelope {
+                request_id,
+                command,
+            }))
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => {
+                    ApiError::Internal("runtime command queue is full".to_string())
+                }
+                mpsc::error::TrySendError::Closed(_) => {
+                    ApiError::Internal("runtime actor is closed".to_string())
+                }
+            })?;
+        Ok(request_id)
     }
 
     /// Allocate the next request id and enqueue a command.
@@ -99,6 +123,29 @@ impl RuntimeHandle {
         rx.recv()
             .await
             .ok_or_else(|| ApiError::Internal("runtime event channel is closed".to_string()))
+    }
+
+    /// Wait for the next event and drain up to `max_batch` immediately ready
+    /// events so push-driven UI loops coalesce bursts into a single render.
+    pub async fn recv_event_batch(&self, max_batch: usize) -> Result<Vec<Event>, ApiError> {
+        let limit = max_batch.max(1);
+        let mut guard = self.event_rx.lock().await;
+        let rx = guard
+            .as_mut()
+            .ok_or_else(|| ApiError::Internal("event receiver is not available".to_string()))?;
+        let first = rx
+            .recv()
+            .await
+            .ok_or_else(|| ApiError::Internal("runtime event channel is closed".to_string()))?;
+        let mut batch = Vec::with_capacity(limit.min(32));
+        batch.push(first);
+        while batch.len() < limit {
+            match rx.try_recv() {
+                Ok(event) => batch.push(event),
+                Err(_) => break,
+            }
+        }
+        Ok(batch)
     }
 
     /// Non-blocking event receive used by tests and coalescing UI loops.

@@ -1,11 +1,15 @@
-//! Message-list scroll synchronization: virtual geometry, scroll commands, and
-//! actual layout measurements reported by the iced widget tree.
+//! Message-list scroll synchronization: virtual geometry, scroll commands,
+//! O(1) in-place media/peer patching, prepend height preservation, and actual
+//! layout measurements reported by the iced widget tree.
+
+use std::collections::HashMap;
 
 use iced::widget::operation::scroll_to;
 use iced::widget::scrollable::AbsoluteOffset;
 use iced::Task;
 
 use tgx_core::model::{MessageId, PeerId, PeerKind};
+use tgx_desktop::chat_list::{avatar_initials, ChatListState};
 use tgx_desktop::message_list::{
     append_items, estimated_item_height, MediaTracker, MessageBubble, MessageListItem, VirtualList,
     DEFAULT_MESSAGE_ESTIMATE,
@@ -73,15 +77,26 @@ impl Desktop {
                 command = app.main.load_older_history();
             }
         }
-        match command {
-            Some(command) => self.dispatch_command(command),
-            None => Task::none(),
+        let mut tasks = Vec::new();
+        if let Some(command) = command {
+            tasks.push(self.dispatch_command(command));
+        }
+        for thumb_cmd in self.visible_media_thumbnail_commands() {
+            tasks.push(self.dispatch_command(thumb_cmd));
+        }
+        if tasks.is_empty() {
+            Task::none()
+        } else {
+            Task::batch(tasks)
         }
     }
 
     pub(super) fn sync_message_scroll(&mut self) {
-        let media_updates = match self.app.as_mut() {
-            Some(app) => app.main.chat_pane.take_media_updates(),
+        let (media_updates, peer_updates) = match self.app.as_mut() {
+            Some(app) => (
+                app.main.chat_pane.take_media_updates(),
+                app.main.chat_list.take_peer_updates(),
+            ),
             None => return,
         };
         let Some(app) = self.app.as_ref() else {
@@ -95,18 +110,26 @@ impl Desktop {
         let message_count = app.main.chat_pane.messages.len();
         let chat_changed = self.last_chat != chat;
         let render_changed = self.last_render_revision != render_revision;
-        let peers_changed = self.last_peers_revision != peers_revision;
-        if !chat_changed && !render_changed && !peers_changed {
+
+        // Fast path: patch media states and peer avatars/names in place without
+        // rebuilding `message_items` or discarding measured row heights.
+        if !chat_changed && !render_changed {
             if !media_updates.is_empty() {
                 patch_media_updates(
                     &mut self.message_items,
+                    &self.message_index,
                     &media_updates,
                     &app.main.chat_pane.media,
                 );
             }
+            if !peer_updates.is_empty() {
+                patch_peer_updates(&mut self.message_items, &peer_updates, &app.main.chat_list);
+            }
+            self.last_peers_revision = peers_revision;
             self.apply_message_jump();
             return;
         }
+
         let show_sender = app
             .main
             .chat_list
@@ -127,6 +150,7 @@ impl Desktop {
             );
             self.message_scroll.scroll_to_bottom();
             self.last_first_message = first_message_id(&items);
+            self.message_index = build_message_index(&items);
             self.message_items = items;
             self.cached_message_count = message_count;
             self.last_render_revision = render_revision;
@@ -137,7 +161,6 @@ impl Desktop {
         }
         let old_item_count = self.message_items.len();
         if render_changed
-            && !peers_changed
             && self.last_non_append_revision == non_append_revision
             && self.cached_message_count < message_count
             && append_items(
@@ -165,12 +188,21 @@ impl Desktop {
                     .collect();
                 self.message_scroll.set_heights(heights);
             }
+            index_items_from(
+                &mut self.message_index,
+                &self.message_items,
+                old_item_count.saturating_sub(1),
+            );
             if !media_updates.is_empty() {
                 patch_media_updates(
                     &mut self.message_items,
+                    &self.message_index,
                     &media_updates,
                     &app.main.chat_pane.media,
                 );
+            }
+            if !peer_updates.is_empty() {
+                patch_peer_updates(&mut self.message_items, &peer_updates, &app.main.chat_list);
             }
             if app.main.chat_pane.at_bottom {
                 self.message_scroll.scroll_to_bottom();
@@ -183,6 +215,10 @@ impl Desktop {
             self.apply_message_jump();
             return;
         }
+
+        // Structural rebuild (history prepend, edit, delete, reactions):
+        // preserve previously measured row heights for unchanged items so
+        // scrolling older history never bounces back to rough estimates.
         let items = app.main.message_items();
         let count = items.len();
         let old_count = self.message_scroll.item_count();
@@ -198,10 +234,52 @@ impl Desktop {
         } else {
             None
         };
-        let heights: Vec<f32> = items
-            .iter()
-            .map(|item| estimated_item_height(item, show_sender))
-            .collect();
+        let heights: Vec<f32> = if let Some(shift) = prepended {
+            let suffix_aligned = count.saturating_sub(shift) == old_count;
+            if suffix_aligned {
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, item)| {
+                        if idx >= shift {
+                            self.message_scroll.height_for(idx - shift)
+                        } else {
+                            estimated_item_height(item, show_sender)
+                        }
+                    })
+                    .collect()
+            } else {
+                let mut existing_by_msg = HashMap::with_capacity(self.message_items.len());
+                for (old_idx, old_item) in self.message_items.iter().enumerate() {
+                    if let Some(id) = item_primary_id(old_item) {
+                        existing_by_msg.insert(id, self.message_scroll.height_for(old_idx));
+                    }
+                }
+                items
+                    .iter()
+                    .map(|item| {
+                        item_primary_id(item)
+                            .and_then(|id| existing_by_msg.get(&id).copied())
+                            .unwrap_or_else(|| estimated_item_height(item, show_sender))
+                    })
+                    .collect()
+            }
+        } else {
+            let mut existing_by_msg = HashMap::with_capacity(self.message_items.len());
+            for (old_idx, old_item) in self.message_items.iter().enumerate() {
+                if let Some(id) = item_primary_id(old_item) {
+                    existing_by_msg.insert(id, self.message_scroll.height_for(old_idx));
+                }
+            }
+            items
+                .iter()
+                .map(|item| {
+                    item_primary_id(item)
+                        .and_then(|id| existing_by_msg.get(&id).copied())
+                        .unwrap_or_else(|| estimated_item_height(item, show_sender))
+                })
+                .collect()
+        };
         let mut scroll = VirtualList::with_heights(
             heights,
             DEFAULT_MESSAGE_ESTIMATE,
@@ -218,6 +296,7 @@ impl Desktop {
         }
         self.last_first_message = first_message_id(&items);
         self.message_scroll = scroll;
+        self.message_index = build_message_index(&items);
         self.message_items = items;
         self.cached_message_count = message_count;
         self.last_render_revision = render_revision;
@@ -250,19 +329,98 @@ impl Desktop {
     }
 }
 
-fn patch_media_updates(
-    items: &mut [MessageListItem],
-    message_ids: &[MessageId],
-    media: &MediaTracker,
+fn build_message_index(items: &[MessageListItem]) -> HashMap<MessageId, usize> {
+    let mut index = HashMap::with_capacity(items.len());
+    index_items_from(&mut index, items, 0);
+    index
+}
+
+fn index_items_from(
+    index: &mut HashMap<MessageId, usize>,
+    items: &[MessageListItem],
+    start: usize,
 ) {
-    for item in items {
+    for (idx, item) in items.iter().enumerate().skip(start) {
         match item {
+            MessageListItem::DateSeparator { .. } => {}
+            MessageListItem::Service { message_id, .. } => {
+                index.insert(*message_id, idx);
+            }
             MessageListItem::Message(bubble) => {
-                patch_bubble_media(bubble, message_ids, media);
+                index.insert(bubble.message_id, idx);
             }
             MessageListItem::Album { bubbles, .. } => {
                 for bubble in bubbles {
-                    patch_bubble_media(bubble, message_ids, media);
+                    index.insert(bubble.message_id, idx);
+                }
+            }
+        }
+    }
+}
+
+fn item_primary_id(item: &MessageListItem) -> Option<MessageId> {
+    match item {
+        MessageListItem::DateSeparator { .. } => None,
+        MessageListItem::Service { message_id, .. } => Some(*message_id),
+        MessageListItem::Message(bubble) => Some(bubble.message_id),
+        MessageListItem::Album { bubbles, .. } => bubbles.first().map(|b| b.message_id),
+    }
+}
+
+fn patch_media_updates(
+    items: &mut [MessageListItem],
+    message_index: &HashMap<MessageId, usize>,
+    message_ids: &[MessageId],
+    media: &MediaTracker,
+) {
+    for &message_id in message_ids {
+        let Some(&idx) = message_index.get(&message_id) else {
+            continue;
+        };
+        let Some(item) = items.get_mut(idx) else {
+            continue;
+        };
+        match item {
+            MessageListItem::Message(bubble) if bubble.message_id == message_id => {
+                patch_bubble_media(bubble, media);
+            }
+            MessageListItem::Album { bubbles, .. } => {
+                for bubble in bubbles {
+                    if bubble.message_id == message_id {
+                        patch_bubble_media(bubble, media);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn patch_bubble_media(bubble: &mut MessageBubble, media: &MediaTracker) {
+    if bubble.media.is_none() {
+        return;
+    }
+    if let Some(state) = media.get(bubble.message_id) {
+        bubble.media = Some(state.clone());
+    }
+}
+
+fn patch_peer_updates(
+    items: &mut [MessageListItem],
+    peer_ids: &[PeerId],
+    chat_list: &ChatListState,
+) {
+    if peer_ids.is_empty() {
+        return;
+    }
+    for item in items {
+        match item {
+            MessageListItem::Message(bubble) => {
+                patch_bubble_peer(bubble, peer_ids, chat_list);
+            }
+            MessageListItem::Album { bubbles, .. } => {
+                for bubble in bubbles {
+                    patch_bubble_peer(bubble, peer_ids, chat_list);
                 }
             }
             MessageListItem::DateSeparator { .. } | MessageListItem::Service { .. } => {}
@@ -270,12 +428,19 @@ fn patch_media_updates(
     }
 }
 
-fn patch_bubble_media(bubble: &mut MessageBubble, message_ids: &[MessageId], media: &MediaTracker) {
-    if bubble.media.is_none() || !message_ids.contains(&bubble.message_id) {
+fn patch_bubble_peer(bubble: &mut MessageBubble, peer_ids: &[PeerId], chat_list: &ChatListState) {
+    if !peer_ids.contains(&bubble.header.sender_id) {
         return;
     }
-    if let Some(state) = media.get(bubble.message_id) {
-        bubble.media = Some(state.clone());
+    let Some(peer) = chat_list.peer(bubble.header.sender_id) else {
+        return;
+    };
+    if !peer.display_name.trim().is_empty() && bubble.header.sender_name != peer.display_name {
+        bubble.header.sender_name = peer.display_name.clone();
+        bubble.header.avatar_initials = avatar_initials(&peer.display_name);
+    }
+    if peer.avatar_ref != bubble.header.avatar_path {
+        bubble.header.avatar_path = peer.avatar_ref.clone();
     }
 }
 
@@ -298,7 +463,7 @@ fn first_message_id(items: &[MessageListItem]) -> Option<MessageId> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tgx_core::model::Message as CoreMessage;
+    use tgx_core::model::{Message as CoreMessage, Peer};
     use tgx_desktop::{App, Screen};
 
     use crate::desktop::{DesktopPaths, InfoTab, INITIAL_WINDOW_HEIGHT};
@@ -312,7 +477,7 @@ mod tests {
             app.main.chat_pane.upsert_message(CoreMessage {
                 id: MessageId(id as i32),
                 peer_id,
-                sender_id: None,
+                sender_id: Some(PeerId(500)),
                 date: 1_700_000_000 + id as i64,
                 edit_date: None,
                 text: format!("message {id}"),
@@ -343,6 +508,7 @@ mod tests {
                 MESSAGE_OVERSCAN,
             ),
             message_items: Vec::new(),
+            message_index: HashMap::new(),
             last_render_revision: 0,
             last_non_append_revision: 0,
             last_peers_revision: 0,
@@ -389,5 +555,104 @@ mod tests {
         let before = desktop.message_scroll.height_for(index);
         let _ = desktop.handle_message_row_measured(peer_id, revision + 1, index, 10.0);
         assert_eq!(desktop.message_scroll.height_for(index), before);
+    }
+
+    #[test]
+    fn peer_updated_patches_avatar_in_place_without_wiping_measured_heights() {
+        let peer_id = PeerId(77);
+        let mut desktop = desktop_with_messages(peer_id, 10);
+        desktop.sync_message_scroll();
+
+        let revision = desktop.app().unwrap().main.chat_pane.render_revision();
+        let measured_idx = 2;
+        let _ = desktop.handle_message_row_measured(peer_id, revision, measured_idx, 185.0);
+        assert_eq!(desktop.message_scroll.height_for(measured_idx), 185.0);
+
+        // Background avatar download finishes for sender PeerId(500).
+        desktop.app.as_mut().unwrap().main.chat_list.apply_event(
+            &tgx_core::api::Event::PeerUpdated {
+                peer: Peer {
+                    id: PeerId(500),
+                    kind: PeerKind::User,
+                    display_name: "Alice".to_string(),
+                    username: Some("alice".to_string()),
+                    phone: None,
+                    avatar_ref: Some("avatars/500.jpg".to_string()),
+                },
+            },
+        );
+        desktop.sync_message_scroll();
+
+        // Measured height survived (no full rebuild) and bubble header updated in place.
+        assert_eq!(desktop.message_scroll.height_for(measured_idx), 185.0);
+        let first_bubble = desktop
+            .message_items()
+            .iter()
+            .find_map(|item| match item {
+                MessageListItem::Message(bubble) => Some(bubble),
+                _ => None,
+            })
+            .expect("bubble");
+        assert_eq!(first_bubble.header.sender_name, "Alice");
+        assert_eq!(
+            first_bubble.header.avatar_path.as_deref(),
+            Some("avatars/500.jpg")
+        );
+    }
+
+    #[test]
+    fn prepending_older_history_preserves_measured_heights() {
+        let peer_id = PeerId(77);
+        let mut desktop = desktop_with_messages(peer_id, 10);
+        desktop.sync_message_scroll();
+
+        let revision = desktop.app().unwrap().main.chat_pane.render_revision();
+        let target_idx = desktop
+            .message_items()
+            .iter()
+            .position(
+                |item| matches!(item, MessageListItem::Message(b) if b.message_id == MessageId(5)),
+            )
+            .expect("msg 5");
+        let _ = desktop.handle_message_row_measured(peer_id, revision, target_idx, 212.0);
+        assert_eq!(desktop.message_scroll.height_for(target_idx), 212.0);
+
+        // Prepend older messages on an earlier day so new items shift msg 5 down.
+        let older = vec![CoreMessage {
+            id: MessageId(-1),
+            peer_id,
+            sender_id: None,
+            date: 1_699_000_000,
+            edit_date: None,
+            text: "older 1".into(),
+            entities: Vec::new(),
+            media: None,
+            reply_to_message_id: None,
+            grouped_id: None,
+            forward_from: None,
+            outbound: false,
+            service: None,
+            reactions: Vec::new(),
+            send_state: tgx_core::model::SendState::Sent,
+            local_id: None,
+        }];
+        desktop
+            .app
+            .as_mut()
+            .unwrap()
+            .main
+            .chat_pane
+            .apply_history_page_has_more(peer_id, older, true);
+        desktop.sync_message_scroll();
+
+        let shifted_idx = desktop
+            .message_items()
+            .iter()
+            .position(
+                |item| matches!(item, MessageListItem::Message(b) if b.message_id == MessageId(5)),
+            )
+            .expect("shifted msg 5");
+        assert!(shifted_idx > target_idx);
+        assert_eq!(desktop.message_scroll.height_for(shifted_idx), 212.0);
     }
 }

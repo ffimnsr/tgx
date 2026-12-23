@@ -766,7 +766,7 @@ impl App {
         }
     }
 
-    fn handle_session_revoked(&mut self) {
+    pub(crate) fn handle_session_revoked(&mut self) {
         self.session_revoked_notice = true;
         self.screen = Screen::Auth;
         self.auth.reset_for_relogin();

@@ -52,25 +52,7 @@ impl Desktop {
                 };
             }
         }
-        if let Some(app) = self.app.as_mut() {
-            app.main.news.close();
-        }
-        self.run_in_place(|app| {
-            let error = iced::futures::executor::block_on(super::tasks::open_chat(app, peer_id));
-            if error.is_none() {
-                if let Some(message_id) = message_id {
-                    if !app.main.request_jump_to_message(peer_id, message_id) {
-                        let _ = iced::futures::executor::block_on(app.send_command(
-                            Command::LoadMessage {
-                                peer_id,
-                                message_id,
-                            },
-                        ));
-                    }
-                }
-            }
-            error
-        })
+        self.open_chat_non_blocking(peer_id, message_id)
     }
 
     pub(crate) fn jump_to_message(&mut self, message_id: MessageId) -> Task<Message> {

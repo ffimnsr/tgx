@@ -574,8 +574,8 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     .media_cache_root
                     .join("thumbs")
                     .join(format!("peer_{}_msg_{}.jpg", peer_id.0, message_id.0));
-                if target_path
-                    .metadata()
+                if tokio::fs::metadata(&target_path)
+                    .await
                     .map(|meta| meta.len() > 0)
                     .unwrap_or(false)
                 {

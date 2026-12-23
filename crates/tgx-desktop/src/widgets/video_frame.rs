@@ -58,17 +58,15 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for VideoSurface {
     ) -> layout::Node {
         let state = tree.state.downcast_mut::<State>();
         if state.handle_id != Some(self.handle.id()) || state.allocation.is_none() {
-            match <iced::Renderer as image::Renderer>::load_image(renderer, &self.handle) {
-                Ok(allocation) => {
-                    state.size = allocation.size();
-                    state.allocation = Some(allocation);
-                }
-                Err(_) => {
-                    state.size = Size::new(1, 1);
-                    state.allocation = None;
-                }
+            if let Ok(allocation) =
+                <iced::Renderer as image::Renderer>::load_image(renderer, &self.handle)
+            {
+                state.size = allocation.size();
+                state.allocation = Some(allocation);
+                state.handle_id = Some(self.handle.id());
+            } else if state.allocation.is_none() {
+                state.size = Size::new(1, 1);
             }
-            state.handle_id = Some(self.handle.id());
         }
         let intrinsic = Size::new(state.size.width as f32, state.size.height as f32);
         layout::Node::new(limits.resolve(Length::Fill, Length::Fill, intrinsic))

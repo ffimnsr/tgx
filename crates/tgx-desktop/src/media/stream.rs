@@ -9,6 +9,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use iced::advanced::graphics::core::Bytes;
 use tgx_core::api::raw_tl_stream::{align_stream_offset, MEDIA_STREAM_CHUNK_SIZE};
 use tgx_core::model::{MessageId, PeerId};
 
@@ -37,7 +38,7 @@ pub struct ProgressiveMediaBuffer {
     pub read_cursor: u64,
     pub cancelled: bool,
     pub eof_offset: Option<u64>,
-    chunks: BTreeMap<u64, Vec<u8>>,
+    chunks: BTreeMap<u64, Bytes>,
     lru: VecDeque<u64>,
     in_flight: BTreeSet<u64>,
     pending_requests: BTreeSet<u64>,
@@ -131,8 +132,27 @@ impl ProgressiveMediaBuffer {
         total_size: Option<u64>,
         eof: bool,
     ) {
+        if let Some((path, aligned, payload)) =
+            self.ingest_chunk_deferred_disk(offset, bytes, total_size, eof)
+        {
+            if write_sparse_chunk(&path, aligned, &payload).is_ok() {
+                self.mark_disk_chunk_written(aligned);
+            }
+        }
+    }
+
+    /// Insert a downloaded chunk into RAM without performing synchronous disk
+    /// I/O. Returns `(path, aligned_offset, bytes)` when a background disk
+    /// writer should persist the sparse chunk off-thread.
+    pub fn ingest_chunk_deferred_disk(
+        &mut self,
+        offset: u64,
+        bytes: Vec<u8>,
+        total_size: Option<u64>,
+        eof: bool,
+    ) -> Option<(PathBuf, u64, Bytes)> {
         if self.cancelled {
-            return;
+            return None;
         }
         let aligned = align_stream_offset(offset, self.chunk_size);
         self.in_flight.remove(&aligned);
@@ -151,14 +171,23 @@ impl ProgressiveMediaBuffer {
                 self.total_size = Some(eof);
             }
         }
-        if let Some(path) = &self.disk_backing {
-            if write_sparse_chunk(path, aligned, &bytes).is_ok() {
-                self.written_disk_chunks.insert(aligned);
-            }
-        }
-        self.chunks.insert(aligned, bytes);
+        let payload = Bytes::from(bytes);
+        let disk_job = self
+            .disk_backing
+            .as_ref()
+            .map(|path| (path.clone(), aligned, payload.clone()));
+        self.chunks.insert(aligned, payload);
         self.touch_lru(aligned);
         self.evict_if_needed();
+        disk_job
+    }
+
+    /// Record that a chunk previously queued via [`Self::ingest_chunk_deferred_disk`]
+    /// has been persisted to `disk_backing`.
+    pub fn mark_disk_chunk_written(&mut self, aligned: u64) {
+        if !self.cancelled {
+            self.written_disk_chunks.insert(aligned);
+        }
     }
 
     /// Read up to `len` bytes starting at `offset` (or return missing aligned
@@ -283,7 +312,7 @@ impl ProgressiveMediaBuffer {
         missing
     }
 
-    fn get_or_reload_chunk(&mut self, aligned: u64) -> Option<Vec<u8>> {
+    fn get_or_reload_chunk(&mut self, aligned: u64) -> Option<Bytes> {
         if let Some(bytes) = self.chunks.get(&aligned).cloned() {
             self.touch_lru(aligned);
             return Some(bytes);
@@ -291,10 +320,11 @@ impl ProgressiveMediaBuffer {
         if self.written_disk_chunks.contains(&aligned) {
             if let Some(path) = &self.disk_backing {
                 if let Ok(bytes) = read_sparse_chunk(path, aligned, self.chunk_size) {
-                    self.chunks.insert(aligned, bytes.clone());
+                    let payload = Bytes::from(bytes);
+                    self.chunks.insert(aligned, payload.clone());
                     self.touch_lru(aligned);
                     self.evict_if_needed();
-                    return Some(bytes);
+                    return Some(payload);
                 }
             }
         }
@@ -319,7 +349,7 @@ impl ProgressiveMediaBuffer {
     }
 }
 
-fn write_sparse_chunk(path: &Path, offset: u64, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_sparse_chunk(path: &Path, offset: u64, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }

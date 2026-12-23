@@ -1,9 +1,6 @@
 //! Maps headless design tokens to authentic Telegram Desktop (`tdesktop`)
 //! `iced` colors, typography helpers, and widget styles.
 
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
-
 use iced::border::Radius;
 use iced::font::Weight;
 use iced::theme::Palette;
@@ -267,24 +264,15 @@ pub fn avatar_circle(bg_hex: u32, size: f32) -> container::Style {
         .border(Border::default().rounded(size / 2.0))
 }
 
-/// Cached raster image handle for a local path. Returns `None` when the file
-/// does not exist so callers can fall back to placeholder UI.
+/// Cached raster image handle for a local path, decoded and downscaled
+/// off-thread by [`super::image_cache::ImageCache`] without blocking `view()`.
 pub fn cached_image_handle(path: &str) -> Option<image::Handle> {
-    static CACHE: OnceLock<Mutex<HashMap<String, image::Handle>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(entries) = cache.lock() {
-        if let Some(handle) = entries.get(path) {
-            return Some(handle.clone());
-        }
-    }
-    if path.is_empty() || !std::path::Path::new(path).is_file() {
-        return None;
-    }
-    let handle = image::Handle::from_path(path);
-    if let Ok(mut entries) = cache.lock() {
-        entries.insert(path.to_string(), handle.clone());
-    }
-    Some(handle)
+    cached_image_handle_sized(path, super::image_cache::THUMB_MAX_DIM)
+}
+
+/// Cached raster image handle bounded to `max_dim` on its longest edge.
+pub fn cached_image_handle_sized(path: &str, max_dim: u32) -> Option<image::Handle> {
+    super::image_cache::global_image_cache().get_or_queue(path, max_dim)
 }
 
 pub fn avatar_widget<'a, M: 'a>(
@@ -294,7 +282,9 @@ pub fn avatar_widget<'a, M: 'a>(
     size: f32,
     font_size: u32,
 ) -> Element<'a, M> {
-    if let Some(handle) = avatar_path.and_then(cached_image_handle) {
+    if let Some(handle) = avatar_path
+        .and_then(|path| cached_image_handle_sized(path, super::image_cache::AVATAR_MAX_DIM))
+    {
         return image(handle)
             .width(Length::Fixed(size))
             .height(Length::Fixed(size))

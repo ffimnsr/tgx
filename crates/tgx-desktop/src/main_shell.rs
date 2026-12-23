@@ -852,7 +852,7 @@ fn folder_from_record(record: FolderRecord) -> Folder {
     }
 }
 
-fn message_from_record(record: MessageRecord, self_peer_id: Option<PeerId>) -> Message {
+pub fn message_from_record(record: MessageRecord, self_peer_id: Option<PeerId>) -> Message {
     let entities: Vec<MessageEntity> =
         serde_json::from_str(&record.entities_json).unwrap_or_default();
     let media: Option<Media> = record

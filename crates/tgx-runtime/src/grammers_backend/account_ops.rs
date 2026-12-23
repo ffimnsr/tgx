@@ -131,6 +131,13 @@ impl GrammersBackend {
     ) -> Result<tgx_core::api::raw_tl_stream::StreamChunk, ApiError> {
         use tgx_core::api::raw_tl_stream::{fetch_media_chunk_at, resolve_media_file_location};
 
+        let _permit = self
+            .inner
+            .stream_semaphore
+            .acquire()
+            .await
+            .map_err(|_| ApiError::Internal("stream limiter closed".to_string()))?;
+
         let client = self.client().await?;
         let key = (peer_id.0, message_id.0);
         let source = {

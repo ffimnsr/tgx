@@ -22,6 +22,26 @@ pub fn main_view<'a>(
     palette: &ThemePalette,
 ) -> Element<'a, Message> {
     let palette = *palette;
+
+    // Short-circuit building the hidden background shell (rail, chat list,
+    // virtualized messages, composer) while an opaque full-screen media/photo
+    // viewer covers the window — avoids rebuilding the entire UI tree at
+    // 30–60fps during video playback.
+    if let Some(player_overlay) = views_player::media_viewer_overlay(state, palette) {
+        let mut layers: Vec<Element<'_, Message>> = vec![player_overlay];
+        if let Some(toasts) = views_overlays::toast_overlay(app, palette) {
+            layers.push(toasts);
+        }
+        return stack(layers).width(Fill).height(Fill).into();
+    }
+    if let Some(viewer) = views_overlays::photo_viewer_overlay(app, palette) {
+        let mut layers: Vec<Element<'_, Message>> = vec![viewer];
+        if let Some(toasts) = views_overlays::toast_overlay(app, palette) {
+            layers.push(toasts);
+        }
+        return stack(layers).width(Fill).height(Fill).into();
+    }
+
     let panes = app.main.visible_panes();
     let main_content: Element<'_, Message> = if app.main.news.open {
         views_news::news_view(state, app, palette)
@@ -106,14 +126,6 @@ pub fn main_view<'a>(
 
     if app.logout.visible {
         layers.push(views_overlays::logout_modal(app, palette));
-    }
-
-    if let Some(viewer) = views_overlays::photo_viewer_overlay(app, palette) {
-        layers.push(viewer);
-    }
-
-    if let Some(player_overlay) = views_player::media_viewer_overlay(state, palette) {
-        layers.push(player_overlay);
     }
 
     if let Some(ctx_menu) = views_context_menu::message_context_menu_overlay(app, palette) {

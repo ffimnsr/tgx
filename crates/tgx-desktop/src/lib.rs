@@ -19,6 +19,7 @@ pub mod crypto;
 pub mod deep_links;
 pub mod emoji;
 pub mod error_boundary;
+pub mod event_sync;
 pub mod fonts;
 pub mod i18n;
 pub mod layout;

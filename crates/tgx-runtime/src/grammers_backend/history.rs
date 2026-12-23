@@ -127,6 +127,7 @@ impl GrammersBackend {
         let mut known_peers = HashSet::new();
         while let Some(message) = iter.next().await.map_err(invocation_error)? {
             let converted = convert_message(&message);
+            self.cache_message_thumbnail(converted.peer_id, &message);
             for peer in message_peers(&message) {
                 if known_peers.insert(peer.id) {
                     let _ = self.inner.updates_tx.try_send(UpdateEnvelope {
@@ -178,6 +179,7 @@ impl GrammersBackend {
                 });
             }
             let converted = convert_message(&message);
+            self.cache_message_thumbnail(converted.peer_id, &message);
             if converted.id == message_id {
                 found = Some(converted);
             }

@@ -10,7 +10,7 @@ use grammers_client::peer::Peer as GrammersPeer;
 use grammers_client::sender::UpdatesConfiguration;
 use grammers_client::Client;
 use grammers_session::types::{PeerId as SessionPeerId, PeerRef};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore};
 
 use tgx_core::api::{ApiError, ConnectionState, HistoryDirection};
 use tgx_core::auth::SessionOptions;
@@ -29,6 +29,9 @@ use crate::backend::{
 use crate::convert::{account_id_from_user, convert_message, convert_update, convert_user};
 
 const REQUEST_TIMEOUT: Option<Duration> = Some(Duration::from_secs(30));
+const MAX_CONCURRENT_THUMBNAIL_DOWNLOADS: usize = 4;
+const MAX_CONCURRENT_STREAM_CHUNKS: usize = 6;
+const MAX_CACHED_THUMB_LOCATIONS: usize = 2048;
 
 #[derive(Default)]
 struct AuthTokens {
@@ -49,6 +52,9 @@ struct GrammersInner {
     peer_cache: Mutex<HashMap<i64, PeerRef>>,
     sticker_docs: Mutex<HashMap<i64, grammers_client::tl::types::Document>>,
     avatar_in_flight: Arc<Mutex<HashSet<PathBuf>>>,
+    thumb_cache: Mutex<HashMap<(i64, i32), PhotoSize>>,
+    thumb_semaphore: Arc<Semaphore>,
+    stream_semaphore: Arc<Semaphore>,
     stream_locations:
         tokio::sync::Mutex<HashMap<(i64, i32), tgx_core::api::raw_tl_stream::MediaFileLocation>>,
 }
@@ -83,6 +89,9 @@ impl GrammersBackend {
                 peer_cache: Mutex::new(HashMap::new()),
                 sticker_docs: Mutex::new(HashMap::new()),
                 avatar_in_flight: Arc::new(Mutex::new(HashSet::new())),
+                thumb_cache: Mutex::new(HashMap::new()),
+                thumb_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_THUMBNAIL_DOWNLOADS)),
+                stream_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_STREAM_CHUNKS)),
                 stream_locations: tokio::sync::Mutex::new(HashMap::new()),
             }),
         }

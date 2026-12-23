@@ -472,7 +472,7 @@ impl VirtualList {
     }
 }
 
-const MEASURE_EPSILON: f32 = 0.05;
+const MEASURE_EPSILON: f32 = 0.5;
 
 fn valid_height(value: f32, fallback: f32) -> f32 {
     if value.is_finite() && value > 0.0 {

@@ -48,6 +48,8 @@ pub struct ChatListState {
     pub incremental_reorders: u32,
     /// Bumped whenever peer metadata used by chat bubbles changes.
     peers_revision: u64,
+    /// Peers whose display name or avatar changed since last drained by UI.
+    peer_updates: Vec<PeerId>,
 }
 
 impl Default for ChatListState {
@@ -73,6 +75,7 @@ impl Default for ChatListState {
             full_sorts: 0,
             incremental_reorders: 0,
             peers_revision: 0,
+            peer_updates: Vec::new(),
         }
     }
 }
@@ -103,7 +106,9 @@ impl ChatListState {
         for peer in peers {
             let peer = merge_peer_avatar(self.peers.get(&peer.id), peer);
             if self.peers.get(&peer.id) != Some(&peer) {
-                self.peers.insert(peer.id, peer);
+                let peer_id = peer.id;
+                self.peers.insert(peer_id, peer);
+                self.queue_peer_update(peer_id);
                 peers_changed = true;
             }
         }
@@ -307,13 +312,27 @@ impl ChatListState {
 
     pub fn set_peers(&mut self, peers: Vec<Peer>) {
         for peer in peers {
-            self.peers.insert(peer.id, peer);
+            let peer_id = peer.id;
+            self.peers.insert(peer_id, peer);
+            self.queue_peer_update(peer_id);
         }
         self.peers_revision = self.peers_revision.wrapping_add(1);
     }
 
     pub fn peers_revision(&self) -> u64 {
         self.peers_revision
+    }
+
+    fn queue_peer_update(&mut self, peer_id: PeerId) {
+        if !self.peer_updates.contains(&peer_id) {
+            self.peer_updates.push(peer_id);
+        }
+    }
+
+    /// Drain peer ids whose metadata/avatar changed so active chat bubbles
+    /// can be patched in place without rebuilding the virtual list.
+    pub fn take_peer_updates(&mut self) -> Vec<PeerId> {
+        std::mem::take(&mut self.peer_updates)
     }
 
     pub fn row(&self, peer_id: PeerId) -> Option<ChatRow> {
@@ -423,7 +442,9 @@ impl ChatListState {
                 let peer = merge_peer_avatar(self.peers.get(&peer.id), peer.clone());
                 let changed = self.peers.get(&peer.id) != Some(&peer);
                 if changed {
-                    self.peers.insert(peer.id, peer);
+                    let peer_id = peer.id;
+                    self.peers.insert(peer_id, peer);
+                    self.queue_peer_update(peer_id);
                     self.peers_revision = self.peers_revision.wrapping_add(1);
                 }
                 changed

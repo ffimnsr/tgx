@@ -10,7 +10,12 @@ use iced::advanced::widget::{tree, Operation, Tree, Widget};
 use iced::advanced::{mouse, renderer, Clipboard, Layout, Shell};
 use iced::{Element, Event, Length, Rectangle, Size, Theme, Vector};
 
-const HEIGHT_EPSILON: f32 = 0.05;
+const HEIGHT_EPSILON: f32 = 1.0;
+
+#[derive(Default)]
+struct State {
+    last_reported: Option<f32>,
+}
 
 pub fn measure_height<'a, Message: Clone + 'a>(
     content: impl Into<Element<'a, Message>>,
@@ -32,11 +37,11 @@ struct MeasureHeight<'a, Message> {
 
 impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for MeasureHeight<'_, Message> {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::stateless()
+        tree::Tag::of::<State>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::None
+        tree::State::new(State::default())
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -101,11 +106,17 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for MeasureHeight<'_
         );
 
         let measured = layout.bounds().height;
-        if measured.is_finite()
-            && measured > 0.0
-            && (measured - self.expected_height).abs() > HEIGHT_EPSILON
-        {
-            shell.publish((self.on_measured)(measured));
+        let state = tree.state.downcast_mut::<State>();
+        if measured.is_finite() && measured > 0.0 {
+            if (measured - self.expected_height).abs() <= HEIGHT_EPSILON {
+                state.last_reported = None;
+            } else if state
+                .last_reported
+                .is_none_or(|prev| (measured - prev).abs() > HEIGHT_EPSILON)
+            {
+                state.last_reported = Some(measured);
+                shell.publish((self.on_measured)(measured));
+            }
         }
     }
 

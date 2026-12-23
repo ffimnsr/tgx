@@ -3,16 +3,28 @@
 //! while the runtime fetches Telegram `upload.getFile` chunks, mirroring
 //! tdesktop's streaming reader instead of reading sparse holes from disk.
 
-use std::io::{Read, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use iced::advanced::graphics::core::Bytes;
 use tgx_core::api::raw_tl_stream::MEDIA_STREAM_CHUNK_SIZE;
 
 use super::stream::ProgressiveMediaBuffer;
+
+pub type ChunkRequestCallback = Arc<dyn Fn(Vec<u64>) + Send + Sync>;
+
+struct DiskWriteJob {
+    path: PathBuf,
+    offset: u64,
+    bytes: Bytes,
+}
 
 pub enum BlockingRead {
     Data(Vec<u8>),
@@ -22,19 +34,71 @@ pub enum BlockingRead {
 
 /// Thread-safe wrapper around [`ProgressiveMediaBuffer`] with a condvar used
 /// to wake blocked HTTP readers when chunks arrive or the stream is cancelled.
+///
+/// Sparse disk backing writes run on a dedicated background writer thread so
+/// chunk ingestion never blocks the UI thread on filesystem I/O.
 pub struct SharedMediaStream {
     buffer: Mutex<ProgressiveMediaBuffer>,
     wake: Condvar,
     cancelled: AtomicBool,
+    request_callback: Mutex<Option<ChunkRequestCallback>>,
+    disk_tx: Mutex<Option<SyncSender<DiskWriteJob>>>,
+    disk_worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl SharedMediaStream {
     pub fn new(buffer: ProgressiveMediaBuffer) -> Arc<Self> {
-        Arc::new(Self {
+        let has_disk = buffer.disk_backing_path().is_some();
+        let stream = Arc::new(Self {
             buffer: Mutex::new(buffer),
             wake: Condvar::new(),
             cancelled: AtomicBool::new(false),
-        })
+            request_callback: Mutex::new(None),
+            disk_tx: Mutex::new(None),
+            disk_worker: Mutex::new(None),
+        });
+        if has_disk {
+            let (tx, rx) = mpsc::sync_channel::<DiskWriteJob>(64);
+            let weak: Weak<Self> = Arc::downgrade(&stream);
+            if let Ok(worker) = thread::Builder::new()
+                .name("tgx-stream-disk".into())
+                .spawn(move || disk_writer_loop(rx, weak))
+            {
+                *stream
+                    .disk_tx
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner()) = Some(tx);
+                *stream
+                    .disk_worker
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner()) = Some(worker);
+            }
+        }
+        stream
+    }
+
+    /// Attach a callback invoked immediately whenever HTTP reads or prefetch
+    /// windows demand new byte-range chunks, bypassing UI poll latency.
+    pub fn set_request_callback(&self, callback: Option<ChunkRequestCallback>) {
+        *self
+            .request_callback
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = callback;
+    }
+
+    fn dispatch_pending_to_callback(&self) {
+        let callback = self
+            .request_callback
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let Some(callback) = callback else {
+            return;
+        };
+        let offsets = self.lock().take_fetch_requests();
+        if !offsets.is_empty() {
+            callback(offsets);
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, ProgressiveMediaBuffer> {
@@ -44,8 +108,25 @@ impl SharedMediaStream {
     }
 
     pub fn ingest_chunk(&self, offset: u64, bytes: Vec<u8>, total_size: Option<u64>, eof: bool) {
-        self.lock().ingest_chunk(offset, bytes, total_size, eof);
+        let disk_job = self
+            .lock()
+            .ingest_chunk_deferred_disk(offset, bytes, total_size, eof);
+        if let Some((path, aligned, payload)) = disk_job {
+            let tx = self
+                .disk_tx
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone();
+            if let Some(tx) = tx {
+                let _ = tx.try_send(DiskWriteJob {
+                    path,
+                    offset: aligned,
+                    bytes: payload,
+                });
+            }
+        }
         self.wake.notify_all();
+        self.dispatch_pending_to_callback();
     }
 
     pub fn take_requests(&self) -> Vec<u64> {
@@ -73,6 +154,14 @@ impl SharedMediaStream {
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         self.lock().cancel();
+        self.request_callback
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        self.disk_tx
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
         self.wake.notify_all();
     }
 
@@ -91,6 +180,8 @@ impl SharedMediaStream {
             }
             match guard.read_at(offset, max_len) {
                 super::stream::StreamRead::Ready(bytes) if !bytes.is_empty() => {
+                    drop(guard);
+                    self.dispatch_pending_to_callback();
                     return BlockingRead::Data(bytes);
                 }
                 super::stream::StreamRead::Ready(_) | super::stream::StreamRead::Eof => {
@@ -98,11 +189,34 @@ impl SharedMediaStream {
                 }
                 super::stream::StreamRead::Cancelled => return BlockingRead::Cancelled,
                 super::stream::StreamRead::NeedChunks(_) => {
-                    let (next, _) = self
-                        .wake
-                        .wait_timeout(guard, Duration::from_millis(250))
-                        .unwrap_or_else(|error| error.into_inner());
-                    drop(next);
+                    let callback = self
+                        .request_callback
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .clone();
+                    let immediate = callback
+                        .as_ref()
+                        .map(|_| guard.take_fetch_requests())
+                        .unwrap_or_default();
+                    if let (Some(cb), false) = (callback, immediate.is_empty()) {
+                        drop(guard);
+                        cb(immediate);
+                        let guard = self.lock();
+                        if self.is_cancelled() || guard.cancelled {
+                            return BlockingRead::Cancelled;
+                        }
+                        let (next, _) = self
+                            .wake
+                            .wait_timeout(guard, Duration::from_millis(250))
+                            .unwrap_or_else(|error| error.into_inner());
+                        drop(next);
+                    } else {
+                        let (next, _) = self
+                            .wake
+                            .wait_timeout(guard, Duration::from_millis(250))
+                            .unwrap_or_else(|error| error.into_inner());
+                        drop(next);
+                    }
                 }
             }
         }
@@ -127,6 +241,58 @@ impl SharedMediaStream {
                 .wait_timeout(guard, Duration::from_millis(250))
                 .unwrap_or_else(|error| error.into_inner());
             drop(next);
+        }
+    }
+}
+
+impl Drop for SharedMediaStream {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.disk_tx
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        if let Some(worker) = self
+            .disk_worker
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+        {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn disk_writer_loop(rx: mpsc::Receiver<DiskWriteJob>, stream: Weak<SharedMediaStream>) {
+    let mut open_file: Option<(PathBuf, File)> = None;
+    while let Ok(job) = rx.recv() {
+        let need_open = open_file
+            .as_ref()
+            .is_none_or(|(opened_path, _)| *opened_path != job.path);
+        if need_open {
+            if let Some(parent) = job.path.parent() {
+                if std::fs::create_dir_all(parent).is_err() {
+                    continue;
+                }
+            }
+            match OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(&job.path)
+            {
+                Ok(file) => open_file = Some((job.path.clone(), file)),
+                Err(_) => continue,
+            }
+        }
+        let Some((_, file)) = open_file.as_mut() else {
+            continue;
+        };
+        if file.seek(SeekFrom::Start(job.offset)).is_ok() && file.write_all(&job.bytes).is_ok() {
+            if let Some(stream) = stream.upgrade() {
+                stream.lock().mark_disk_chunk_written(job.offset);
+            }
         }
     }
 }
@@ -484,5 +650,71 @@ mod tests {
         let body = &response[header_end + 4..];
         assert_eq!(body.len(), chunk);
         assert!(body.iter().all(|byte| *byte == 0xCC));
+    }
+
+    #[test]
+    fn request_callback_fires_immediately_on_range_miss_and_disk_writes_async() {
+        use std::sync::mpsc as std_mpsc;
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let backing = dir.path().join("async-stream.bin");
+        let chunk = 4096usize;
+        let total = (chunk * 8) as u64;
+        let buffer = ProgressiveMediaBuffer::new(PeerId(1), MessageId(2), Some(total))
+            .with_chunk_size(chunk)
+            .with_disk_backing(backing.clone());
+        let stream = SharedMediaStream::new(buffer);
+        let (tx, rx) = std_mpsc::channel::<Vec<u64>>();
+        stream.set_request_callback(Some(Arc::new(move |offsets| {
+            let _ = tx.send(offsets);
+        })));
+        let server = StreamServer::start(Arc::clone(&stream)).unwrap();
+        let addr = server
+            .url()
+            .strip_prefix("http://")
+            .and_then(|rest| rest.split('/').next())
+            .unwrap()
+            .to_string();
+        let target_offset = (chunk * 4) as u64;
+        let mut socket = TcpStream::connect(&addr).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let range = format!(
+            "GET /stream HTTP/1.1\r\nHost: localhost\r\nRange: bytes={target_offset}-{}\r\n\r\n",
+            target_offset + chunk as u64 - 1
+        );
+        socket.write_all(range.as_bytes()).unwrap();
+
+        let requested = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("callback should fire immediately without polling");
+        assert!(requested.contains(&target_offset));
+
+        stream.ingest_chunk(target_offset, vec![0x5A; chunk], Some(total), false);
+        let mut response = Vec::new();
+        socket.read_to_end(&mut response).unwrap();
+        let header_end = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .unwrap();
+        let body = &response[header_end + 4..];
+        assert_eq!(body.len(), chunk);
+        assert!(body.iter().all(|b| *b == 0x5A));
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if backing
+                .metadata()
+                .is_ok_and(|meta| meta.len() >= target_offset + chunk as u64)
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(backing
+            .metadata()
+            .is_ok_and(|meta| meta.len() >= target_offset + chunk as u64));
     }
 }

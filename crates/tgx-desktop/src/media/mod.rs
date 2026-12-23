@@ -27,6 +27,7 @@ pub use security::{
     validate_image_mime, validate_save_name, MediaSecuritySummary, OpenPolicy,
 };
 pub use stream::{ProgressiveMediaBuffer, StreamRead};
+pub use stream_server::ChunkRequestCallback;
 pub use transfer::{
     download_to, sanitize_download_name, save_existing_file, ChunkSource, CollisionPolicy,
     DownloadOptions, DownloadOutcome, FakeChunkSource, FileChunkSource, TransferError,

@@ -509,7 +509,9 @@ fn bubble_row<'a>(
     let mut sticker_image_rendered = false;
     if let Some(media) = &bubble.media {
         if is_sticker {
-            if let Some(handle) = media.thumbnail_path().and_then(style::cached_image_handle) {
+            if let Some(handle) = media.thumbnail_path().and_then(|path| {
+                style::cached_image_handle_sized(path, super::image_cache::STICKER_MAX_DIM)
+            }) {
                 col = col.push(
                     container(
                         image(handle)

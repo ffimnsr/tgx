@@ -38,6 +38,7 @@ fn ui_overlays_and_escape_stack_unwinds_in_tdesktop_order() {
             MESSAGE_OVERSCAN,
         ),
         message_items: Vec::new(),
+        message_index: HashMap::new(),
         last_render_revision: 0,
         last_non_append_revision: 0,
         last_peers_revision: 0,
@@ -141,6 +142,7 @@ fn switching_chat_keeps_app_mounted_without_splash() {
             MESSAGE_OVERSCAN,
         ),
         message_items: Vec::new(),
+        message_index: HashMap::new(),
         last_render_revision: 0,
         last_non_append_revision: 0,
         last_peers_revision: 0,
@@ -206,6 +208,7 @@ fn message_context_menu_select_text_and_multi_selection_work() {
             MESSAGE_OVERSCAN,
         ),
         message_items: Vec::new(),
+        message_index: HashMap::new(),
         last_render_revision: 0,
         last_non_append_revision: 0,
         last_peers_revision: 0,
@@ -305,6 +308,7 @@ fn visible_media_queues_thumbnail_once() {
             MESSAGE_OVERSCAN,
         ),
         message_items: Vec::new(),
+        message_index: HashMap::new(),
         last_render_revision: 0,
         last_non_append_revision: 0,
         last_peers_revision: 0,
@@ -387,6 +391,7 @@ fn media_thumbnail_event_patches_bubble_without_full_rebuild() {
             MESSAGE_OVERSCAN,
         ),
         message_items: Vec::new(),
+        message_index: HashMap::new(),
         last_render_revision: 0,
         last_non_append_revision: 0,
         last_peers_revision: 0,
@@ -486,6 +491,7 @@ fn jump_to_message_scrolls_desktop_virtual_list_and_clears_target() {
             MESSAGE_OVERSCAN,
         ),
         message_items: Vec::new(),
+        message_index: HashMap::new(),
         last_render_revision: 0,
         last_non_append_revision: 0,
         last_peers_revision: 0,
@@ -515,4 +521,88 @@ fn jump_to_message_scrolls_desktop_virtual_list_and_clears_target() {
     assert!(desktop.message_scroll.scroll_offset() < bottom);
     assert_eq!(desktop.message_scroll.visible_range().start, 0);
     assert!(desktop.app().unwrap().main.chat_pane.jump_target.is_none());
+}
+
+#[test]
+fn runtime_events_batch_syncs_messages_even_alongside_stream_chunks() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut app = App::new_booting(dir.path().join("missing-config.toml"));
+    app.screen = Screen::Main;
+    let peer = PeerId(88);
+    app.main.chat_pane.select(peer);
+    let mut desktop = Desktop {
+        app: Some(app),
+        paths: DesktopPaths {
+            config_path: dir.path().join("config.toml"),
+            db_path: dir.path().join("store.db"),
+            session_path: dir.path().join("session"),
+            cache_root: None,
+        },
+        message_scroll: VirtualList::estimated(
+            0,
+            DEFAULT_MESSAGE_ESTIMATE,
+            520.0,
+            MESSAGE_OVERSCAN,
+        ),
+        message_items: Vec::new(),
+        message_index: HashMap::new(),
+        last_render_revision: 0,
+        last_non_append_revision: 0,
+        last_peers_revision: 0,
+        cached_message_count: 0,
+        applied_scroll_offset: 0.0,
+        last_chat: None,
+        last_first_message: None,
+        last_screen: Some(Screen::Main),
+        window_height: INITIAL_WINDOW_HEIGHT,
+        runtime_starting: false,
+        status_error: None,
+        closing: false,
+        drawer_accounts_open: false,
+        settings_home: false,
+        info_tab: InfoTab::Media,
+        player: tgx_desktop::media::MediaPlaybackController::new(),
+        media_viewer_open: false,
+        video_frame_handle: None,
+        select_text_editor: None,
+        forward_message_ids: None,
+    };
+    desktop.sync_message_scroll();
+    assert!(!desktop.needs_housekeeping_tick());
+
+    let msg = tgx_core::model::Message {
+        id: MessageId(501),
+        peer_id: peer,
+        sender_id: None,
+        date: 1_700_000_500,
+        edit_date: None,
+        text: "arrived during video stream".into(),
+        entities: Vec::new(),
+        media: None,
+        reply_to_message_id: None,
+        grouped_id: None,
+        forward_from: None,
+        outbound: false,
+        service: None,
+        reactions: Vec::new(),
+        send_state: tgx_core::model::SendState::Sent,
+        local_id: None,
+    };
+    let _ = desktop.update(Message::RuntimeEvents(vec![
+        tgx_core::api::Event::MediaChunkLoaded {
+            request_id: tgx_core::api::RequestId(1),
+            peer_id: peer,
+            message_id: MessageId(99),
+            offset: 0,
+            bytes: vec![0u8; 64],
+            total_size: Some(64),
+            eof: true,
+        },
+        tgx_core::api::Event::MessageUpserted { message: msg },
+    ]));
+
+    assert!(desktop.message_items().iter().any(|item| matches!(
+        item,
+        MessageListItem::Message(bubble) if bubble.message_id == MessageId(501)
+    )));
 }

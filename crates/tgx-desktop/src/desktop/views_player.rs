@@ -658,9 +658,7 @@ pub fn media_viewer_overlay<'a>(
                 .width(Fill)
                 .height(Fill)
                 .style(|_| container::Style {
-                    background: Some(iced::Background::Color(Color::from_rgba(
-                        0.04, 0.05, 0.08, 0.94,
-                    ))),
+                    background: Some(iced::Background::Color(Color::from_rgb(0.04, 0.05, 0.08))),
                     ..Default::default()
                 }),
         )

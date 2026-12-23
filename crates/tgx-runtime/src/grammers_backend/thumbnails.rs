@@ -1,15 +1,154 @@
 use std::path::Path;
 
+use grammers_client::media::Downloadable;
+
 use super::*;
 
+const THUMB_MIN_IDEAL_DIM: i32 = 320;
+const THUMB_MAX_IDEAL_DIM: i32 = 800;
+
+fn thumb_max_dim(thumb: &PhotoSize) -> Option<i32> {
+    match thumb {
+        PhotoSize::Size(size) => Some(size.width.max(size.height)),
+        PhotoSize::Progressive(size) => Some(size.width.max(size.height)),
+        PhotoSize::Cached(size) => Some(size.width.max(size.height)),
+        PhotoSize::Stripped(_) | PhotoSize::Empty(_) | PhotoSize::Path(_) => None,
+    }
+}
+
+/// Select the index of the best thumbnail size for chat bubbles without
+/// downloading full-resolution originals (`y`/`w`, 1280–2560px) when a medium
+/// preview (`m`/`x`, 320–800px) exists.
+fn select_thumbnail_index(candidates: &[(Option<i32>, usize)]) -> Option<usize> {
+    if candidates.is_empty() {
+        return None;
+    }
+
+    // 1. Prefer the sharpest preview within the bubble-friendly 320..=800px band.
+    if let Some(index) = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, (dim, size))| {
+            let dim = (*dim)?;
+            (THUMB_MIN_IDEAL_DIM..=THUMB_MAX_IDEAL_DIM)
+                .contains(&dim)
+                .then_some((dim, *size, idx))
+        })
+        .max_by_key(|(dim, size, _)| (*dim, *size))
+        .map(|(_, _, idx)| idx)
+    {
+        return Some(index);
+    }
+
+    // 2. Otherwise pick the smallest preview larger than 800px (avoiding 2560px when 1280px exists).
+    if let Some(index) = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, (dim, size))| {
+            let dim = (*dim)?;
+            (dim > THUMB_MAX_IDEAL_DIM).then_some((dim, *size, idx))
+        })
+        .min_by_key(|(dim, size, _)| (*dim, *size))
+        .map(|(_, _, idx)| idx)
+    {
+        return Some(index);
+    }
+
+    // 3. Fall back to the largest smaller thumbnail (e.g. stickers, video thumbs, stripped).
+    candidates
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, (dim, size))| (dim.unwrap_or(0), *size))
+        .map(|(idx, _)| idx)
+}
+
+/// Select the best thumbnail size for chat bubbles without downloading
+/// full-resolution originals (`y`/`w`, 1280–2560px) when a medium preview
+/// (`m`/`x`, 320–800px) exists.
+pub(crate) fn select_thumbnail(thumbs: Vec<PhotoSize>) -> Option<PhotoSize> {
+    let mut candidates: Vec<PhotoSize> = thumbs
+        .into_iter()
+        .filter(|thumb| {
+            !matches!(thumb, PhotoSize::Empty(_) | PhotoSize::Path(_)) && thumb.size() > 0
+        })
+        .collect();
+    let specs: Vec<(Option<i32>, usize)> = candidates
+        .iter()
+        .map(|thumb| (thumb_max_dim(thumb), thumb.size()))
+        .collect();
+    let index = select_thumbnail_index(&specs)?;
+    Some(candidates.swap_remove(index))
+}
+
+fn extract_message_thumbnail(message: &grammers_client::message::Message) -> Option<PhotoSize> {
+    let media = message.media()?;
+    let thumbs = match media {
+        grammers_client::media::Media::Photo(photo) => photo.thumbs(),
+        grammers_client::media::Media::Document(document) => document.thumbs(),
+        grammers_client::media::Media::Sticker(sticker) => sticker.document.thumbs(),
+        _ => Vec::new(),
+    };
+    select_thumbnail(thumbs)
+}
+
 impl GrammersBackend {
+    pub(super) fn cache_message_thumbnail(
+        &self,
+        peer_id: PeerId,
+        message: &grammers_client::message::Message,
+    ) {
+        let Some(thumb) = extract_message_thumbnail(message) else {
+            return;
+        };
+        if let Ok(mut cache) = self.inner.thumb_cache.lock() {
+            if cache.len() >= MAX_CACHED_THUMB_LOCATIONS {
+                cache.clear();
+            }
+            cache.insert((peer_id.0, message.id()), thumb);
+        }
+    }
+
     pub(super) async fn fetch_media_thumbnail(
         &self,
         peer_id: PeerId,
         message_id: MessageId,
         target_path: &str,
     ) -> Result<Option<u64>, ApiError> {
+        let _permit = self
+            .inner
+            .thumb_semaphore
+            .acquire()
+            .await
+            .map_err(|_| ApiError::Internal("thumbnail limiter closed".to_string()))?;
+
+        if let Ok(meta) = tokio::fs::metadata(target_path).await {
+            if meta.len() > 0 {
+                return Ok(Some(meta.len()));
+            }
+        }
+
+        let key = (peer_id.0, message_id.0);
+        let cached = self
+            .inner
+            .thumb_cache
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(&key).cloned());
+
         let client = self.client().await?;
+
+        if let Some(thumb) = cached {
+            match write_thumbnail(&client, &thumb, target_path).await {
+                Ok(size) => return Ok(size),
+                Err(error) if is_thumb_ref_stale(&error) => {
+                    if let Ok(mut cache) = self.inner.thumb_cache.lock() {
+                        cache.remove(&key);
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+
         let peer_ref = self.resolve_peer_ref(peer_id).await?;
         let messages = client
             .get_messages_by_id(peer_ref, &[message_id.0])
@@ -18,45 +157,91 @@ impl GrammersBackend {
         let Some(message) = messages.into_iter().flatten().next() else {
             return Ok(None);
         };
-        let Some(media) = message.media() else {
+        let Some(thumb) = extract_message_thumbnail(&message) else {
             return Ok(None);
         };
-        let thumbs = match media {
-            grammers_client::media::Media::Photo(photo) => photo.thumbs(),
-            grammers_client::media::Media::Document(document) => document.thumbs(),
-            grammers_client::media::Media::Sticker(sticker) => sticker.document.thumbs(),
-            _ => Vec::new(),
-        };
-        let Some(thumb) = thumbs
-            .into_iter()
-            .filter(|thumb| {
-                !matches!(thumb, PhotoSize::Empty(_) | PhotoSize::Path(_)) && thumb.size() > 0
-            })
-            .max_by_key(PhotoSize::size)
-        else {
-            return Ok(None);
-        };
-        if let Some(parent) = Path::new(target_path).parent() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(|error| ApiError::Media(error.to_string()))?;
+        if let Ok(mut cache) = self.inner.thumb_cache.lock() {
+            if cache.len() >= MAX_CACHED_THUMB_LOCATIONS {
+                cache.clear();
+            }
+            cache.insert(key, thumb.clone());
         }
-        let part_path = format!("{target_path}.part");
+        write_thumbnail(&client, &thumb, target_path).await
+    }
+}
+
+async fn write_thumbnail(
+    client: &Client,
+    thumb: &PhotoSize,
+    target_path: &str,
+) -> Result<Option<u64>, ApiError> {
+    if let Some(parent) = Path::new(target_path).parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|error| ApiError::Media(error.to_string()))?;
+    }
+    let part_path = format!("{target_path}.part");
+    if let Some(inline_bytes) = thumb.to_data() {
+        if inline_bytes.is_empty() {
+            return Ok(None);
+        }
+        tokio::fs::write(&part_path, &inline_bytes)
+            .await
+            .map_err(|error| ApiError::Media(error.to_string()))?;
+    } else {
         client
-            .download_media(&thumb, &part_path)
+            .download_media(thumb, &part_path)
             .await
             .map_err(|error| ApiError::Media(error.to_string()))?;
-        let size = tokio::fs::metadata(&part_path)
-            .await
-            .map(|meta| meta.len())
-            .unwrap_or(0);
-        if size == 0 {
-            let _ = tokio::fs::remove_file(&part_path).await;
-            return Ok(None);
-        }
-        tokio::fs::rename(&part_path, target_path)
-            .await
-            .map_err(|error| ApiError::Media(error.to_string()))?;
-        Ok(Some(size))
+    }
+    let size = tokio::fs::metadata(&part_path)
+        .await
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+    if size == 0 {
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Ok(None);
+    }
+    tokio::fs::rename(&part_path, target_path)
+        .await
+        .map_err(|error| ApiError::Media(error.to_string()))?;
+    Ok(Some(size))
+}
+
+fn is_thumb_ref_stale(error: &ApiError) -> bool {
+    let text = error.to_string().to_ascii_uppercase();
+    text.contains("FILE_REFERENCE") || text.contains("FILE_ID_INVALID")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_thumbnail_prefers_medium_preview_over_full_resolution() {
+        let specs = [
+            (Some(100), 4_000),
+            (Some(320), 18_000),
+            (Some(800), 65_000),
+            (Some(1280), 240_000),
+            (Some(2560), 950_000),
+        ];
+        assert_eq!(select_thumbnail_index(&specs), Some(2));
+    }
+
+    #[test]
+    fn select_thumbnail_picks_smallest_oversized_when_no_ideal_band() {
+        let specs = [
+            (Some(100), 4_000),
+            (Some(1280), 240_000),
+            (Some(2560), 950_000),
+        ];
+        assert_eq!(select_thumbnail_index(&specs), Some(1));
+    }
+
+    #[test]
+    fn select_thumbnail_falls_back_to_largest_small_preview() {
+        let specs = [(None, 900), (Some(100), 3_000), (Some(200), 9_000)];
+        assert_eq!(select_thumbnail_index(&specs), Some(2));
     }
 }

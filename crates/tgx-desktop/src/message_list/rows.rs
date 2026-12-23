@@ -24,6 +24,7 @@ pub struct ForwardHeader {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageHeader {
+    pub sender_id: PeerId,
     pub sender_name: String,
     pub avatar_initials: String,
     pub avatar_color: u32,
@@ -203,13 +204,14 @@ pub fn estimated_item_height(item: &MessageListItem, show_sender: bool) -> f32 {
         MessageListItem::Service { .. } => 34.0,
         MessageListItem::Message(bubble) => estimated_bubble_height(bubble, show_sender),
         MessageListItem::Album { bubbles, .. } => {
-            let rows = bubbles.len().div_ceil(2).max(1) as f32;
+            let extra_rows = bubbles.len().saturating_sub(1).div_ceil(2) as f32;
             let caption_lines = bubbles
                 .iter()
                 .find(|bubble| !bubble.rich_text.is_empty() && bubble.rich_text.char_count() > 0)
                 .map(|bubble| bubble.rich_text.estimated_lines(44))
                 .unwrap_or(0);
-            let mut height = 58.0 + rows * 92.0;
+            // Match HERO_MEDIA_HEIGHT (240px) + extra GRID_MEDIA_HEIGHT (120px) rows + chrome.
+            let mut height = 46.0 + 240.0 + extra_rows * 124.0;
             if show_sender
                 && bubbles
                     .first()
@@ -252,7 +254,9 @@ fn estimated_bubble_height(bubble: &MessageBubble, show_sender: bool) -> f32 {
     if let Some(media) = &bubble.media {
         height += match media.kind {
             MediaKind::Audio | MediaKind::Voice => 62.0,
-            _ => 188.0,
+            MediaKind::Sticker => 196.0,
+            // Match HERO_MEDIA_HEIGHT (240px) + spacing + controls row (~56px).
+            _ => 296.0,
         };
     }
     if bubble.send_error.is_some() {
@@ -405,6 +409,11 @@ fn build_bubble(
             }
         });
     let header = MessageHeader {
+        sender_id: if outbound {
+            context.self_peer_id.unwrap_or(sender_id)
+        } else {
+            sender_id
+        },
         sender_name: sender_name.clone(),
         avatar_initials: avatar_initials(&sender_name),
         avatar_color: avatar_color(sender_id),

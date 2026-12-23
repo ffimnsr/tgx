@@ -11,9 +11,13 @@ use gstreamer_video as gst_video;
 use iced::advanced::graphics::core::Bytes;
 use iced::widget::image;
 use tgx_core::model::{MediaKind, MessageId, PeerId};
+use tokio::sync::watch;
 
 use super::stream::ProgressiveMediaBuffer;
-use super::stream_server::{SharedMediaStream, StreamServer};
+use super::stream_server::{ChunkRequestCallback, SharedMediaStream, StreamServer};
+
+const MAX_VIDEO_FRAME_WIDTH: i32 = 1280;
+const MAX_VIDEO_FRAME_HEIGHT: i32 = 720;
 
 static GST_INIT: OnceLock<Result<(), String>> = OnceLock::new();
 
@@ -119,6 +123,63 @@ impl Default for PlaybackSnapshot {
 struct GstPipelineHandle {
     playbin: gst::Element,
     latest_frame: Arc<Mutex<Option<Arc<VideoFrame>>>>,
+    frame_rx: Option<watch::Receiver<u64>>,
+    pipeline_id: usize,
+}
+
+static NEXT_PIPELINE_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
+fn extract_rgba_bytes(raw: &[u8], width: u32, height: u32, stride: usize) -> Option<Bytes> {
+    let row_bytes = (width as usize).checked_mul(4)?;
+    let total = row_bytes.checked_mul(height as usize)?;
+    if stride == row_bytes {
+        let slice = raw.get(..total)?;
+        return Some(Bytes::copy_from_slice(slice));
+    }
+    let mut rgba = Vec::with_capacity(total);
+    for row in 0..height as usize {
+        let start = row.checked_mul(stride)?;
+        let end = start.checked_add(row_bytes)?;
+        rgba.extend_from_slice(raw.get(start..end)?);
+    }
+    (rgba.len() == total).then(|| Bytes::from(rgba))
+}
+
+fn build_video_sink(appsink: &gst_app::AppSink) -> gst::Element {
+    let bin = gst::Bin::new();
+    let Ok(convert) = gst::ElementFactory::make("videoconvert").build() else {
+        return appsink.clone().upcast();
+    };
+    let Ok(scale) = gst::ElementFactory::make("videoscale").build() else {
+        return appsink.clone().upcast();
+    };
+    let caps = gst::Caps::builder("video/x-raw")
+        .field("format", "RGBA")
+        .field("width", gst::IntRange::new(1, MAX_VIDEO_FRAME_WIDTH))
+        .field("height", gst::IntRange::new(1, MAX_VIDEO_FRAME_HEIGHT))
+        .build();
+    let Ok(capsfilter) = gst::ElementFactory::make("capsfilter")
+        .property("caps", &caps)
+        .build()
+    else {
+        return appsink.clone().upcast();
+    };
+    let appsink_elem: gst::Element = appsink.clone().upcast();
+    if bin
+        .add_many([&convert, &scale, &capsfilter, &appsink_elem])
+        .is_err()
+        || gst::Element::link_many([&convert, &scale, &capsfilter, &appsink_elem]).is_err()
+    {
+        return appsink.clone().upcast();
+    }
+    if let Some(sink_pad) = convert.static_pad("sink") {
+        if let Ok(ghost) = gst::GhostPad::with_target(&sink_pad) {
+            if bin.add_pad(&ghost).is_ok() {
+                return bin.upcast();
+            }
+        }
+    }
+    appsink.clone().upcast()
 }
 
 impl GstPipelineHandle {
@@ -136,8 +197,11 @@ impl GstPipelineHandle {
             .map_err(|e| format!("Failed to construct GStreamer playbin: {e}"))?;
 
         let latest_frame: Arc<Mutex<Option<Arc<VideoFrame>>>> = Arc::new(Mutex::new(None));
+        let mut frame_rx = None;
 
         if with_video {
+            let (tx, rx) = watch::channel(0u64);
+            frame_rx = Some(rx);
             let appsink = gst_app::AppSink::builder()
                 .caps(
                     &gst_video::VideoCapsBuilder::new()
@@ -163,33 +227,27 @@ impl GstPipelineHandle {
                         let width = info.width();
                         let height = info.height();
                         let stride = info.stride()[0] as usize;
-                        let row_bytes = (width as usize) * 4;
-                        let mut rgba = Vec::with_capacity(row_bytes * height as usize);
-                        let raw = map.as_slice();
-                        for row in 0..height as usize {
-                            let start = row * stride;
-                            let end = start + row_bytes;
-                            if end <= raw.len() {
-                                rgba.extend_from_slice(&raw[start..end]);
-                            }
-                        }
-                        if rgba.len() == row_bytes * height as usize {
+                        if let Some(rgba) =
+                            extract_rgba_bytes(map.as_slice(), width, height, stride)
+                        {
                             let next_seq =
                                 seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                             if let Ok(mut guard) = frame_slot.lock() {
                                 *guard = Some(Arc::new(VideoFrame {
                                     width,
                                     height,
-                                    rgba: Bytes::from(rgba),
+                                    rgba,
                                     seq: next_seq,
                                 }));
                             }
+                            let _ = tx.send(next_seq);
                         }
                         Ok(gst::FlowSuccess::Ok)
                     })
                     .build(),
             );
-            playbin.set_property("video-sink", &appsink);
+            let video_sink = build_video_sink(&appsink);
+            playbin.set_property("video-sink", &video_sink);
         } else if let Ok(fakesink) = gst::ElementFactory::make("fakesink").build() {
             playbin.set_property("video-sink", &fakesink);
         }
@@ -203,6 +261,8 @@ impl GstPipelineHandle {
         Ok(Self {
             playbin,
             latest_frame,
+            frame_rx,
+            pipeline_id: NEXT_PIPELINE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         })
     }
 
@@ -337,6 +397,14 @@ impl MediaPlaybackController {
             .and_then(GstPipelineHandle::latest_frame)
     }
 
+    /// Subscribe to frame-sequence notifications emitted directly from
+    /// GStreamer's `appsink` callback so UI redraws follow native video FPS.
+    pub fn video_frame_subscription(&self) -> Option<(usize, watch::Receiver<u64>)> {
+        let pipe = self.pipeline.as_ref()?;
+        let rx = pipe.frame_rx.as_ref()?.clone();
+        Some((pipe.pipeline_id, rx))
+    }
+
     pub fn is_active_for(&self, peer_id: PeerId, message_id: MessageId) -> bool {
         self.snapshot
             .target
@@ -379,6 +447,17 @@ impl MediaPlaybackController {
         target: MediaPlaybackTarget,
         backing_path: PathBuf,
     ) -> Vec<u64> {
+        self.start_progressive_stream_with_notifier(target, backing_path, None)
+    }
+
+    /// Begin progressive streaming playback with an optional callback invoked
+    /// immediately whenever the local HTTP reader demands missing chunks.
+    pub fn start_progressive_stream_with_notifier(
+        &mut self,
+        target: MediaPlaybackTarget,
+        backing_path: PathBuf,
+        on_chunks_needed: Option<ChunkRequestCallback>,
+    ) -> Vec<u64> {
         self.stop();
         let buffer =
             ProgressiveMediaBuffer::new(target.peer_id, target.message_id, target.total_bytes)
@@ -386,6 +465,7 @@ impl MediaPlaybackController {
                 .with_max_cached_chunks(64)
                 .with_disk_backing(backing_path.clone());
         let stream = SharedMediaStream::new(buffer);
+        stream.set_request_callback(on_chunks_needed);
         let server = match StreamServer::start(Arc::clone(&stream)) {
             Ok(server) => server,
             Err(err) => {
@@ -747,5 +827,19 @@ mod tests {
         assert_ne!(cached.as_ref().unwrap().1.id(), first_id);
         assert!(update_video_frame_handle(&mut cached, None));
         assert!(cached.is_none());
+    }
+
+    #[test]
+    fn extract_rgba_bytes_handles_packed_and_padded_strides() {
+        let packed = vec![1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+        let fast = extract_rgba_bytes(&packed, 2, 2, 8).expect("packed");
+        assert_eq!(fast.as_ref(), packed.as_slice());
+
+        // 2x2 RGBA with 12-byte stride (4 bytes padding per row).
+        let padded = vec![
+            1, 2, 3, 4, 5, 6, 7, 8, 99, 99, 99, 99, 9, 10, 11, 12, 13, 14, 15, 16, 88, 88, 88, 88,
+        ];
+        let unpacked = extract_rgba_bytes(&padded, 2, 2, 12).expect("padded");
+        assert_eq!(unpacked.as_ref(), packed.as_slice());
     }
 }

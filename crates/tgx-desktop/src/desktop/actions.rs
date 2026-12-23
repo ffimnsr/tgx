@@ -822,7 +822,10 @@ impl Desktop {
                     let backing = cache_root
                         .join("streams")
                         .join(format!("stream_{}_{}.bin", peer_id.0, message_id.0));
-                    let offsets = self.player.start_progressive_stream(target, backing);
+                    let notifier = self.stream_chunk_notifier(peer_id, message_id);
+                    let offsets = self
+                        .player
+                        .start_progressive_stream_with_notifier(target, backing, notifier);
                     if is_video {
                         self.media_viewer_open = true;
                     }
