@@ -47,6 +47,14 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     Ok(ActorReply::Contacts(contacts))
                 });
             }
+            Command::ResolveUsername { username } => {
+                self.pending_usernames.insert(request_id, username.clone());
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::ResolveUsername, async move {
+                    let peer = backend.resolve_username(username.clone()).await?;
+                    Ok(ActorReply::ResolvedPeer { username, peer })
+                });
+            }
             Command::AddContact {
                 peer_id,
                 username,

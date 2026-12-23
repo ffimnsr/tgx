@@ -6,6 +6,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             Completion::Cancelled { request_id, kind } => {
                 self.tokens.remove(&request_id);
                 self.translation_peers.remove(&request_id);
+                self.pending_usernames.remove(&request_id);
                 if matches!(kind, RequestKind::SendText | RequestKind::SendFormattedText) {
                     if let Some(local_id) = self.send_requests.remove(&request_id) {
                         self.state.mark_send_failed(&local_id);
@@ -603,6 +604,33 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 })
                 .await;
             }
+            (RequestKind::ResolveUsername, ActorReply::ResolvedPeer { username, peer }) => {
+                self.pending_usernames.remove(&request_id);
+                let mut resolved = peer;
+                if let Some(peer) = resolved.as_ref() {
+                    let changed = self.state.merge_peers(std::slice::from_ref(peer));
+                    let merged = self
+                        .state
+                        .peers
+                        .get(&peer.id)
+                        .cloned()
+                        .unwrap_or_else(|| peer.clone());
+                    if let Some(updated) = changed.into_iter().next() {
+                        self.persist.enqueue_peer(&updated);
+                        self.emit(Event::PeerUpdated {
+                            peer: updated.clone(),
+                        })
+                        .await;
+                    }
+                    resolved = Some(merged);
+                }
+                self.emit(Event::PeerResolved {
+                    request_id,
+                    username,
+                    peer: resolved,
+                })
+                .await;
+            }
             (
                 RequestKind::LoadBlockedPeers | RequestKind::BlockPeer | RequestKind::UnblockPeer,
                 ActorReply::BlockedPeers(peers),
@@ -848,6 +876,18 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             RequestKind::LoadAvailableReactions => {
                 self.emit(Event::AvailableReactionsFailed { request_id, error })
                     .await;
+            }
+            RequestKind::ResolveUsername => {
+                let username = self
+                    .pending_usernames
+                    .remove(&request_id)
+                    .unwrap_or_default();
+                self.emit(Event::PeerResolved {
+                    request_id,
+                    username,
+                    peer: None,
+                })
+                .await;
             }
             RequestKind::LoadContacts
             | RequestKind::SearchContacts

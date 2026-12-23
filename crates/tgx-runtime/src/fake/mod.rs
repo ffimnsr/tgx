@@ -191,6 +191,9 @@ pub enum FakeCall {
     SearchContacts {
         query: String,
     },
+    ResolveUsername {
+        username: String,
+    },
     AddContact {
         peer_id: Option<PeerId>,
         username: Option<String>,
@@ -307,6 +310,7 @@ struct FakeState {
     send_reaction_results: VecDeque<Result<(), ApiError>>,
     available_reactions_results: VecDeque<Result<Vec<AvailableReaction>, ApiError>>,
     contacts_results: VecDeque<Result<Vec<Peer>, ApiError>>,
+    resolved_username_results: VecDeque<Result<Option<Peer>, ApiError>>,
     blocked_results: VecDeque<Result<Vec<Peer>, ApiError>>,
     create_group_results: VecDeque<Result<Peer, ApiError>>,
     invite_export_results: VecDeque<Result<InviteLink, ApiError>>,
@@ -385,6 +389,7 @@ impl FakeBackend {
             send_reaction_results: VecDeque::new(),
             available_reactions_results: VecDeque::new(),
             contacts_results: VecDeque::new(),
+            resolved_username_results: VecDeque::new(),
             blocked_results: VecDeque::new(),
             create_group_results: VecDeque::new(),
             invite_export_results: VecDeque::new(),
@@ -728,6 +733,12 @@ impl FakeBackend {
     pub fn push_contacts(&self, result: Result<Vec<Peer>, ApiError>) {
         lock_push(&self.state, |state| {
             state.contacts_results.push_back(result)
+        });
+    }
+
+    pub fn push_resolved_username(&self, result: Result<Option<Peer>, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.resolved_username_results.push_back(result)
         });
     }
 

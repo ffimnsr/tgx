@@ -213,6 +213,9 @@ pub enum Command {
     SearchContacts {
         query: String,
     },
+    ResolveUsername {
+        username: String,
+    },
     AddContact {
         peer_id: Option<PeerId>,
         username: Option<String>,
@@ -374,6 +377,7 @@ impl Command {
             Self::LoadAvailableReactions => "LoadAvailableReactions",
             Self::LoadContacts => "LoadContacts",
             Self::SearchContacts { .. } => "SearchContacts",
+            Self::ResolveUsername { .. } => "ResolveUsername",
             Self::AddContact { .. } => "AddContact",
             Self::DeleteContact { .. } => "DeleteContact",
             Self::LoadBlockedPeers => "LoadBlockedPeers",

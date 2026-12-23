@@ -178,6 +178,7 @@ pub struct App {
     pub passcode_entry: PasscodeEntryState,
     pub self_peer: Option<tgx_core::model::Peer>,
     pub pending_external_link: Option<String>,
+    pub pending_link_resolution: Option<crate::message_links::PendingLinkResolution>,
     pub deep_link_notice: Option<MessageKey>,
 }
 
@@ -256,6 +257,7 @@ impl App {
             passcode_entry: PasscodeEntryState::default(),
             self_peer: None,
             pending_external_link: None,
+            pending_link_resolution: None,
             deep_link_notice: None,
         }
     }
@@ -596,6 +598,11 @@ impl App {
             Vec::new()
         };
         commands.extend(extra_commands);
+        if self.screen == Screen::Main {
+            if let Event::PeerResolved { username, peer, .. } = &event {
+                commands.extend(self.handle_peer_resolved(username, peer.clone()).await);
+            }
+        }
         if (!upserted.is_empty() || !removed.is_empty())
             && self
                 .persist_outbox_reconcile(&upserted, &removed)

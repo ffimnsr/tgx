@@ -1,0 +1,18 @@
+{
+  "enable_language_server": false,
+  "context_servers": {
+    "atlas": {
+      "enabled": true,
+      "remote": false,
+      "command": "atlas",
+      "args": [
+        "--repo",
+        "~/Projects/tgx",
+        "serve",
+        "--direct-stdio",
+      ],
+      "env": {},
+    },
+  },
+  "context_server_timeout": 60,
+}

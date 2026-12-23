@@ -290,6 +290,21 @@ impl ChatListState {
         self.peers.get(&peer_id)
     }
 
+    pub fn peer_by_username(&self, username: &str) -> Option<PeerId> {
+        let username = username.trim().trim_start_matches('@');
+        if username.is_empty() {
+            return None;
+        }
+        self.peers
+            .values()
+            .find(|peer| {
+                peer.username
+                    .as_deref()
+                    .is_some_and(|value| value.eq_ignore_ascii_case(username))
+            })
+            .map(|peer| peer.id)
+    }
+
     pub fn set_peers(&mut self, peers: Vec<Peer>) {
         for peer in peers {
             self.peers.insert(peer.id, peer);

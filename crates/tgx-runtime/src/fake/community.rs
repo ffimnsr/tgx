@@ -96,6 +96,23 @@ impl FakeBackend {
         })
     }
 
+    pub(super) fn resolve_username_impl(
+        &self,
+        username: String,
+    ) -> BoxFuture<Result<Option<Peer>, ApiError>> {
+        let state = Arc::clone(&self.state);
+        Box::pin(async move {
+            let mut guard = state
+                .lock()
+                .map_err(|_| ApiError::Internal("fake lock".into()))?;
+            guard.calls.push(FakeCall::ResolveUsername { username });
+            if guard.resolved_username_results.is_empty() {
+                return Ok(None);
+            }
+            pop(&mut guard.resolved_username_results, "ResolveUsername")
+        })
+    }
+
     pub(super) fn add_contact_impl(
         &self,
         peer_id: Option<PeerId>,

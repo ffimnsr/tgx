@@ -329,6 +329,7 @@ pub trait RuntimeBackend: Clone + Send + Sync + 'static {
     // Contacts, invite links, group creation (TD-416)
     fn load_contacts(&self) -> BoxFuture<Result<Vec<Peer>, ApiError>>;
     fn search_contacts(&self, query: String) -> BoxFuture<Result<Vec<Peer>, ApiError>>;
+    fn resolve_username(&self, username: String) -> BoxFuture<Result<Option<Peer>, ApiError>>;
     fn add_contact(
         &self,
         peer_id: Option<PeerId>,

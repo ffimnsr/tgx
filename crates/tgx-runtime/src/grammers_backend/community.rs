@@ -126,6 +126,32 @@ impl GrammersBackend {
         })
     }
 
+    pub(super) fn resolve_username_impl(
+        &self,
+        username: String,
+    ) -> BoxFuture<Result<Option<Peer>, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            let client = backend.client().await?;
+            let contact =
+                raw_tl_contacts::resolve_username_contact(&client, &username, REQUEST_TIMEOUT)
+                    .await
+                    .map_err(anyhow_error)?;
+            let Some(contact) = contact else {
+                return Ok(None);
+            };
+            backend.cache_contacts(std::slice::from_ref(&contact));
+            let mut peer = contact.peer;
+            if peer.avatar_ref.is_none() {
+                let cached = tgx_store::avatars::scan_cached_avatars_in_dir(&avatar_cache_dir());
+                if let Some(path) = cached.get(&peer.id.0) {
+                    peer.avatar_ref = Some(path.clone());
+                }
+            }
+            Ok(Some(peer))
+        })
+    }
+
     pub(super) fn add_contact_impl(
         &self,
         peer_id: Option<PeerId>,

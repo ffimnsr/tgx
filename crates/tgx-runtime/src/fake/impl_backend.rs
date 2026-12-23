@@ -835,6 +835,10 @@ impl RuntimeBackend for FakeBackend {
         self.search_contacts_impl(query)
     }
 
+    fn resolve_username(&self, username: String) -> BoxFuture<Result<Option<Peer>, ApiError>> {
+        self.resolve_username_impl(username)
+    }
+
     fn add_contact(
         &self,
         peer_id: Option<PeerId>,

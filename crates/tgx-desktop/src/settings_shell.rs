@@ -434,26 +434,13 @@ impl App {
         peer_id: Option<PeerId>,
     ) -> Option<PeerId> {
         if let Some(peer_id) = peer_id {
-            if self.main.chat_list.dialog(peer_id).is_some() {
+            if self.main.chat_list.dialog(peer_id).is_some()
+                || self.main.chat_list.peer(peer_id).is_some()
+            {
                 return Some(peer_id);
             }
         }
-        if let Some(username) = username {
-            return self
-                .main
-                .chat_list
-                .peer_ids()
-                .iter()
-                .copied()
-                .find(|peer_id| {
-                    self.main
-                        .chat_list
-                        .peer(*peer_id)
-                        .and_then(|peer| peer.username.as_deref())
-                        .is_some_and(|value| value.eq_ignore_ascii_case(username))
-                });
-        }
-        None
+        username.and_then(|username| self.main.chat_list.peer_by_username(username))
     }
 
     pub fn confirm_external_link(&mut self) -> Option<String> {

@@ -33,6 +33,9 @@ impl Desktop {
                 peer_id,
                 message_id,
             } => self.open_chat_at(peer_id, message_id),
+            LinkOpenOutcome::ResolveUsername { username } => {
+                self.dispatch_command(Command::ResolveUsername { username })
+            }
         }
     }
 

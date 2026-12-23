@@ -266,6 +266,11 @@ pub enum Event {
         request_id: RequestId,
         contacts: Vec<Peer>,
     },
+    PeerResolved {
+        request_id: RequestId,
+        username: String,
+        peer: Option<Peer>,
+    },
     BlockedPeersLoaded {
         request_id: RequestId,
         peers: Vec<Peer>,

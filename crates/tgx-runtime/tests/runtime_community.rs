@@ -160,6 +160,20 @@ async fn contacts_blocked_groups_and_invite_links_flow_through_runtime() {
     })
     .await;
 
+    fake.push_resolved_username(Ok(Some(alice.clone())));
+    handle
+        .send(Command::ResolveUsername {
+            username: "alice".into(),
+        })
+        .await
+        .unwrap();
+    let event = recv_matching(&handle, |event| matches!(event, Event::PeerResolved { .. })).await;
+    assert!(matches!(
+        event,
+        Event::PeerResolved { username, peer: Some(peer), .. }
+            if username == "alice" && peer == alice
+    ));
+
     fake.push_contacts(Ok(vec![alice.clone()]));
     handle
         .send(Command::AddContact {

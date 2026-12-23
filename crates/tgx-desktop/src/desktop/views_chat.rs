@@ -23,7 +23,7 @@ use super::view::error_text;
 use super::views_bots::{composer_bot_overlays, inline_keyboard_view};
 use super::views_community;
 use super::views_context_menu::selection_action_bar;
-use super::views_player::{album_row, bubble_media_card, mini_player_bar};
+use super::views_player::{album_row, bubble_media_card, media_bubble_width, mini_player_bar};
 use super::views_rich_text::rich_message_body;
 use super::views_scheduled::{formatting_toolbar, schedule_picker_strip, scheduled_messages_panel};
 use super::views_tools;
@@ -618,8 +618,12 @@ fn bubble_row<'a>(
 
     let is_selected = app.main.chat_pane.selection.is_selected(bubble.message_id);
     let selection_active = app.main.chat_pane.selection.active;
+    let media_width = media_bubble_width(bubble);
+    if media_width.is_some() {
+        col = col.width(Fill);
+    }
 
-    let bubble_card = container(col)
+    let mut bubble_card = container(col)
         .padding(Padding::from([7.0, 11.0]))
         .max_width(style::MAX_BUBBLE_WIDTH)
         .style(move |_| {
@@ -629,6 +633,9 @@ fn bubble_row<'a>(
             }
             st
         });
+    if let Some(width) = media_width {
+        bubble_card = bubble_card.width(width);
+    }
 
     let mut interactive = mouse_area(bubble_card)
         .on_right_press(Message::OpenMessageContextMenu(bubble.message_id))

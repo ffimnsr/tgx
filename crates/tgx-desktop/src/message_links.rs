@@ -3,7 +3,8 @@
 
 use std::time::Instant;
 
-use tgx_core::model::{MessageId, PeerId};
+use tgx_core::api::Command;
+use tgx_core::model::{Dialog, MessageId, Peer, PeerId};
 
 use crate::deep_links::{parse_deep_link, DeepLinkAction};
 use crate::i18n::MessageKey;
@@ -24,8 +25,16 @@ pub enum LinkOpenOutcome {
         peer_id: PeerId,
         message_id: Option<MessageId>,
     },
+    /// Resolve an unknown username through the runtime before opening it.
+    ResolveUsername { username: String },
     /// The target could not be routed; callers show an actionable notice.
     Unsupported(MessageKey),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingLinkResolution {
+    pub username: String,
+    pub message_id: Option<MessageId>,
 }
 
 impl App {
@@ -67,16 +76,97 @@ impl App {
         peer_id: Option<PeerId>,
         message_id: Option<MessageId>,
     ) -> LinkOpenOutcome {
-        match self.resolve_deep_link_peer(username, peer_id) {
-            Some(peer_id) => {
-                self.deep_link_notice = None;
-                LinkOpenOutcome::OpenChat {
-                    peer_id,
+        if let Some(peer_id) = self.resolve_deep_link_peer(username, peer_id) {
+            self.ensure_chat_dialog(peer_id);
+            self.deep_link_notice = None;
+            return LinkOpenOutcome::OpenChat {
+                peer_id,
+                message_id,
+            };
+        }
+        let username = username
+            .map(|value| value.trim().trim_start_matches('@'))
+            .filter(|value| valid_username(value));
+        match username {
+            Some(username) => {
+                let username = username.to_string();
+                self.pending_link_resolution = Some(PendingLinkResolution {
+                    username: username.clone(),
                     message_id,
-                }
+                });
+                LinkOpenOutcome::ResolveUsername { username }
             }
             None => LinkOpenOutcome::Unsupported(MessageKey::MainChatNotFound),
         }
+    }
+
+    fn ensure_chat_dialog(&mut self, peer_id: PeerId) {
+        if self.main.chat_list.dialog(peer_id).is_some() {
+            return;
+        }
+        if let Some(peer) = self.main.chat_list.peer(peer_id).cloned() {
+            self.ensure_chat_peer(peer);
+        }
+    }
+
+    fn ensure_chat_peer(&mut self, peer: Peer) {
+        let dialog = self
+            .main
+            .chat_list
+            .dialog(peer.id)
+            .cloned()
+            .unwrap_or(Dialog {
+                peer_id: peer.id,
+                folder_id: None,
+                pinned: false,
+                unread_count: 0,
+                read_inbox_max_id: 0,
+                read_outbox_max_id: 0,
+                last_message_id: None,
+                last_message_date: None,
+                mute_until: None,
+                sort_key: 0,
+            });
+        self.main.chat_list.apply_dialogs(vec![dialog], vec![peer]);
+    }
+
+    pub async fn handle_peer_resolved(
+        &mut self,
+        username: &str,
+        peer: Option<Peer>,
+    ) -> Vec<Command> {
+        let normalized = username.trim().trim_start_matches('@');
+        let Some(pending) = self.pending_link_resolution.clone() else {
+            return Vec::new();
+        };
+        if !pending.username.eq_ignore_ascii_case(normalized) {
+            return Vec::new();
+        }
+        self.pending_link_resolution = None;
+        let Some(peer) = peer else {
+            self.deep_link_notice = Some(MessageKey::MainChatNotFound);
+            self.push_toast(MessageKey::MainChatNotFound, None, Instant::now());
+            return Vec::new();
+        };
+        self.ensure_chat_peer(peer.clone());
+        let mut commands = match self.select_chat(peer.id).await {
+            Ok(commands) => commands,
+            Err(key) => {
+                self.deep_link_notice = Some(key);
+                self.push_toast(key, None, Instant::now());
+                return Vec::new();
+            }
+        };
+        if let Some(message_id) = pending.message_id {
+            if !self.main.request_jump_to_message(peer.id, message_id) {
+                commands.push(Command::LoadMessage {
+                    peer_id: peer.id,
+                    message_id,
+                });
+            }
+        }
+        self.deep_link_notice = None;
+        commands
     }
 
     fn activate_mention(&mut self, mention: &str) -> LinkOpenOutcome {
@@ -121,10 +211,18 @@ impl App {
     }
 }
 
+fn valid_username(value: &str) -> bool {
+    (1..=64).contains(&value.len())
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::TempDir;
+    use tgx_core::api::{Event, RequestId};
     use tgx_core::model::{Dialog, FolderId, Peer, PeerKind};
 
     fn app() -> App {
@@ -208,5 +306,72 @@ mod tests {
         assert_eq!(outcome, LinkOpenOutcome::Handled);
         assert!(app.main.header.search_open);
         assert_eq!(app.main.message_search.query, "#rust");
+    }
+
+    #[tokio::test]
+    async fn resolves_unknown_mention_and_opens_target_message() {
+        let mut app = app();
+        app.screen = crate::Screen::Main;
+        let now = Instant::now();
+        assert_eq!(
+            app.activate_link_target(&LinkTarget::Mention("@bob".into()), now),
+            LinkOpenOutcome::ResolveUsername {
+                username: "bob".into()
+            }
+        );
+        assert_eq!(
+            app.pending_link_resolution,
+            Some(PendingLinkResolution {
+                username: "bob".into(),
+                message_id: None,
+            })
+        );
+
+        let peer = Peer {
+            id: PeerId(30),
+            kind: PeerKind::User,
+            username: Some("bob".into()),
+            display_name: "Bob".into(),
+            phone: None,
+            avatar_ref: None,
+        };
+        let commands = app
+            .handle_event(Event::PeerResolved {
+                request_id: RequestId(1),
+                username: "bob".into(),
+                peer: Some(peer),
+            })
+            .await;
+        assert_eq!(app.main.chat_pane.peer_id, Some(PeerId(30)));
+        assert!(app.main.chat_list.dialog(PeerId(30)).is_some());
+        assert!(commands
+            .iter()
+            .any(|command| matches!(command, Command::LoadHistory { peer_id, .. } if *peer_id == PeerId(30))));
+
+        assert_eq!(
+            app.activate_link_target(&LinkTarget::Url("https://t.me/ghost/42".into()), now),
+            LinkOpenOutcome::ResolveUsername {
+                username: "ghost".into()
+            }
+        );
+        let peer = Peer {
+            id: PeerId(31),
+            kind: PeerKind::User,
+            username: Some("ghost".into()),
+            display_name: "Ghost".into(),
+            phone: None,
+            avatar_ref: None,
+        };
+        let commands = app
+            .handle_event(Event::PeerResolved {
+                request_id: RequestId(2),
+                username: "ghost".into(),
+                peer: Some(peer),
+            })
+            .await;
+        assert_eq!(app.main.chat_pane.peer_id, Some(PeerId(31)));
+        assert!(commands
+            .iter()
+            .any(|command| matches!(command, Command::LoadMessage { peer_id, message_id } if *peer_id == PeerId(31) && *message_id == MessageId(42))));
     }
 }

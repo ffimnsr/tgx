@@ -17,6 +17,14 @@ use super::style;
 use super::views_chat::{align_bubble, bubble_footer};
 use super::{Desktop, Message};
 
+pub(super) fn media_bubble_width(bubble: &MessageBubble) -> Option<Length> {
+    bubble
+        .media
+        .as_ref()
+        .filter(|media| media.kind != MediaKind::Sticker)
+        .map(|_| Length::Fixed(style::MAX_BUBBLE_WIDTH))
+}
+
 /// Render a media card inside a message bubble:
 /// - Photos open the Photo Viewer
 /// - Audio / Voice render inline playback controls (play/pause, progress, time)
@@ -32,65 +40,18 @@ pub fn album_row<'a>(
         return space().into();
     };
     let outbound = first.header.outbound;
-    let secondary = style::color(palette.colors.text_secondary);
 
-    let mut grid = column![].spacing(4.0);
-    for chunk in bubbles.chunks(2) {
-        let mut r = row![].spacing(4.0);
+    let mut grid = column![].spacing(4.0).width(Fill);
+    grid = grid.push(album_tile(first, palette, Fill, HERO_MEDIA_HEIGHT));
+    for chunk in bubbles[1..].chunks(2) {
+        let mut r = row![].spacing(4.0).width(Fill);
         for item in chunk {
-            let label = item
-                .media
-                .as_ref()
-                .and_then(|m| m.file_name.as_deref())
-                .unwrap_or("Media");
-            let thumbnail = item
-                .media
-                .as_ref()
-                .and_then(|media| media.thumbnail_path())
-                .and_then(style::cached_image_handle);
-            let visual: Element<'a, Message> = if let Some(handle) = thumbnail {
-                image(handle)
-                    .width(Length::Fixed(140.0))
-                    .height(Length::Fixed(88.0))
-                    .content_fit(ContentFit::Cover)
-                    .border_radius(8.0)
-                    .into()
-            } else {
-                container(
-                    column![
-                        icon(Icon::Photo, 22.0, secondary),
-                        text(style::truncate_line(label, 14))
-                            .size(11)
-                            .color(secondary),
-                    ]
-                    .spacing(4.0)
-                    .align_x(Alignment::Center),
-                )
-                .center_x(Length::Fixed(140.0))
-                .center_y(Length::Fixed(88.0))
-                .style(move |_| {
-                    container::Style::default()
-                        .background(style::color(palette.colors.surface_alt))
-                        .border(iced::Border::default().rounded(8.0))
-                })
-                .into()
-            };
-            let playable = item.media.as_ref().is_some_and(|media| {
-                matches!(
-                    media.kind,
-                    MediaKind::Video | MediaKind::Animation | MediaKind::VideoNote
-                )
-            });
-            let on_press = if playable {
-                Message::PlayMedia(item.message_id)
-            } else {
-                Message::OpenPhotoViewer(item.message_id)
-            };
-            let tile = button(visual)
-                .on_press(on_press)
-                .padding(0)
-                .style(|_, _| button::Style::default());
-            r = r.push(tile);
+            r = r.push(album_tile(
+                item,
+                palette,
+                Length::FillPortion(1),
+                GRID_MEDIA_HEIGHT,
+            ));
         }
         grid = grid.push(r);
     }
@@ -103,7 +64,7 @@ pub fn album_row<'a>(
         })
         .unwrap_or_default();
 
-    let mut inner = column![].spacing(6.0);
+    let mut inner = column![].spacing(6.0).width(Fill);
     if !outbound && show_sender {
         inner = inner.push(
             text(first.header.sender_name.as_str())
@@ -125,6 +86,7 @@ pub fn album_row<'a>(
     align_bubble(
         container(inner)
             .padding(Padding::from([8.0, 10.0]))
+            .width(Length::Fixed(style::MAX_BUBBLE_WIDTH))
             .max_width(style::MAX_BUBBLE_WIDTH)
             .style(move |_| style::bubble(&palette, outbound))
             .into(),
@@ -134,26 +96,134 @@ pub fn album_row<'a>(
     )
 }
 
-fn media_preview<'a>(
-    media: &MediaViewState,
-    width: f32,
+const HERO_MEDIA_HEIGHT: f32 = 240.0;
+const GRID_MEDIA_HEIGHT: f32 = 120.0;
+
+fn album_tile<'a>(
+    item: &'a MessageBubble,
+    palette: ThemePalette,
+    width: Length,
     height: f32,
-    on_press: Message,
-) -> Option<Element<'a, Message>> {
-    let handle = style::cached_image_handle(media.thumbnail_path()?)?;
-    Some(
-        button(
-            image(handle)
-                .width(Length::Fixed(width))
-                .height(Length::Fixed(height))
-                .content_fit(ContentFit::Cover)
-                .border_radius(8.0),
-        )
+) -> Element<'a, Message> {
+    let playable = item
+        .media
+        .as_ref()
+        .is_some_and(|media| is_video_kind(media.kind));
+    let thumbnail = item
+        .media
+        .as_ref()
+        .and_then(|media| media.thumbnail_path())
+        .and_then(style::cached_image_handle);
+    let visual: Element<'a, Message> = if let Some(handle) = thumbnail {
+        image(handle)
+            .width(Fill)
+            .height(Length::Fixed(height))
+            .content_fit(ContentFit::Cover)
+            .border_radius(8.0)
+            .into()
+    } else {
+        media_skeleton(height, palette)
+    };
+    let visual = if playable {
+        with_video_overlay(visual, height)
+    } else {
+        visual
+    };
+    let on_press = if playable {
+        Message::PlayMedia(item.message_id)
+    } else {
+        Message::OpenPhotoViewer(item.message_id)
+    };
+    button(visual)
         .on_press(on_press)
         .padding(0)
+        .width(width)
         .style(|_, _| button::Style::default())
-        .into(),
+        .into()
+}
+
+fn media_preview<'a>(
+    media: &MediaViewState,
+    width: Length,
+    height: f32,
+    palette: ThemePalette,
+    on_press: Message,
+) -> Option<Element<'a, Message>> {
+    let thumbnail = media.thumbnail_path().and_then(style::cached_image_handle);
+    let visual: Element<'a, Message> = if let Some(handle) = thumbnail {
+        image(handle)
+            .width(width)
+            .height(Length::Fixed(height))
+            .content_fit(ContentFit::Cover)
+            .border_radius(8.0)
+            .into()
+    } else if matches!(media.kind, MediaKind::Audio | MediaKind::Voice) {
+        return None;
+    } else {
+        media_skeleton(height, palette)
+    };
+    let preview = if is_video_kind(media.kind) {
+        with_video_overlay(visual, height)
+    } else {
+        visual
+    };
+    Some(
+        button(preview)
+            .on_press(on_press)
+            .padding(0)
+            .width(Fill)
+            .style(|_, _| button::Style::default())
+            .into(),
     )
+}
+
+fn media_skeleton<'a>(height: f32, palette: ThemePalette) -> Element<'a, Message> {
+    let fill = if style::is_dark(&palette) {
+        Color::from_rgb(0.22, 0.26, 0.31)
+    } else {
+        Color::from_rgb(0.82, 0.84, 0.86)
+    };
+    container(space())
+        .width(Fill)
+        .height(Length::Fixed(height))
+        .style(move |_| {
+            container::Style::default()
+                .background(fill)
+                .border(iced::Border::default().rounded(8.0))
+        })
+        .into()
+}
+
+fn is_video_kind(kind: MediaKind) -> bool {
+    matches!(
+        kind,
+        MediaKind::Video | MediaKind::Animation | MediaKind::VideoNote
+    )
+}
+
+fn with_video_overlay<'a>(visual: Element<'a, Message>, height: f32) -> Element<'a, Message> {
+    let play = container(
+        text("▶")
+            .size(18)
+            .font(style::font_bold())
+            .color(Color::WHITE),
+    )
+    .center_x(Length::Fixed(46.0))
+    .center_y(Length::Fixed(46.0))
+    .style(|_| {
+        container::Style::default()
+            .background(Color::from_rgba(0.0, 0.0, 0.0, 0.45))
+            .border(iced::Border::default().rounded(23.0))
+    });
+    stack![
+        visual,
+        container(play)
+            .width(Fill)
+            .height(Length::Fixed(height))
+            .center_x(Fill)
+            .center_y(Fill)
+    ]
+    .into()
 }
 
 pub fn bubble_media_card<'a>(
@@ -280,8 +350,14 @@ pub fn bubble_media_card<'a>(
             );
         }
 
-        let mut card = column![].spacing(6.0);
-        if let Some(preview) = media_preview(media, 220.0, 140.0, Message::PlayMedia(message_id)) {
+        let mut card = column![].spacing(6.0).width(Fill);
+        if let Some(preview) = media_preview(
+            media,
+            Fill,
+            HERO_MEDIA_HEIGHT,
+            palette,
+            Message::PlayMedia(message_id),
+        ) {
             card = card.push(preview);
         }
         return card
@@ -324,8 +400,9 @@ pub fn bubble_media_card<'a>(
         sub.push_str(&format!(" · {}", app.label(media.status_key())));
     }
 
-    let mut card = column![].spacing(6.0);
-    if let Some(preview) = media_preview(media, 220.0, 140.0, on_click.clone()) {
+    let mut card = column![].spacing(6.0).width(Fill);
+    if let Some(preview) = media_preview(media, Fill, HERO_MEDIA_HEIGHT, palette, on_click.clone())
+    {
         card = card.push(preview);
     }
     card.push(

@@ -195,6 +195,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             | Command::LoadAvailableReactions
             | Command::LoadContacts
             | Command::SearchContacts { .. }
+            | Command::ResolveUsername { .. }
             | Command::AddContact { .. }
             | Command::DeleteContact { .. }
             | Command::LoadBlockedPeers

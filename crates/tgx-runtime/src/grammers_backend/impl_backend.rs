@@ -761,6 +761,13 @@ impl RuntimeBackend for GrammersBackend {
         self.search_contacts_impl(query)
     }
 
+    fn resolve_username(
+        &self,
+        username: String,
+    ) -> BoxFuture<Result<Option<tgx_core::model::Peer>, ApiError>> {
+        self.resolve_username_impl(username)
+    }
+
     fn add_contact(
         &self,
         peer_id: Option<PeerId>,
