@@ -18,6 +18,7 @@ use tgx_desktop::message_list::{
     VirtualList, DEFAULT_MESSAGE_ESTIMATE,
 };
 
+use super::chat_cache::ChatScrollMemory;
 use super::{Desktop, Message, MESSAGE_OVERSCAN};
 
 const SCROLL_THUMB_DEBOUNCE: Duration = Duration::from_millis(120);
@@ -39,7 +40,8 @@ impl Desktop {
         {
             return Task::none();
         }
-        if !self.message_scroll.update_measured_height(index, height) {
+        let changed = self.message_scroll.update_measured_height(index, height);
+        if !changed {
             return Task::none();
         }
         let at_bottom = self.message_scroll.is_at_bottom();
@@ -143,6 +145,11 @@ impl Desktop {
         let message_count = app.main.chat_pane.messages.len();
         let chat_changed = self.last_chat != chat;
         let render_changed = self.last_render_revision != render_revision;
+        let pending_scroll = if chat_changed {
+            None
+        } else {
+            chat.and_then(|peer_id| self.history_cache.pending_scroll(peer_id))
+        };
 
         // Fast path: patch media states and peer avatars/names in place without
         // rebuilding `message_items` or discarding measured row heights.
@@ -169,19 +176,44 @@ impl Desktop {
             .peer(chat.unwrap_or(PeerId(0)))
             .is_some_and(|peer| matches!(peer.kind, PeerKind::Group | PeerKind::Supergroup));
         if chat_changed {
+            if let Some(previous_chat) = self.last_chat {
+                if let Some(memory) = self.capture_chat_scroll_memory() {
+                    self.history_cache.remember_scroll(previous_chat, memory);
+                }
+            }
+            if let Some(peer_id) = chat {
+                self.history_cache.mark_scroll_pending(peer_id);
+            }
+            let pending_scroll =
+                chat.and_then(|peer_id| self.history_cache.pending_scroll(peer_id));
             let items = app.main.message_items();
             let heights: Vec<f32> = items
                 .iter()
                 .map(|item| estimated_item_height(item, show_sender))
                 .collect();
-            self.last_chat = chat;
-            self.message_scroll = VirtualList::with_heights(
+            let mut scroll = VirtualList::with_heights(
                 heights,
                 DEFAULT_MESSAGE_ESTIMATE,
                 viewport,
                 MESSAGE_OVERSCAN,
             );
-            self.message_scroll.scroll_to_bottom();
+            let mut restore_applied = true;
+            let mut restore_pending = false;
+            if let Some(memory) = pending_scroll {
+                restore_applied = apply_scroll_memory(&mut scroll, &items, memory);
+                if restore_applied {
+                    if let Some(peer_id) = chat {
+                        self.history_cache.finish_scroll_restore(peer_id);
+                    }
+                } else {
+                    restore_pending = true;
+                }
+            }
+            if restore_applied && pending_scroll.is_none() {
+                scroll.scroll_to_bottom();
+            }
+            self.last_chat = chat;
+            self.message_scroll = scroll;
             self.last_first_message = first_message_id(&items);
             self.message_index = build_message_index(&items);
             self.message_items = items;
@@ -189,11 +221,18 @@ impl Desktop {
             self.last_render_revision = render_revision;
             self.last_non_append_revision = non_append_revision;
             self.last_peers_revision = peers_revision;
+            let at_bottom = !restore_pending
+                && !app.main.chat_pane.has_more_newer
+                && self.message_scroll.is_at_bottom();
+            if let Some(app) = self.app.as_mut() {
+                app.main.chat_pane.at_bottom = at_bottom;
+            }
             self.apply_message_jump();
             return;
         }
         let old_item_count = self.message_items.len();
-        if render_changed
+        if pending_scroll.is_none()
+            && render_changed
             && self.last_non_append_revision == non_append_revision
             && self.cached_message_count < message_count
             && append_items(
@@ -203,6 +242,7 @@ impl Desktop {
                 self.cached_message_count,
             )
         {
+            let was_at_bottom = self.message_scroll.is_at_bottom();
             if old_item_count > 0 {
                 let index = old_item_count - 1;
                 let height = estimated_item_height(&self.message_items[index], show_sender);
@@ -237,7 +277,7 @@ impl Desktop {
             if !peer_updates.is_empty() {
                 patch_peer_updates(&mut self.message_items, &peer_updates, &app.main.chat_list);
             }
-            if app.main.chat_pane.at_bottom {
+            if was_at_bottom {
                 self.message_scroll.scroll_to_bottom();
             }
             self.cached_message_count = message_count;
@@ -245,6 +285,11 @@ impl Desktop {
             self.last_non_append_revision = non_append_revision;
             self.last_peers_revision = peers_revision;
             self.last_first_message = first_message_id(&self.message_items);
+            let at_bottom =
+                !app.main.chat_pane.has_more_newer && self.message_scroll.is_at_bottom();
+            if let Some(app) = self.app.as_mut() {
+                app.main.chat_pane.at_bottom = at_bottom;
+            }
             self.trim_message_window_if_needed();
             self.apply_message_jump();
             return;
@@ -258,6 +303,9 @@ impl Desktop {
         let old_count = self.message_scroll.item_count();
         let old_anchor = self.message_scroll.anchor();
         let old_offset = self.message_scroll.scroll_offset();
+        let old_at_bottom = self.message_scroll.is_at_bottom();
+        let (old_anchor_id, old_anchor_offset) =
+            scroll_anchor_row(&self.message_scroll, &self.message_items);
         let prepended = if count > old_count {
             self.last_first_message.and_then(|id| {
                 items
@@ -320,10 +368,30 @@ impl Desktop {
             viewport,
             MESSAGE_OVERSCAN,
         );
-        if let Some(shift) = prepended {
-            let anchor_index = (old_anchor.index + shift).min(count);
-            scroll.set_scroll_offset(scroll.offset_for(anchor_index) + old_anchor.offset);
-        } else if count > old_count && app.main.chat_pane.at_bottom {
+        let mut restore_pending = false;
+        if let Some(memory) = pending_scroll {
+            if apply_scroll_memory(&mut scroll, &items, memory) {
+                if let Some(peer_id) = chat {
+                    self.history_cache.finish_scroll_restore(peer_id);
+                }
+            } else {
+                restore_pending = true;
+                scroll.set_scroll_offset(old_offset);
+            }
+        } else if let Some(shift) = prepended {
+            let anchored = old_anchor_id.and_then(|id| {
+                items
+                    .iter()
+                    .position(|item| item.message_ids().contains(&id))
+                    .map(|index| scroll.offset_for(index) + old_anchor_offset)
+            });
+            if let Some(offset) = anchored {
+                scroll.set_scroll_offset(offset);
+            } else {
+                let anchor_index = (old_anchor.index + shift).min(count);
+                scroll.set_scroll_offset(scroll.offset_for(anchor_index) + old_anchor.offset);
+            }
+        } else if count > old_count && old_at_bottom {
             scroll.scroll_to_bottom();
         } else {
             scroll.set_scroll_offset(old_offset);
@@ -336,8 +404,38 @@ impl Desktop {
         self.last_render_revision = render_revision;
         self.last_non_append_revision = non_append_revision;
         self.last_peers_revision = peers_revision;
+        let at_bottom = !restore_pending
+            && !app.main.chat_pane.has_more_newer
+            && self.message_scroll.is_at_bottom();
+        if let Some(app) = self.app.as_mut() {
+            app.main.chat_pane.at_bottom = at_bottom;
+        }
         self.trim_message_window_if_needed();
         self.apply_message_jump();
+    }
+
+    fn capture_chat_scroll_memory(&self) -> Option<ChatScrollMemory> {
+        if self.message_items.is_empty() {
+            return None;
+        }
+        let at_bottom = self.message_scroll.is_at_bottom();
+        let absolute_offset = self.message_scroll.scroll_offset();
+        if at_bottom {
+            return Some(ChatScrollMemory {
+                anchor_message_id: None,
+                anchor_offset: 0.0,
+                absolute_offset,
+                at_bottom: true,
+            });
+        }
+        let (anchor_message_id, anchor_offset) =
+            scroll_anchor_row(&self.message_scroll, &self.message_items);
+        Some(ChatScrollMemory {
+            anchor_message_id,
+            anchor_offset,
+            absolute_offset,
+            at_bottom: false,
+        })
     }
 
     /// Prune far-away items outside the `6x` viewport sliding window (when total
@@ -423,6 +521,17 @@ impl Desktop {
         if (target - self.applied_scroll_offset).abs() <= 0.5 {
             return Task::none();
         }
+        self.emit_message_scroll_to(target)
+    }
+
+    /// Re-send the current scroll offset after an overlay replaces and then
+    /// remounts the chat scrollable subtree, whose fresh widget state starts at 0.
+    pub(crate) fn force_message_scroll_restore(&mut self) -> Task<Message> {
+        let target = self.message_scroll.scroll_offset();
+        self.emit_message_scroll_to(target)
+    }
+
+    fn emit_message_scroll_to(&mut self, target: f32) -> Task<Message> {
         self.applied_scroll_offset = target;
         scroll_to::<Message>(
             tgx_desktop::widgets::virtual_list::id(),
@@ -461,6 +570,42 @@ fn index_items_from(
             }
         }
     }
+}
+
+fn scroll_anchor_row(scroll: &VirtualList, items: &[MessageListItem]) -> (Option<MessageId>, f32) {
+    let anchor = scroll.anchor();
+    let mut index = anchor.index;
+    let mut offset = anchor.offset;
+    while index < items.len() && item_primary_id(&items[index]).is_none() {
+        offset -= scroll.height_for(index);
+        index += 1;
+    }
+    (items.get(index).and_then(item_primary_id), offset)
+}
+
+fn apply_scroll_memory(
+    scroll: &mut VirtualList,
+    items: &[MessageListItem],
+    memory: ChatScrollMemory,
+) -> bool {
+    if memory.at_bottom {
+        scroll.scroll_to_bottom();
+        return true;
+    }
+    if items.is_empty() {
+        return false;
+    }
+    if let Some(message_id) = memory.anchor_message_id {
+        if let Some(index) = items
+            .iter()
+            .position(|item| item.message_ids().contains(&message_id))
+        {
+            scroll.set_scroll_offset(scroll.offset_for(index) + memory.anchor_offset);
+            return true;
+        }
+    }
+    scroll.set_scroll_offset(memory.absolute_offset);
+    true
 }
 
 fn item_primary_id(item: &MessageListItem) -> Option<MessageId> {
@@ -589,17 +734,13 @@ mod tests {
 
     use crate::desktop::{DesktopPaths, InfoTab, INITIAL_WINDOW_HEIGHT};
 
-    fn desktop_with_messages(peer_id: PeerId, count: usize) -> Desktop {
-        let dir = tempfile::TempDir::new().unwrap();
-        let mut app = App::new_booting(dir.path().join("missing-config.toml"));
-        app.screen = Screen::Main;
-        app.main.chat_pane.select(peer_id);
-        for id in 1..=count {
+    fn push_peer_messages(app: &mut App, peer_id: PeerId, ids: std::ops::RangeInclusive<i32>) {
+        for id in ids {
             app.main.chat_pane.upsert_message(CoreMessage {
-                id: MessageId(id as i32),
+                id: MessageId(id),
                 peer_id,
                 sender_id: Some(PeerId(500)),
-                date: 1_700_000_000 + id as i64,
+                date: 1_700_000_000 + i64::from(id),
                 edit_date: None,
                 text: format!("message {id}"),
                 entities: Vec::new(),
@@ -614,6 +755,14 @@ mod tests {
                 local_id: None,
             });
         }
+    }
+
+    fn desktop_with_messages(peer_id: PeerId, count: usize) -> Desktop {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut app = App::new_booting(dir.path().join("missing-config.toml"));
+        app.screen = Screen::Main;
+        app.main.chat_pane.select(peer_id);
+        push_peer_messages(&mut app, peer_id, 1..=count as i32);
         Desktop {
             app: Some(app),
             paths: DesktopPaths {
@@ -721,6 +870,69 @@ mod tests {
             first_bubble.header.avatar_path.as_deref(),
             Some("avatars/500.jpg")
         );
+    }
+
+    #[test]
+    fn switching_chat_restores_remembered_scroll_anchor_across_new_updates() {
+        let peer_a = PeerId(77);
+        let peer_b = PeerId(78);
+        let mut desktop = desktop_with_messages(peer_a, 60);
+        desktop.sync_message_scroll();
+        desktop.message_scroll.set_scroll_offset(420.0);
+        let before = desktop.message_scroll.anchor();
+        let before_id = item_primary_id(&desktop.message_items[before.index]).expect("anchor row");
+
+        desktop.app.as_mut().unwrap().main.chat_pane.select(peer_b);
+        push_peer_messages(desktop.app.as_mut().unwrap(), peer_b, 1..=30);
+        desktop.sync_message_scroll();
+        assert!(desktop.message_scroll.is_at_bottom());
+
+        // Returning to A with newer messages appended keeps the old reading anchor.
+        desktop.app.as_mut().unwrap().main.chat_pane.select(peer_a);
+        push_peer_messages(desktop.app.as_mut().unwrap(), peer_a, 1..=65);
+        desktop.sync_message_scroll();
+        let after = desktop.message_scroll.anchor();
+        assert_eq!(
+            item_primary_id(&desktop.message_items[after.index]),
+            Some(before_id)
+        );
+        assert!((after.offset - before.offset).abs() < 0.01);
+        assert!(!desktop.app().unwrap().main.chat_pane.at_bottom);
+
+        // Prepending an older day must not shift the remembered anchor.
+        for (id, date) in [(-2, 1_699_000_000_i64), (-1, 1_699_000_001)] {
+            desktop
+                .app
+                .as_mut()
+                .unwrap()
+                .main
+                .chat_pane
+                .upsert_message(CoreMessage {
+                    id: MessageId(id),
+                    peer_id: peer_a,
+                    sender_id: Some(PeerId(500)),
+                    date,
+                    edit_date: None,
+                    text: format!("older {id}"),
+                    entities: Vec::new(),
+                    media: None,
+                    reply_to_message_id: None,
+                    grouped_id: None,
+                    forward_from: None,
+                    outbound: false,
+                    service: None,
+                    reactions: Vec::new(),
+                    send_state: tgx_core::model::SendState::Sent,
+                    local_id: None,
+                });
+        }
+        desktop.sync_message_scroll();
+        let after_prepend = desktop.message_scroll.anchor();
+        assert_eq!(
+            item_primary_id(&desktop.message_items[after_prepend.index]),
+            Some(before_id)
+        );
+        assert!((after_prepend.offset - before.offset).abs() < 0.01);
     }
 
     #[test]

@@ -568,6 +568,7 @@ impl Desktop {
             }
             Message::ViewerClose => {
                 app.viewer_close();
+                return self.force_message_scroll_restore();
             }
             Message::OpenSettingsHome => {
                 app.main.close_menu();
@@ -901,11 +902,13 @@ impl Desktop {
                 if self.player.snapshot().has_video {
                     self.player.pause();
                 }
+                return self.force_message_scroll_restore();
             }
             Message::PlayerStop => {
                 self.media_viewer_open = false;
                 self.video_frame_handle = None;
                 self.player.stop();
+                return self.force_message_scroll_restore();
             }
             Message::EscapePressed => {
                 if app.pending_external_link.is_some() {
@@ -933,8 +936,10 @@ impl Desktop {
                     if self.player.snapshot().has_video {
                         self.player.pause();
                     }
+                    return self.force_message_scroll_restore();
                 } else if app.viewer().is_some() {
                     app.viewer_close();
+                    return self.force_message_scroll_restore();
                 } else if app.logout.visible {
                     app.cancel_logout();
                 } else if app.is_confirming_clear_cache() {

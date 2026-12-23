@@ -4,11 +4,11 @@
 //! on the very same frame (matching `tdesktop`), without delaying startup or
 //! blocking the iced UI thread on SQLite.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use iced::Task;
 
-use tgx_core::model::{Message as CoreMessage, PeerId};
+use tgx_core::model::{Message as CoreMessage, MessageId, PeerId};
 use tgx_desktop::main_shell::message_from_record;
 use tgx_desktop::App;
 
@@ -19,11 +19,26 @@ const PREWARM_MESSAGES_PER_CHAT: usize = 40;
 const MAX_CACHED_CHATS: usize = 64;
 const MAX_CACHED_MESSAGES_PER_CHAT: usize = 120;
 
+/// Remembered message-list viewport for a chat room. `anchor_message_id` and
+/// `anchor_offset` keep the same row at the same viewport offset even after
+/// newer messages arrive; `absolute_offset` is a fallback when the anchor row
+/// was trimmed or deleted.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ChatScrollMemory {
+    pub(crate) anchor_message_id: Option<MessageId>,
+    pub(crate) anchor_offset: f32,
+    pub(crate) absolute_offset: f32,
+    pub(crate) at_bottom: bool,
+}
+
 /// Bounded LRU cache of recent per-chat message windows for zero-frame chat switching.
 #[derive(Default)]
 pub(crate) struct DesktopHistoryCache {
     entries: HashMap<PeerId, Vec<CoreMessage>>,
     order: VecDeque<PeerId>,
+    scroll_memories: HashMap<PeerId, ChatScrollMemory>,
+    scroll_order: VecDeque<PeerId>,
+    pending_scroll: HashSet<PeerId>,
 }
 
 impl DesktopHistoryCache {
@@ -50,6 +65,7 @@ impl DesktopHistoryCache {
         while self.order.len() > MAX_CACHED_CHATS {
             if let Some(evicted) = self.order.pop_front() {
                 self.entries.remove(&evicted);
+                self.forget_scroll(evicted);
             }
         }
     }
@@ -63,6 +79,52 @@ impl DesktopHistoryCache {
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
         self.order.clear();
+        self.scroll_memories.clear();
+        self.scroll_order.clear();
+        self.pending_scroll.clear();
+    }
+
+    pub(crate) fn remember_scroll(&mut self, peer_id: PeerId, memory: ChatScrollMemory) {
+        self.scroll_memories.insert(peer_id, memory);
+        self.pending_scroll.remove(&peer_id);
+        self.touch_scroll(peer_id);
+        while self.scroll_order.len() > MAX_CACHED_CHATS {
+            if let Some(evicted) = self.scroll_order.pop_front() {
+                self.scroll_memories.remove(&evicted);
+                self.pending_scroll.remove(&evicted);
+            }
+        }
+    }
+
+    pub(crate) fn mark_scroll_pending(&mut self, peer_id: PeerId) {
+        if self.scroll_memories.contains_key(&peer_id) {
+            self.pending_scroll.insert(peer_id);
+        }
+    }
+
+    pub(crate) fn pending_scroll(&self, peer_id: PeerId) -> Option<ChatScrollMemory> {
+        if self.pending_scroll.contains(&peer_id) {
+            self.scroll_memories.get(&peer_id).copied()
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn finish_scroll_restore(&mut self, peer_id: PeerId) {
+        self.pending_scroll.remove(&peer_id);
+    }
+
+    fn forget_scroll(&mut self, peer_id: PeerId) {
+        self.scroll_memories.remove(&peer_id);
+        self.pending_scroll.remove(&peer_id);
+        self.scroll_order.retain(|id| *id != peer_id);
+    }
+
+    fn touch_scroll(&mut self, peer_id: PeerId) {
+        if let Some(pos) = self.scroll_order.iter().position(|id| *id == peer_id) {
+            self.scroll_order.remove(pos);
+        }
+        self.scroll_order.push_back(peer_id);
     }
 
     fn touch(&mut self, peer_id: PeerId) {

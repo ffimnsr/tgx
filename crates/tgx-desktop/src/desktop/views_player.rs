@@ -115,8 +115,8 @@ pub fn album_row<'a>(
     }
     inner = inner.push(
         container(bubble_footer(first, app, palette))
-            .width(Length::Shrink)
-            .align_right(Length::Shrink),
+            .width(Fill)
+            .align_x(Alignment::End),
     );
 
     align_bubble(
@@ -354,7 +354,8 @@ pub fn bubble_media_card<'a>(
                 .font(style::font_medium()),
             text(sub).size(11).color(secondary),
         ]
-        .spacing(2.0);
+        .spacing(2.0)
+        .width(Fill);
 
         if active {
             let frac = if snap.duration_secs > 0.0 {
@@ -373,7 +374,8 @@ pub fn bubble_media_card<'a>(
 
         let mut controls = row![circle_btn, info_col]
             .spacing(10.0)
-            .align_y(Alignment::Center);
+            .align_y(Alignment::Center)
+            .width(Fill);
 
         if viewer_visible {
             controls = controls.push(
@@ -448,17 +450,19 @@ pub fn bubble_media_card<'a>(
     }
     card.push(
         row![
-            circle_btn,
             column![
                 text(style::truncate_line(&title, 28))
                     .size(13)
                     .font(style::font_medium()),
                 text(sub).size(11).color(secondary),
             ]
-            .spacing(2.0),
+            .spacing(2.0)
+            .width(Fill),
+            circle_btn,
         ]
         .spacing(10.0)
         .align_y(Alignment::Center)
+        .width(Fill)
         .padding(Padding::from([4.0, 0.0])),
     )
     .into()

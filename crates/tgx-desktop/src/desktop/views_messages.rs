@@ -1,8 +1,13 @@
 //! Chat message row rendering: service/date separators, aligned bubbles,
 //! reply quotes, media cards, inline keyboards, and compact footers.
 
+use iced::advanced::layout;
+use iced::advanced::widget::{tree, Operation, Tree, Widget};
+use iced::advanced::{mouse, renderer, Clipboard, Layout, Shell};
 use iced::widget::{button, column, container, image, mouse_area, row, space, text, Column, Row};
-use iced::{Alignment, Color, Element, Fill, Length, Padding};
+use iced::{
+    Alignment, Color, Element, Event, Fill, Length, Padding, Point, Rectangle, Size, Theme,
+};
 
 use tgx_core::model::{MediaKind, SendState};
 use tgx_desktop::i18n::MessageKey;
@@ -19,6 +24,269 @@ use super::views_rich_text::rich_message_body;
 use super::views_tools;
 use super::Desktop;
 use super::Message;
+
+/// Stacks bubble content, a right-aligned footer block, and optional trailing
+/// widgets (reactions, translations, inline keyboards) while keeping the
+/// bubble width equal to the widest section instead of the full pane width.
+struct MessageTail<'a, Message> {
+    content: Element<'a, Message>,
+    footer: Element<'a, Message>,
+    trailing: Element<'a, Message>,
+    spacing: f32,
+}
+
+impl<'a, Message: 'a> MessageTail<'a, Message> {
+    fn new(
+        content: impl Into<Element<'a, Message>>,
+        footer: impl Into<Element<'a, Message>>,
+        trailing: impl Into<Element<'a, Message>>,
+        spacing: f32,
+    ) -> Self {
+        Self {
+            content: content.into(),
+            footer: footer.into(),
+            trailing: trailing.into(),
+            spacing,
+        }
+    }
+}
+
+impl<'a, Message: 'a> From<MessageTail<'a, Message>> for Element<'a, Message> {
+    fn from(tail: MessageTail<'a, Message>) -> Self {
+        Element::new(tail)
+    }
+}
+
+fn children_layouts<'b>(layout: Layout<'b>) -> [Layout<'b>; 3] {
+    let mut children = layout.children();
+    [
+        children.next().expect("content layout"),
+        children.next().expect("footer layout"),
+        children.next().expect("trailing layout"),
+    ]
+}
+
+impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for MessageTail<'a, Message> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::stateless()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::None
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![
+            Tree::new(&self.content),
+            Tree::new(&self.footer),
+            Tree::new(&self.trailing),
+        ]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(&[&self.content, &self.footer, &self.trailing]);
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Shrink, Length::Shrink)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let content = self
+            .content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits);
+        let footer = self
+            .footer
+            .as_widget_mut()
+            .layout(&mut tree.children[1], renderer, limits);
+        let trailing =
+            self.trailing
+                .as_widget_mut()
+                .layout(&mut tree.children[2], renderer, limits);
+
+        let content_size = content.size();
+        let footer_size = footer.size();
+        let trailing_size = trailing.size();
+        let width = content_size
+            .width
+            .max(footer_size.width)
+            .max(trailing_size.width)
+            .min(limits.max().width);
+
+        let content_gap = if content_size.height > 0.0 && footer_size.height > 0.0 {
+            self.spacing
+        } else {
+            0.0
+        };
+        let footer_gap = if footer_size.height > 0.0 && trailing_size.height > 0.0 {
+            self.spacing
+        } else {
+            0.0
+        };
+        let footer_y = content_size.height + content_gap;
+        let trailing_y = footer_y + footer_size.height + footer_gap;
+        let height = trailing_y + trailing_size.height;
+
+        let footer_x = (width - footer_size.width).max(0.0);
+        layout::Node::with_children(
+            Size::new(width, height),
+            vec![
+                content,
+                footer.move_to(Point::new(footer_x, footer_y)),
+                trailing.move_to(Point::new(0.0, trailing_y)),
+            ],
+        )
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        operation.container(None, layout.bounds());
+        operation.traverse(&mut |operation| {
+            let layouts = children_layouts(layout);
+            self.content.as_widget_mut().operate(
+                &mut tree.children[0],
+                layouts[0],
+                renderer,
+                operation,
+            );
+            self.footer.as_widget_mut().operate(
+                &mut tree.children[1],
+                layouts[1],
+                renderer,
+                operation,
+            );
+            self.trailing.as_widget_mut().operate(
+                &mut tree.children[2],
+                layouts[2],
+                renderer,
+                operation,
+            );
+        });
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let layouts = children_layouts(layout);
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layouts[0],
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+        self.footer.as_widget_mut().update(
+            &mut tree.children[1],
+            event,
+            layouts[1],
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+        self.trailing.as_widget_mut().update(
+            &mut tree.children[2],
+            event,
+            layouts[2],
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        let layouts = children_layouts(layout);
+        self.content
+            .as_widget()
+            .mouse_interaction(&tree.children[0], layouts[0], cursor, viewport, renderer)
+            .max(self.footer.as_widget().mouse_interaction(
+                &tree.children[1],
+                layouts[1],
+                cursor,
+                viewport,
+                renderer,
+            ))
+            .max(self.trailing.as_widget().mouse_interaction(
+                &tree.children[2],
+                layouts[2],
+                cursor,
+                viewport,
+                renderer,
+            ))
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        renderer_style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let layouts = children_layouts(layout);
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            renderer_style,
+            layouts[0],
+            cursor,
+            viewport,
+        );
+        self.footer.as_widget().draw(
+            &tree.children[1],
+            renderer,
+            theme,
+            renderer_style,
+            layouts[1],
+            cursor,
+            viewport,
+        );
+        self.trailing.as_widget().draw(
+            &tree.children[2],
+            renderer,
+            theme,
+            renderer_style,
+            layouts[2],
+            cursor,
+            viewport,
+        );
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MessageRowKey {
@@ -101,10 +369,10 @@ fn bubble_row<'a>(
     let accent = style::color(palette.colors.accent);
     let secondary = style::color(palette.colors.text_secondary);
 
-    let mut col = Column::new().spacing(4.0);
+    let mut content = Column::new().spacing(4.0);
 
     if !outbound && show_sender {
-        col = col.push(
+        content = content.push(
             text(bubble.header.sender_name.as_str())
                 .size(13)
                 .font(style::font_semibold())
@@ -113,7 +381,7 @@ fn bubble_row<'a>(
     }
 
     if let Some(forward) = &bubble.forward {
-        col = col.push(
+        content = content.push(
             text(format!("Forwarded from {}", forward.from))
                 .size(12)
                 .font(style::font_medium())
@@ -157,7 +425,7 @@ fn bubble_row<'a>(
         )
         .on_press(Message::JumpTo(reply.message_id))
         .interaction(iced::mouse::Interaction::Pointer);
-        col = col.push(quote);
+        content = content.push(quote);
     }
 
     let is_sticker = bubble
@@ -170,7 +438,7 @@ fn bubble_row<'a>(
             if let Some(handle) = media.thumbnail_path().and_then(|path| {
                 style::cached_image_handle_sized(path, super::image_cache::STICKER_MAX_DIM)
             }) {
-                col = col.push(
+                content = content.push(
                     container(
                         image(handle)
                             .width(Length::Fixed(190.0))
@@ -182,7 +450,7 @@ fn bubble_row<'a>(
                 sticker_image_rendered = true;
             }
         } else {
-            col = col.push(bubble_media_card(
+            content = content.push(bubble_media_card(
                 state,
                 bubble.message_id,
                 media,
@@ -199,87 +467,67 @@ fn bubble_row<'a>(
     let is_plain = bubble.rich_text.is_plain();
     let body_empty = body.is_empty();
     let spoiler_revealed = app.main.revealed_spoilers.contains(&bubble.message_id);
-    let inline_compact = !body.is_empty()
-        && is_plain
-        && body.chars().count() <= 40
-        && !body.contains('\n')
-        && bubble.media.is_none()
-        && bubble.send_error.is_none()
-        && compact_row_fits(
-            body.as_ref(),
-            inline_footer_width(bubble),
-            palette.font_body as f32,
-        );
 
-    if inline_compact {
-        col = col.push(
-            row![
-                text(body).size(palette.font_body as f32),
-                bubble_footer(bubble, app, palette),
-            ]
-            .spacing(10.0)
-            .align_y(Alignment::End),
+    if !body.is_empty() && !(is_sticker && sticker_image_rendered) {
+        if is_sticker {
+            content =
+                content.push(container(text(body).size(64.0)).padding(Padding::from([4.0, 10.0])));
+        } else if is_plain {
+            content = content.push(text(body).size(palette.font_body as f32));
+        } else {
+            content = content.push(rich_message_body(
+                bubble.message_id,
+                &bubble.rich_text,
+                spoiler_revealed,
+                palette,
+            ));
+        }
+    }
+    if is_sticker && !sticker_image_rendered && body_empty {
+        content = content.push(text("Sticker").size(13).color(secondary));
+    }
+    if let Some(error) = &bubble.send_error {
+        content = content.push(
+            text(error.clone())
+                .size(11)
+                .color(style::color(palette.colors.status_error)),
         );
-    } else {
-        if !body.is_empty() && !(is_sticker && sticker_image_rendered) {
-            if is_sticker {
-                col =
-                    col.push(container(text(body).size(64.0)).padding(Padding::from([4.0, 10.0])));
-            } else if is_plain {
-                col = col.push(text(body).size(palette.font_body as f32));
-            } else {
-                col = col.push(rich_message_body(
-                    bubble.message_id,
-                    &bubble.rich_text,
-                    spoiler_revealed,
-                    palette,
-                ));
-            }
-        }
-        if is_sticker && !sticker_image_rendered && body_empty {
-            col = col.push(text("Sticker").size(13).color(secondary));
-        }
-        if let Some(error) = &bubble.send_error {
-            col = col.push(
-                text(error.clone())
-                    .size(11)
-                    .color(style::color(palette.colors.status_error)),
-            );
-        }
-        col = col.push(bubble_footer(bubble, app, palette));
     }
 
-    col = col.push(views_community::reaction_bar(
+    let mut trailing = Column::new().spacing(4.0);
+    trailing = trailing.push(views_community::reaction_bar(
         bubble.message_id,
         &bubble.reactions,
         app,
         palette,
     ));
-
     if let Some(entry) = app
         .main
         .tools
         .translation(bubble.peer_id, bubble.message_id)
     {
-        col = col.push(views_tools::translation_view(
+        trailing = trailing.push(views_tools::translation_view(
             bubble.message_id,
             entry,
             palette,
         ));
     }
-
     if let Some(rows) = app
         .main
         .bots
         .inline_markup(bubble.peer_id, bubble.message_id)
     {
-        col = col.push(inline_keyboard_view(
+        trailing = trailing.push(inline_keyboard_view(
             bubble.peer_id,
             bubble.message_id,
             rows,
             palette,
         ));
     }
+
+    let footer = bubble_footer(bubble, app, palette);
+    let mut col = Column::new().spacing(4.0);
+    col = col.push(MessageTail::new(content, footer, trailing, 4.0));
 
     let is_selected = app.main.chat_pane.selection.is_selected(bubble.message_id);
     let selection_active = app.main.chat_pane.selection.active;
@@ -341,40 +589,6 @@ pub(super) fn align_bubble<'a>(
         .into()
 }
 
-const BUBBLE_CARD_HORIZONTAL_PADDING: f32 = 22.0;
-const COMPACT_BODY_GAP: f32 = 10.0;
-const COMPACT_ACTION_WIDTH: f32 = 21.0;
-const COMPACT_FOOTER_SPACING: f32 = 4.0;
-const COMPACT_SAFETY_MARGIN: f32 = 8.0;
-
-fn inline_footer_width(bubble: &MessageBubble) -> f32 {
-    let mut items = 0usize;
-    let mut width = 0.0;
-    if bubble.header.edited {
-        width += style::estimate_text_width("edited", 10.0);
-        items += 1;
-    }
-    width += style::estimate_text_width(bubble.header.time.as_str(), 11.0);
-    items += 1;
-    if bubble.header.outbound {
-        width += match bubble.send_state {
-            SendState::Pending => 12.0,
-            SendState::Sent => 14.0,
-            SendState::Failed => style::estimate_text_width("failed", 10.0),
-        };
-        items += 1;
-    }
-    width += COMPACT_ACTION_WIDTH * 2.0;
-    items += 2;
-    width + COMPACT_FOOTER_SPACING * items.saturating_sub(1) as f32
-}
-
-fn compact_row_fits(body: &str, footer_width: f32, font_size: f32) -> bool {
-    let content_width = style::MAX_BUBBLE_WIDTH - BUBBLE_CARD_HORIZONTAL_PADDING;
-    let body_width = style::estimate_text_width(body, font_size);
-    body_width + COMPACT_BODY_GAP + footer_width <= content_width - COMPACT_SAFETY_MARGIN
-}
-
 pub(super) fn bubble_footer<'a>(
     bubble: &'a MessageBubble,
     app: &'a App,
@@ -393,11 +607,12 @@ pub(super) fn bubble_footer<'a>(
         ..meta_color
     };
 
-    let mut meta = Row::new().spacing(4.0).align_y(Alignment::Center);
-
+    let mut stack = Column::new().spacing(2.0).align_x(Alignment::End);
     if bubble.header.edited {
-        meta = meta.push(text("edited").size(10).color(meta_color));
+        stack = stack.push(text("edited").size(10).color(meta_color));
     }
+
+    let mut meta = Row::new().spacing(4.0).align_y(Alignment::Center);
     meta = meta.push(text(bubble.header.time.as_str()).size(11).color(meta_color));
 
     if outbound {
@@ -418,42 +633,19 @@ pub(super) fn bubble_footer<'a>(
         }
     }
 
-    meta.push(
-        button(icon(Icon::Reply, 11.0, reply_tint))
-            .on_press(Message::ReplyTo(bubble.message_id))
-            .padding(Padding::from([2.0, 5.0]))
-            .style(move |_, status| style::bubble_action_button(&palette, status)),
-    )
-    .push(
-        button(text("⋯").size(11).color(reply_tint))
-            .on_press(Message::OpenMessageContextMenu(bubble.message_id))
-            .padding(Padding::from([2.0, 5.0]))
-            .style(move |_, status| style::bubble_action_button(&palette, status)),
-    )
-    .into()
-}
+    meta = meta
+        .push(
+            button(icon(Icon::Reply, 11.0, reply_tint))
+                .on_press(Message::ReplyTo(bubble.message_id))
+                .padding(Padding::from([2.0, 5.0]))
+                .style(move |_, status| style::bubble_action_button(&palette, status)),
+        )
+        .push(
+            button(text("⋯").size(11).color(reply_tint))
+                .on_press(Message::OpenMessageContextMenu(bubble.message_id))
+                .padding(Padding::from([2.0, 5.0]))
+                .style(move |_, status| style::bubble_action_button(&palette, status)),
+        );
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn compact_row_fits_short_plain_text() {
-        assert!(compact_row_fits("新宿决战要开始了", 81.0, 14.0));
-        assert!(compact_row_fits("How to watch the video", 81.0, 14.0));
-    }
-
-    #[test]
-    fn compact_row_rejects_long_cjk_body_with_footer() {
-        let body = "就当是来时路了，希望以后能百花齐放，毕竟同样的东西看多了也腻";
-        assert!(!compact_row_fits(body, 81.0, 14.0));
-        assert!(!compact_row_fits(body, 114.0, 14.0));
-    }
-
-    #[test]
-    fn edited_footer_reduces_compact_budget() {
-        let body = "极搜跑路后可以使用这个搜索片子或者其他内容哈";
-        assert!(compact_row_fits(body, 81.0, 14.0));
-        assert!(!compact_row_fits(body, 114.0, 14.0));
-    }
+    stack.push(meta).into()
 }
