@@ -213,9 +213,21 @@ pub fn photo_viewer_overlay<'a>(
     let current_state = viewer
         .current()
         .and_then(|item| app.main.chat_pane.media.get(item.message_id));
-    let center_media: Element<'_, Message> = match current_path
-        .and_then(|path| style::cached_image_handle_sized(path, super::image_cache::VIEWER_MAX_DIM))
-    {
+    let viewer_handle = current_path.and_then(|path| {
+        style::cached_image_handle_with_fallback(path, super::image_cache::VIEWER_MAX_DIM).or_else(
+            || {
+                let fallback = current_state.and_then(|state| state.thumbnail_path())?;
+                if current_path == Some(fallback) {
+                    return None;
+                }
+                style::cached_image_handle_with_fallback(
+                    fallback,
+                    super::image_cache::THUMB_MAX_DIM,
+                )
+            },
+        )
+    });
+    let center_media: Element<'_, Message> = match viewer_handle {
         Some(handle) => container(
             image(handle)
                 .width(Length::Fixed((540.0 * viewer.zoom).clamp(180.0, 1100.0)))

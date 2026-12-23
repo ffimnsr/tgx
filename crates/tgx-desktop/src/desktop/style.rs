@@ -282,6 +282,12 @@ pub fn cached_image_handle_sized(path: &str, max_dim: u32) -> Option<image::Hand
     super::image_cache::global_image_cache().get_or_queue(path, max_dim)
 }
 
+/// Cached raster handle bounded to `max_dim`, falling back to an already
+/// decoded lower resolution of the same path while the requested size decodes.
+pub fn cached_image_handle_with_fallback(path: &str, max_dim: u32) -> Option<image::Handle> {
+    super::image_cache::global_image_cache().get_or_queue_with_fallback(path, max_dim)
+}
+
 pub fn avatar_widget<'a, M: 'a>(
     avatar_path: Option<&str>,
     initials: String,

@@ -176,6 +176,39 @@ impl ImageCache {
         result
     }
 
+    /// Like [`Self::get_or_queue`], but when the requested resolution is not
+    /// ready yet, return any cached resolution for the same path as an instant
+    /// placeholder while the requested decode runs off-thread.
+    pub fn get_or_queue_with_fallback(&self, path: &str, max_dim: u32) -> Option<Handle> {
+        if let Some(handle) = self.get_or_queue(path, max_dim) {
+            return Some(handle);
+        }
+        self.cached_any_size(path)
+    }
+
+    fn cached_any_size(&self, path: &str) -> Option<Handle> {
+        if path.is_empty() {
+            return None;
+        }
+        let target = Path::new(path);
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let best_key = guard
+            .entries
+            .iter()
+            .filter_map(|(key, entry)| match entry {
+                CacheEntry::Ready { .. } if key.path == target => Some((key.max_dim, key.clone())),
+                _ => None,
+            })
+            .max_by_key(|(max_dim, _)| *max_dim)
+            .map(|(_, key)| key)?;
+        let handle = match guard.entries.get(&best_key) {
+            Some(CacheEntry::Ready { handle, .. }) => handle.clone(),
+            _ => return None,
+        };
+        guard.touch_lru(&best_key);
+        Some(handle)
+    }
+
     /// Remove cached entries for `path` (all target resolutions) so a newly
     /// written or refreshed file will be decoded on next render.
     pub fn invalidate_path(&self, path: &str) {
@@ -408,6 +441,27 @@ mod tests {
             .get_or_queue(&avatar, 64)
             .expect("avatar cache entry must survive media cache churn");
         assert_eq!(cached_avatar.id(), avatar_handle.id());
+    }
+
+    #[test]
+    fn fallback_returns_cached_lower_resolution_while_higher_res_decodes() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let p = dir.path().join("fallback.png");
+        write_test_png(&p, 200, 100);
+        let p_str = p.to_string_lossy().into_owned();
+        let cache = ImageCache::new(8, 1024 * 1024);
+
+        let small = wait_ready(&cache, &p_str, 64);
+        let placeholder = cache
+            .get_or_queue_with_fallback(&p_str, 256)
+            .expect("cached lower-resolution handle");
+        assert_eq!(placeholder.id(), small.id());
+
+        let large = wait_ready(&cache, &p_str, 256);
+        let resolved = cache
+            .get_or_queue_with_fallback(&p_str, 256)
+            .expect("high-resolution handle");
+        assert_eq!(resolved.id(), large.id());
     }
 
     #[test]
