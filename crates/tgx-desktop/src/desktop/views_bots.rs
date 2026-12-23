@@ -56,7 +56,7 @@ pub fn inline_keyboard_view<'a>(
                 .on_press(msg)
                 .padding(Padding::from([6.0, 10.0]))
                 .width(Fill)
-                .style(move |_, status| style::secondary_button(&palette, status)),
+                .style(move |_, status| style::bubble_inline_button(&palette, status)),
             );
         }
         grid = grid.push(r);

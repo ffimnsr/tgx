@@ -385,6 +385,76 @@ pub fn icon_button(palette: &ThemePalette, status: button::Status) -> button::St
     }
 }
 
+/// Translucent control surface tuned to sit on top of either bubble tone.
+fn bubble_button_background(
+    palette: &ThemePalette,
+    status: button::Status,
+    rest_alpha: f32,
+) -> Color {
+    let tint = if is_dark(palette) {
+        Color::from_rgb(1.0, 1.0, 1.0)
+    } else {
+        Color::from_rgb(0.0, 0.0, 0.0)
+    };
+    let alpha = match status {
+        button::Status::Hovered => rest_alpha + 0.08,
+        button::Status::Pressed => rest_alpha + 0.16,
+        button::Status::Disabled => rest_alpha * 0.5,
+        _ => rest_alpha,
+    };
+    Color { a: alpha, ..tint }
+}
+
+/// Message bubble footer actions (reply, context menu) stay legible at rest
+/// instead of blending into the bubble background until hovered.
+pub fn bubble_action_button(palette: &ThemePalette, status: button::Status) -> button::Style {
+    button::Style {
+        background: Some(Background::Color(bubble_button_background(
+            palette, status, 0.10,
+        ))),
+        text_color: color(palette.colors.text_primary),
+        border: Border::default().rounded(10.0),
+        shadow: Shadow::default(),
+        snap: true,
+    }
+}
+
+/// Reaction chips embedded in a bubble need a visible resting surface.
+pub fn bubble_chip_button(
+    palette: &ThemePalette,
+    active: bool,
+    status: button::Status,
+) -> button::Style {
+    let background = if active {
+        color_alpha(palette.colors.accent, 0.22)
+    } else {
+        bubble_button_background(palette, status, 0.08)
+    };
+    button::Style {
+        background: Some(Background::Color(background)),
+        text_color: color(palette.colors.text_primary),
+        border: Border::default().rounded(12.0),
+        shadow: Shadow::default(),
+        snap: true,
+    }
+}
+
+/// Inline keyboard buttons rendered inside a bot message bubble.
+pub fn bubble_inline_button(palette: &ThemePalette, status: button::Status) -> button::Style {
+    button::Style {
+        background: Some(Background::Color(bubble_button_background(
+            palette, status, 0.06,
+        ))),
+        text_color: color(palette.colors.accent),
+        border: Border::default()
+            .color(color_alpha(palette.colors.accent, 0.35))
+            .width(1.0)
+            .rounded(8.0),
+        shadow: Shadow::default(),
+        snap: true,
+    }
+}
+
 pub fn rail_button(palette: &ThemePalette, active: bool, status: button::Status) -> button::Style {
     let background = match status {
         button::Status::Hovered => Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.07))),

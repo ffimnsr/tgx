@@ -686,7 +686,7 @@ pub(super) fn bubble_footer<'a>(
         style::color(palette.colors.text_secondary)
     };
     let reply_tint = Color {
-        a: 0.42,
+        a: 0.85,
         ..meta_color
     };
 
@@ -718,14 +718,14 @@ pub(super) fn bubble_footer<'a>(
     meta.push(
         button(icon(Icon::Reply, 11.0, reply_tint))
             .on_press(Message::ReplyTo(bubble.message_id))
-            .padding(2.0)
-            .style(move |_, status| style::icon_button(&palette, status)),
+            .padding(Padding::from([2.0, 5.0]))
+            .style(move |_, status| style::bubble_action_button(&palette, status)),
     )
     .push(
         button(text("⋯").size(11).color(reply_tint))
             .on_press(Message::OpenMessageContextMenu(bubble.message_id))
-            .padding(Padding::from([0.0, 3.0]))
-            .style(move |_, status| style::icon_button(&palette, status)),
+            .padding(Padding::from([2.0, 5.0]))
+            .style(move |_, status| style::bubble_action_button(&palette, status)),
     )
     .into()
 }

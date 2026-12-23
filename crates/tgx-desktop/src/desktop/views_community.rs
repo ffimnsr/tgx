@@ -39,7 +39,7 @@ pub fn reaction_bar<'a>(
             button(text(label).size(12).color(tint))
                 .on_press(Message::SendReaction(message_id, reaction))
                 .padding(Padding::from([2.0, 7.0]))
-                .style(move |_, status| style::list_item_button(&palette, entry.chosen, status)),
+                .style(move |_, status| style::bubble_chip_button(&palette, entry.chosen, status)),
         );
     }
     chips = chips.push(
@@ -50,7 +50,7 @@ pub fn reaction_bar<'a>(
                 Message::OpenReactionPicker(message_id)
             })
             .padding(Padding::from([2.0, 7.0]))
-            .style(move |_, status| style::list_item_button(&palette, open, status)),
+            .style(move |_, status| style::bubble_chip_button(&palette, open, status)),
     );
 
     let mut col = Column::new().spacing(4.0).push(chips);
@@ -62,7 +62,7 @@ pub fn reaction_bar<'a>(
                 button(text(label).size(15).color(primary))
                     .on_press(Message::PickReaction(message_id, reaction))
                     .padding(Padding::from([2.0, 6.0]))
-                    .style(move |_, status| style::list_item_button(&palette, false, status)),
+                    .style(move |_, status| style::bubble_chip_button(&palette, false, status)),
             );
         }
         col = col.push(choices);

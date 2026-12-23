@@ -1,6 +1,8 @@
 use super::*;
+use iced::widget::button;
+use iced::{Background, Color};
 use tgx_desktop::menu::SettingsSection;
-use tgx_desktop::theme::ThemeMode;
+use tgx_desktop::theme::{ResolvedTheme, ThemeMode, ThemePalette};
 
 #[test]
 fn shared_app_slot_is_single_take_and_cloneable() {
@@ -88,6 +90,44 @@ fn ui_overlays_and_escape_stack_unwinds_in_tdesktop_order() {
 fn truncate_line_clamps_multiline_previews() {
     assert_eq!(style::truncate_line("hello\nsecond line", 10), "hello");
     assert_eq!(style::truncate_line("abcdefghij", 6), "abcde…");
+}
+
+fn button_background(style: &button::Style) -> Color {
+    match style.background {
+        Some(Background::Color(color)) => color,
+        _ => Color::TRANSPARENT,
+    }
+}
+
+#[test]
+fn bubble_buttons_have_visible_rest_surfaces() {
+    for resolved in [ResolvedTheme::Light, ResolvedTheme::Dark] {
+        let palette = ThemePalette::for_theme(resolved);
+
+        let rest = style::bubble_action_button(&palette, button::Status::Active);
+        let hovered = style::bubble_action_button(&palette, button::Status::Hovered);
+        let rest_bg = button_background(&rest);
+        assert!(
+            rest_bg.a > 0.0,
+            "action button needs a visible rest surface"
+        );
+        assert!(
+            button_background(&hovered).a > rest_bg.a,
+            "hover should strengthen the action button surface"
+        );
+
+        let chip = style::bubble_chip_button(&palette, false, button::Status::Active);
+        assert!(
+            button_background(&chip).a > 0.0,
+            "reaction chip needs a visible rest surface"
+        );
+
+        let inline = style::bubble_inline_button(&palette, button::Status::Active);
+        assert!(
+            button_background(&inline).a > 0.0,
+            "inline keyboard button needs a visible rest surface"
+        );
+    }
 }
 
 #[test]
