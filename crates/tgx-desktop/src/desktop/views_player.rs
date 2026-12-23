@@ -15,8 +15,37 @@ use tgx_desktop::App;
 
 use super::icons::{icon, Icon};
 use super::style;
-use super::views_chat::{align_bubble, bubble_footer};
+use super::views_messages::{align_bubble, bubble_footer};
 use super::{Desktop, Message};
+
+const MEDIA_CONTROL_INNER_WIDTH: f32 = style::MAX_BUBBLE_WIDTH - 22.0;
+const MEDIA_CIRCLE_SIZE: f32 = 38.0;
+const MEDIA_ROW_SPACING: f32 = 10.0;
+const MEDIA_DOWNLOAD_WIDTH: f32 = 27.0;
+const MEDIA_VIEWER_WIDTH: f32 = 58.0;
+const MEDIA_TITLE_SAFETY: f32 = 8.0;
+
+fn media_title_budget(has_viewer: bool, has_download: bool) -> f32 {
+    let action_width = if has_viewer {
+        MEDIA_VIEWER_WIDTH
+    } else if has_download {
+        MEDIA_DOWNLOAD_WIDTH
+    } else {
+        0.0
+    };
+    let trailing_gap = if action_width > 0.0 {
+        MEDIA_ROW_SPACING
+    } else {
+        0.0
+    };
+    (MEDIA_CONTROL_INNER_WIDTH
+        - MEDIA_CIRCLE_SIZE
+        - MEDIA_ROW_SPACING
+        - action_width
+        - trailing_gap
+        - MEDIA_TITLE_SAFETY)
+        .max(80.0)
+}
 
 pub(super) fn media_bubble_width(bubble: &MessageBubble) -> Option<Length> {
     bubble
@@ -314,8 +343,13 @@ pub fn bubble_media_card<'a>(
             format!("{} · {kind_label}", format_size(media.size))
         };
 
+        let viewer_visible = is_video && active;
+        let download_visible =
+            !viewer_visible && !matches!(media.phase, MediaPhase::Downloaded { .. });
+        let title_budget = media_title_budget(viewer_visible, download_visible);
+
         let mut info_col = column![
-            text(style::truncate_line(&title, 28))
+            text(style::truncate_width(&title, title_budget, 13.0))
                 .size(13)
                 .font(style::font_medium()),
             text(sub).size(11).color(secondary),
@@ -341,14 +375,14 @@ pub fn bubble_media_card<'a>(
             .spacing(10.0)
             .align_y(Alignment::Center);
 
-        if is_video && active {
+        if viewer_visible {
             controls = controls.push(
                 button(text("Viewer").size(11).color(accent))
                     .on_press(Message::PlayerOpenViewer)
                     .padding(Padding::from([4.0, 8.0]))
                     .style(move |_, status| style::secondary_button(&palette, status)),
             );
-        } else if !matches!(media.phase, MediaPhase::Downloaded { .. }) {
+        } else if download_visible {
             controls = controls.push(
                 button(icon(Icon::Download, 15.0, secondary))
                     .on_press(Message::DownloadMedia(message_id))
@@ -719,4 +753,21 @@ fn scrubber_bar<'a>(
         );
     }
     bar.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn media_title_budget_reserves_room_for_trailing_action() {
+        let download = media_title_budget(false, true);
+        let viewer = media_title_budget(true, false);
+        assert!(download < MEDIA_CONTROL_INNER_WIDTH - MEDIA_CIRCLE_SIZE - MEDIA_ROW_SPACING);
+        assert!(viewer < download);
+        let title = "推特网红长腿御姐【饼干姐姐】黑丝小秘书偷偷勾引老板被内射.mp4";
+        let short = style::truncate_width(title, download, 13.0);
+        assert!(short.ends_with('…'));
+        assert!(style::estimate_text_width(&short, 13.0) <= download + 0.01);
+    }
 }

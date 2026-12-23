@@ -25,6 +25,18 @@ enum ChatListKey {
     Bottom,
 }
 
+pub(super) const CHAT_LIST_SCROLL_ID: &str = "tgx-chat-list";
+
+pub(super) fn scroll_to_top() -> iced::Task<Message> {
+    iced::widget::operation::scroll_to(
+        iced::widget::Id::new(CHAT_LIST_SCROLL_ID),
+        iced::widget::scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(0.0),
+        },
+    )
+}
+
 pub fn chat_list_pane<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> {
     let show_hamburger = app.main.layout.folder_rail != FolderRailPlacement::Side;
     let secondary = style::color(palette.colors.text_secondary);
@@ -175,6 +187,7 @@ pub fn chat_list_pane<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
         let list = KeyedColumn::new(children).spacing(0.0).width(Fill);
         pane = pane.push(
             scrollable(list)
+                .id(iced::widget::Id::new(CHAT_LIST_SCROLL_ID))
                 .width(Fill)
                 .height(Fill)
                 .style(move |_, status| style::thin_scrollable(&palette, status))
@@ -198,6 +211,18 @@ pub fn chat_list_pane<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
         .height(Fill)
         .style(move |_| style::surface(&palette))
         .into()
+}
+
+fn chat_list_width(app: &App) -> f32 {
+    match app.main.layout.mode {
+        LayoutMode::Wide => style::CHAT_LIST_WIDTH_WIDE,
+        LayoutMode::Medium => style::CHAT_LIST_WIDTH_MEDIUM,
+        LayoutMode::Narrow => app.main.width as f32,
+    }
+}
+
+fn chat_details_width(app: &App) -> f32 {
+    (chat_list_width(app) - 20.0 - 46.0 - 10.0).max(80.0)
 }
 
 fn chat_row<'a>(app: &'a App, row_data: ChatRow, palette: ThemePalette) -> Element<'a, Message> {
@@ -230,10 +255,23 @@ fn chat_row<'a>(app: &'a App, row_data: ChatRow, palette: ThemePalette) -> Eleme
         16,
     );
 
-    let mut top_line = row![text(style::truncate_line(&row_data.title, 22))
-        .size(14)
-        .font(style::font_semibold())
-        .color(title_color)]
+    let details_width = chat_details_width(app);
+    let time_reserve = row_data
+        .last_message_time
+        .as_ref()
+        .map_or(0.0, |time| style::estimate_text_width(time, 11.0) + 5.0);
+    let mute_reserve = if row_data.muted { 13.0 + 5.0 } else { 0.0 };
+    let title_width = (details_width - time_reserve - mute_reserve - 2.0).max(40.0);
+    let title_text = style::truncate_width(&row_data.title, title_width, 14.0);
+    let mut top_line = row![container(
+        text(title_text)
+            .size(14)
+            .font(style::font_semibold())
+            .color(title_color)
+            .wrapping(Wrapping::None),
+    )
+    .width(Fill)
+    .clip(true)]
     .spacing(5.0)
     .align_y(Alignment::Center)
     .width(Fill);
@@ -241,16 +279,25 @@ fn chat_row<'a>(app: &'a App, row_data: ChatRow, palette: ThemePalette) -> Eleme
     if row_data.muted {
         top_line = top_line.push(icon(Icon::Mute, 13.0, meta_color));
     }
-    top_line = top_line.push(space().width(Fill));
     if let Some(time) = &row_data.last_message_time {
         top_line = top_line.push(text(time.clone()).size(11).color(meta_color));
     }
 
-    let preview_text = if row_data.typing {
+    let trailing_reserve = if row_data.unread_count > 0 {
+        let count_str = format_unread_count(row_data.unread_count);
+        style::estimate_text_width(&count_str, 11.0) + 12.0 + 6.0
+    } else if row_data.pinned {
+        13.0 + 6.0
+    } else {
+        0.0
+    };
+    let preview_width = (details_width - trailing_reserve - 2.0).max(40.0);
+    let preview_source = if row_data.typing {
         app.label(MessageKey::MainTyping)
     } else {
-        style::truncate_line(&row_data.last_message, 256)
+        row_data.last_message.clone()
     };
+    let preview_text = style::truncate_width(&preview_source, preview_width, 13.0);
     let preview = container(
         text(preview_text)
             .size(13)

@@ -475,18 +475,21 @@ impl Desktop {
         &mut self,
         folder_id: Option<FolderId>,
     ) -> Task<Message> {
-        let store = {
+        let (changed, store) = {
             let Some(app) = self.app.as_mut() else {
                 return Task::none();
             };
-            app.main.select_folder(folder_id);
-            app.store.clone()
+            let changed = app.main.select_folder(folder_id);
+            (changed, app.store.clone())
         };
         self.status_error = None;
         let mut tasks = vec![
             self.after_app_change(),
             self.dispatch_command(Command::LoadDialogs { folder_id }),
         ];
+        if changed {
+            tasks.push(super::views_chat_list::scroll_to_top());
+        }
         if let Some(store) = store {
             let encoded = serde_json::to_string(&folder_id.map(|id| id.0))
                 .unwrap_or_else(|_| "null".to_string());

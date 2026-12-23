@@ -10,7 +10,7 @@ use tgx_desktop::menu::SettingsSection;
 use tgx_desktop::search::SearchScope;
 use tgx_desktop::theme::{ResolvedTheme, ThemeMode};
 
-use super::{next_language, next_theme, Desktop, InfoTab, Message};
+use super::{next_language, next_theme, views_chat, views_chat_list, Desktop, InfoTab, Message};
 
 impl Desktop {
     pub(crate) fn handle_sync_message(&mut self, message: Message) -> Task<Message> {
@@ -58,10 +58,14 @@ impl Desktop {
             Message::PasswordInput(value) => app.auth.password = value,
             Message::LockedInput(value) => app.passcode.entry = value,
             Message::ChatSearch(value) => {
-                let _ = app.set_search_query(value, Instant::now());
+                if app.set_search_query(value, Instant::now()) {
+                    return views_chat_list::scroll_to_top();
+                }
             }
             Message::ClearChatSearch => {
-                let _ = app.set_search_query(String::new(), Instant::now());
+                if app.set_search_query(String::new(), Instant::now()) {
+                    return views_chat_list::scroll_to_top();
+                }
             }
             Message::ReconnectRuntime => {
                 app.main
@@ -207,6 +211,9 @@ impl Desktop {
                     if let Some(peer_id) = app.main.chat_pane.peer_id {
                         app.set_message_search_scope(SearchScope::InChat(peer_id), Instant::now());
                     }
+                    return iced::widget::operation::focus(iced::widget::Id::new(
+                        views_chat::CHAT_SEARCH_INPUT_ID,
+                    ));
                 } else {
                     app.cancel_search_and_clear();
                 }
@@ -215,10 +222,34 @@ impl Desktop {
                 app.set_message_search_query(query, Instant::now());
             }
             Message::ChatSearchNext => {
-                let _ = app.select_next_search_result();
+                let target = app
+                    .select_next_search_result()
+                    .then(|| {
+                        app.main
+                            .message_search
+                            .selected_message()
+                            .filter(|hit| app.main.chat_pane.peer_id == Some(hit.peer_id))
+                            .map(|hit| hit.id)
+                    })
+                    .flatten();
+                if let Some(message_id) = target {
+                    return self.jump_to_message(message_id);
+                }
             }
             Message::ChatSearchPrev => {
-                let _ = app.select_previous_search_result();
+                let target = app
+                    .select_previous_search_result()
+                    .then(|| {
+                        app.main
+                            .message_search
+                            .selected_message()
+                            .filter(|hit| app.main.chat_pane.peer_id == Some(hit.peer_id))
+                            .map(|hit| hit.id)
+                    })
+                    .flatten();
+                if let Some(message_id) = target {
+                    return self.jump_to_message(message_id);
+                }
             }
             Message::CloseChatSearch => {
                 app.main.header.search_open = false;

@@ -659,6 +659,53 @@ pub fn truncate_line(text: &str, max_chars: usize) -> String {
     }
 }
 
+/// Approximate em width of a character for the desktop UI font.
+fn char_width_em(ch: char) -> f32 {
+    match ch {
+        '\u{1100}'..='\u{115F}'
+        | '\u{2E80}'..='\u{A4CF}'
+        | '\u{AC00}'..='\u{D7A3}'
+        | '\u{F900}'..='\u{FAFF}'
+        | '\u{FE30}'..='\u{FE4F}'
+        | '\u{FF00}'..='\u{FF60}'
+        | '\u{FFE0}'..='\u{FFE6}'
+        | '\u{1F300}'..='\u{1FAFF}'
+        | '\u{20000}'..='\u{3FFFD}' => 1.0,
+        _ if ch.is_ascii() => 0.56,
+        _ => 0.68,
+    }
+}
+
+/// Estimate rendered text width in pixels without shaping the paragraph.
+pub fn estimate_text_width(text: &str, font_size: f32) -> f32 {
+    text.chars().map(|ch| char_width_em(ch) * font_size).sum()
+}
+
+/// Truncate the first line so its estimated width fits `max_px`, appending an
+/// ellipsis. Character-count truncation overflows mixed CJK/ASCII rows where
+/// wide glyphs take roughly twice the advance of Latin characters.
+pub fn truncate_width(text: &str, max_px: f32, font_size: f32) -> String {
+    let first_line = text.lines().next().unwrap_or("").trim();
+    if estimate_text_width(first_line, font_size) <= max_px {
+        return first_line.to_string();
+    }
+    let ellipsis_width = estimate_text_width("…", font_size);
+    let budget = (max_px - ellipsis_width).max(0.0);
+    let mut out = String::new();
+    let mut used = 0.0;
+    for ch in first_line.chars() {
+        let width = char_width_em(ch) * font_size;
+        if used + width > budget {
+            break;
+        }
+        out.push(ch);
+        used += width;
+    }
+    out.truncate(out.trim_end().len());
+    out.push('…');
+    out
+}
+
 trait ColorExt {
     fn scale_rgb(self, factor: f32) -> Color;
 }
@@ -670,5 +717,34 @@ impl ColorExt for Color {
             (self.g * factor).clamp(0.0, 1.0),
             (self.b * factor).clamp(0.0, 1.0),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncate_width_keeps_text_that_fits() {
+        assert_eq!(truncate_width("hello", 120.0, 14.0), "hello");
+        assert_eq!(truncate_width("line\nnext", 120.0, 14.0), "line");
+    }
+
+    #[test]
+    fn truncate_width_limits_wide_glyph_runs() {
+        let title = "日本AV精选|母子乱伦|黑丝巨乳|中文字幕";
+        let shortened = truncate_width(title, 190.0, 14.0);
+        assert!(shortened.ends_with('…'));
+        assert!(estimate_text_width(&shortened, 14.0) <= 190.0 + 14.0);
+        assert!(shortened.chars().count() < title.chars().count());
+    }
+
+    #[test]
+    fn truncate_width_keeps_more_narrow_ascii() {
+        let ascii = truncate_width("FC2-PPV-very-long-series-name", 180.0, 14.0);
+        let cjk = truncate_width("日本AV精选母子乱伦黑丝巨乳中文字幕合集", 180.0, 14.0);
+        assert!(ascii.chars().count() > cjk.chars().count());
+        assert!(ascii.ends_with('…'));
+        assert!(cjk.ends_with('…'));
     }
 }

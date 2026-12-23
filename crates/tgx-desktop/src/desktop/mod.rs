@@ -23,6 +23,7 @@ mod views_context_menu;
 mod views_drawer;
 mod views_info;
 mod views_main;
+mod views_messages;
 mod views_news;
 mod views_overlays;
 mod views_player;
