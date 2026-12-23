@@ -282,9 +282,10 @@ pub fn avatar_widget<'a, M: 'a>(
     size: f32,
     font_size: u32,
 ) -> Element<'a, M> {
-    if let Some(handle) = avatar_path
-        .and_then(|path| cached_image_handle_sized(path, super::image_cache::AVATAR_MAX_DIM))
-    {
+    if let Some(handle) = avatar_path.and_then(|path| {
+        super::image_cache::avatar_image_cache()
+            .get_or_queue(path, super::image_cache::AVATAR_MAX_DIM)
+    }) {
         return image(handle)
             .width(Length::Fixed(size))
             .height(Length::Fixed(size))

@@ -22,6 +22,8 @@ pub const VIEWER_MAX_DIM: u32 = 1600;
 
 const DEFAULT_MAX_ENTRIES: usize = 512;
 const DEFAULT_MAX_BYTES: usize = 64 * 1024 * 1024;
+const AVATAR_MAX_ENTRIES: usize = 1024;
+const AVATAR_CACHE_MAX_BYTES: usize = 24 * 1024 * 1024;
 const DECODE_QUEUE_CAPACITY: usize = 256;
 const DECODE_WORKERS: usize = 2;
 
@@ -107,12 +109,20 @@ pub struct ImageCache {
 }
 
 impl ImageCache {
-    pub fn new(max_entries: usize, max_bytes: usize) -> Self {
+    #[cfg(test)]
+    fn new(max_entries: usize, max_bytes: usize) -> Self {
+        let (ready_tx, _ready_rx) = watch::channel(0u64);
+        Self::with_ready_sender(max_entries, max_bytes, Arc::new(ready_tx))
+    }
+
+    fn with_ready_sender(
+        max_entries: usize,
+        max_bytes: usize,
+        ready_tx: Arc<watch::Sender<u64>>,
+    ) -> Self {
         let state = Arc::new(Mutex::new(CacheState::new(max_entries, max_bytes)));
         let (tx, rx) = mpsc::sync_channel::<DecodeJob>(DECODE_QUEUE_CAPACITY);
         let shared_rx = Arc::new(Mutex::new(rx));
-        let (ready_tx, _ready_rx) = watch::channel(0u64);
-        let ready_tx = Arc::new(ready_tx);
 
         for worker_idx in 0..DECODE_WORKERS {
             let worker_rx = Arc::clone(&shared_rx);
@@ -224,9 +234,43 @@ impl ImageCache {
     }
 }
 
+fn shared_ready_sender() -> Arc<watch::Sender<u64>> {
+    static READY: OnceLock<Arc<watch::Sender<u64>>> = OnceLock::new();
+    Arc::clone(READY.get_or_init(|| {
+        let (tx, _rx) = watch::channel(0u64);
+        Arc::new(tx)
+    }))
+}
+
+/// Media thumbnails, stickers, and full-screen images. Kept separate from
+/// avatars so large media inserts cannot evict chat-list avatars.
 pub fn global_image_cache() -> &'static ImageCache {
     static CACHE: OnceLock<ImageCache> = OnceLock::new();
-    CACHE.get_or_init(|| ImageCache::new(DEFAULT_MAX_ENTRIES, DEFAULT_MAX_BYTES))
+    CACHE.get_or_init(|| {
+        ImageCache::with_ready_sender(
+            DEFAULT_MAX_ENTRIES,
+            DEFAULT_MAX_BYTES,
+            shared_ready_sender(),
+        )
+    })
+}
+
+/// Small, stable cache dedicated to peer avatars.
+pub fn avatar_image_cache() -> &'static ImageCache {
+    static CACHE: OnceLock<ImageCache> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        ImageCache::with_ready_sender(
+            AVATAR_MAX_ENTRIES,
+            AVATAR_CACHE_MAX_BYTES,
+            shared_ready_sender(),
+        )
+    })
+}
+
+/// Clear both decoded image pools after local media cache invalidation.
+pub fn clear_image_caches() {
+    global_image_cache().clear();
+    avatar_image_cache().clear();
 }
 
 fn decode_worker_loop(
@@ -324,6 +368,46 @@ mod tests {
 
         let _h2 = wait_ready(&cache, &p2_str, 64);
         assert_eq!(cache.stats().0, 1);
+    }
+
+    fn wait_notified(rx: &mut watch::Receiver<u64>) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while *rx.borrow_and_update() == 0 {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for decode notify"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn media_eviction_does_not_drop_cached_avatars_and_shares_notifier() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let avatar_path = dir.path().join("avatar.png");
+        let media1 = dir.path().join("media1.png");
+        let media2 = dir.path().join("media2.png");
+        write_test_png(&avatar_path, 64, 64);
+        write_test_png(&media1, 200, 200);
+        write_test_png(&media2, 200, 200);
+        let avatar = avatar_path.to_string_lossy().into_owned();
+        let media1 = media1.to_string_lossy().into_owned();
+        let media2 = media2.to_string_lossy().into_owned();
+
+        let (ready_tx, mut ready_rx) = watch::channel(0u64);
+        let ready_tx = Arc::new(ready_tx);
+        let media_cache = ImageCache::with_ready_sender(1, 1024 * 1024, Arc::clone(&ready_tx));
+        let avatar_cache = ImageCache::with_ready_sender(8, 1024 * 1024, ready_tx);
+
+        let avatar_handle = wait_ready(&avatar_cache, &avatar, 64);
+        wait_notified(&mut ready_rx);
+        let _m1 = wait_ready(&media_cache, &media1, 200);
+        let _m2 = wait_ready(&media_cache, &media2, 200);
+
+        let cached_avatar = avatar_cache
+            .get_or_queue(&avatar, 64)
+            .expect("avatar cache entry must survive media cache churn");
+        assert_eq!(cached_avatar.id(), avatar_handle.id());
     }
 
     #[test]

@@ -24,7 +24,7 @@ use tgx_store::actor::StoreHandle;
 use tgx_store::drafts::DraftRecord;
 use tgx_store::messages::PageDirection;
 
-use super::image_cache::global_image_cache;
+use super::image_cache::{clear_image_caches, global_image_cache};
 use super::{Desktop, Message};
 
 impl Desktop {
@@ -568,7 +568,7 @@ impl Desktop {
     }
 
     pub(super) fn confirm_clear_cache_non_blocking(&mut self) -> Task<Message> {
-        global_image_cache().clear();
+        clear_image_caches();
         let Some(app) = self.app.as_mut() else {
             return Task::none();
         };
@@ -603,7 +603,7 @@ impl Desktop {
         app.logout.visible = false;
         app.screen = Screen::Intro;
         app.auth.reset_for_relogin();
-        global_image_cache().clear();
+        clear_image_caches();
         self.player.stop();
         self.video_frame_handle = None;
         self.media_viewer_open = false;
