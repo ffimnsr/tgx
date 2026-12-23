@@ -108,6 +108,41 @@ mod tests {
     }
 
     #[test]
+    fn test_reopen_synced_store_performs_no_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("store.db");
+        let store = Store::open(&db).unwrap();
+        crate::messages::upsert_message(
+            store.connection(),
+            &crate::messages::NewMessage {
+                peer_id: 10,
+                message_id: 1,
+                sender_id: Some(42),
+                date: 10,
+                edited_at: None,
+                text: "hello".to_string(),
+                service: None,
+                grouped_id: None,
+                entities_json: "[]".to_string(),
+                media_json: None,
+                reply_to_message_id: None,
+                forward_json: None,
+                dedupe_key: None,
+                outbound: false,
+            },
+        )
+        .unwrap();
+        store.close().unwrap();
+
+        let reopened = Store::open(&db).unwrap();
+        let changes: i64 = reopened
+            .connection()
+            .query_row("SELECT total_changes()", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(changes, 0, "reopening a synced store must stay read-only");
+    }
+
+    #[test]
     fn test_in_memory_store() {
         let store = Store::open_in_memory().unwrap();
         assert!(store.db_path().is_none());

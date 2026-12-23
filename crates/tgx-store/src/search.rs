@@ -16,10 +16,19 @@ pub fn fts5_available(conn: &Connection) -> bool {
     probe.is_ok()
 }
 
-/// Create the FTS5 index when available and backfill any existing messages.
+/// Create the FTS5 index when available and backfill only when missing or
+/// out of sync. Startup must stay read-only once the index is healthy so
+/// large WAL files are not checkpointed just from opening the store.
 /// The selected backend is recorded in `meta.search_backend` (`fts5` or `like`).
 pub fn ensure_index(conn: &Connection) -> StoreResult<SearchBackend> {
+    if backend(conn)? == SearchBackend::Fts5 {
+        if fts_needs_backfill(conn)? {
+            backfill(conn)?;
+        }
+        return Ok(SearchBackend::Fts5);
+    }
     if fts5_available(conn) {
+        let existed = fts_table_exists(conn)?;
         conn.execute_batch(
             "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
                 text,
@@ -29,7 +38,9 @@ pub fn ensure_index(conn: &Connection) -> StoreResult<SearchBackend> {
         )?;
         let backend = SearchBackend::Fts5;
         record_backend(conn, backend)?;
-        backfill(conn)?;
+        if !existed || fts_needs_backfill(conn)? {
+            backfill(conn)?;
+        }
         Ok(backend)
     } else {
         let backend = SearchBackend::Like;
@@ -75,6 +86,16 @@ fn record_backend(conn: &Connection, backend: SearchBackend) -> StoreResult<()> 
         SearchBackend::Fts5 => "fts5",
         SearchBackend::Like => "like",
     };
+    let current: Option<String> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'search_backend'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if current.as_deref() == Some(label) {
+        return Ok(());
+    }
     conn.execute(
         "INSERT INTO meta (key, value) VALUES ('search_backend', ?1)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -83,26 +104,41 @@ fn record_backend(conn: &Connection, backend: SearchBackend) -> StoreResult<()> 
     Ok(())
 }
 
+fn fts_needs_backfill(conn: &Connection) -> StoreResult<bool> {
+    let fts_rows: i64 =
+        conn.query_row("SELECT COUNT(*) FROM messages_fts", [], |row| row.get(0))?;
+    let live_messages: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM messages WHERE deleted = 0",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(fts_rows != live_messages)
+}
+
 fn backfill(conn: &Connection) -> StoreResult<()> {
     if !fts_table_exists(conn)? {
         return Ok(());
     }
-    conn.execute("DELETE FROM messages_fts", [])?;
-    let mut stmt =
-        conn.prepare("SELECT peer_id, message_id, search_text FROM messages WHERE deleted = 0")?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, String>(2)?,
-        ))
-    })?;
-    let mut insert =
-        conn.prepare("INSERT INTO messages_fts (text, peer_id, message_id) VALUES (?1, ?2, ?3)")?;
-    for row in rows {
-        let (peer_id, message_id, text) = row?;
-        insert.execute(params![text, peer_id, message_id])?;
+    let tx = conn.unchecked_transaction()?;
+    {
+        tx.execute("DELETE FROM messages_fts", [])?;
+        let mut stmt =
+            tx.prepare("SELECT peer_id, message_id, search_text FROM messages WHERE deleted = 0")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut insert =
+            tx.prepare("INSERT INTO messages_fts (text, peer_id, message_id) VALUES (?1, ?2, ?3)")?;
+        for row in rows {
+            let (peer_id, message_id, text) = row?;
+            insert.execute(params![text, peer_id, message_id])?;
+        }
     }
+    tx.commit()?;
     Ok(())
 }
 
@@ -300,6 +336,31 @@ mod tests {
         assert_eq!(hits[0].message_id, 1);
         let hits = search_messages(conn, "\"unbalanced", 10).unwrap();
         assert!(hits.is_empty());
+    }
+
+    #[test]
+    fn test_ensure_index_is_read_only_when_synced() {
+        let store = Store::open_in_memory().unwrap();
+        let conn = store.connection();
+        crate::messages::upsert_message(conn, &sample(1, "hello world")).unwrap();
+        let before: i64 = conn
+            .query_row("SELECT total_changes()", [], |row| row.get(0))
+            .unwrap();
+        ensure_index(conn).unwrap();
+        let after: i64 = conn
+            .query_row("SELECT total_changes()", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(before, after, "healthy startup must not write the store");
+    }
+
+    #[test]
+    fn test_ensure_index_reconciles_missing_rows_only_when_out_of_sync() {
+        let store = Store::open_in_memory().unwrap();
+        let conn = store.connection();
+        crate::messages::upsert_message(conn, &sample(1, "hello world")).unwrap();
+        conn.execute("DELETE FROM messages_fts", []).unwrap();
+        ensure_index(conn).unwrap();
+        assert_eq!(search_messages(conn, "hello", 10).unwrap().len(), 1);
     }
 
     fn sample(message_id: i64, text: &str) -> crate::messages::NewMessage {
