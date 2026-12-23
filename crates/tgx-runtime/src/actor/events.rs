@@ -7,6 +7,15 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 self.tokens.remove(&request_id);
                 self.translation_peers.remove(&request_id);
                 self.pending_usernames.remove(&request_id);
+                if kind == RequestKind::LoadDialogs {
+                    self.dialogs_in_flight = false;
+                }
+                if self
+                    .active_initial_history
+                    .is_some_and(|(_, id)| id == request_id)
+                {
+                    self.active_initial_history = None;
+                }
                 if matches!(kind, RequestKind::SendText | RequestKind::SendFormattedText) {
                     if let Some(local_id) = self.send_requests.remove(&request_id) {
                         self.state.mark_send_failed(&local_id);
@@ -24,6 +33,15 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 result,
             } => {
                 self.tokens.remove(&request_id);
+                if kind == RequestKind::LoadDialogs {
+                    self.dialogs_in_flight = false;
+                }
+                if self
+                    .active_initial_history
+                    .is_some_and(|(_, id)| id == request_id)
+                {
+                    self.active_initial_history = None;
+                }
                 if !matches!(kind, RequestKind::TranslateMessages) {
                     self.translation_peers.remove(&request_id);
                 }
@@ -82,9 +100,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             } => match result {
                 Ok(page) => {
                     let changed = self.state.merge_messages(&page.messages);
-                    for message in &changed {
-                        self.persist_message(message).await;
-                    }
+                    self.persist_messages_batch(&changed).await;
                     self.emit(Event::HistoryPageLoaded {
                         request_id,
                         peer_id,
@@ -184,12 +200,8 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 self.state.dialogs_exhausted = !page.has_more && page.next_cursor.is_none();
                 let changed_peers = self.state.merge_peers(&page.peers);
                 let changed_dialogs = self.state.merge_dialogs(&page.dialogs);
-                for peer in &changed_peers {
-                    self.persist_peer(peer).await;
-                }
-                for dialog in &changed_dialogs {
-                    self.persist_dialog(dialog).await;
-                }
+                self.persist_dialogs_and_peers(&changed_peers, &changed_dialogs)
+                    .await;
                 let dialogs = self.state.sorted_dialogs(self.state.active_folder);
                 let peers: Vec<Peer> = dialogs
                     .iter()
@@ -219,14 +231,17 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 ActorReply::History {
                     peer_id,
                     anchored,
+                    switched_peer,
                     page,
                 },
             ) => {
                 let changed = self.state.merge_messages(&page.messages);
-                for message in &changed {
-                    self.persist_message(message).await;
-                }
-                let emitted = if anchored { page.messages } else { changed };
+                self.persist_messages_batch(&changed).await;
+                let emitted = if anchored || switched_peer {
+                    page.messages
+                } else {
+                    changed
+                };
                 self.emit(Event::HistoryPageLoaded {
                     request_id,
                     peer_id,

@@ -254,6 +254,15 @@ impl MessageListState {
         Some((peer_id, command))
     }
 
+    /// Clear in-flight history loading flags after a runtime error so the chat
+    /// pane never stays stuck in a loading state.
+    pub fn clear_loading_on_error(&mut self) {
+        self.loading_history = false;
+        self.loading_older = false;
+        self.loading_newer = false;
+        self.pending_page = None;
+    }
+
     fn oldest_positive_id(&self) -> Option<MessageId> {
         self.messages
             .iter()

@@ -6,6 +6,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::StoreResult;
 
 pub const FTS_TABLE: &str = "messages_fts";
+const FTS_ROWID_VERSION_KEY: &str = "fts_rowid_version";
+const FTS_ROWID_VERSION: &str = "2";
 
 /// Whether the current SQLite build can create FTS5 virtual tables.
 pub fn fts5_available(conn: &Connection) -> bool {
@@ -22,7 +24,7 @@ pub fn fts5_available(conn: &Connection) -> bool {
 /// The selected backend is recorded in `meta.search_backend` (`fts5` or `like`).
 pub fn ensure_index(conn: &Connection) -> StoreResult<SearchBackend> {
     if backend(conn)? == SearchBackend::Fts5 {
-        if fts_needs_backfill(conn)? {
+        if !fts_rowid_aligned(conn)? || fts_needs_backfill(conn)? {
             backfill(conn)?;
         }
         return Ok(SearchBackend::Fts5);
@@ -38,7 +40,7 @@ pub fn ensure_index(conn: &Connection) -> StoreResult<SearchBackend> {
         )?;
         let backend = SearchBackend::Fts5;
         record_backend(conn, backend)?;
-        if !existed || fts_needs_backfill(conn)? {
+        if !existed || !fts_rowid_aligned(conn)? || fts_needs_backfill(conn)? {
             backfill(conn)?;
         }
         Ok(backend)
@@ -104,6 +106,17 @@ fn record_backend(conn: &Connection, backend: SearchBackend) -> StoreResult<()> 
     Ok(())
 }
 
+fn fts_rowid_aligned(conn: &Connection) -> StoreResult<bool> {
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = ?1",
+            params![FTS_ROWID_VERSION_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(value.as_deref() == Some(FTS_ROWID_VERSION))
+}
+
 fn fts_needs_backfill(conn: &Connection) -> StoreResult<bool> {
     let fts_rows: i64 =
         conn.query_row("SELECT COUNT(*) FROM messages_fts", [], |row| row.get(0))?;
@@ -122,23 +135,53 @@ fn backfill(conn: &Connection) -> StoreResult<()> {
     let tx = conn.unchecked_transaction()?;
     {
         tx.execute("DELETE FROM messages_fts", [])?;
-        let mut stmt =
-            tx.prepare("SELECT peer_id, message_id, search_text FROM messages WHERE deleted = 0")?;
+        let mut stmt = tx.prepare(
+            "SELECT rowid, peer_id, message_id, search_text FROM messages WHERE deleted = 0",
+        )?;
         let rows = stmt.query_map([], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,
-                row.get::<_, String>(2)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
             ))
         })?;
-        let mut insert =
-            tx.prepare("INSERT INTO messages_fts (text, peer_id, message_id) VALUES (?1, ?2, ?3)")?;
+        let mut insert = tx.prepare(
+            "INSERT INTO messages_fts (rowid, text, peer_id, message_id) VALUES (?1, ?2, ?3, ?4)",
+        )?;
         for row in rows {
-            let (peer_id, message_id, text) = row?;
-            insert.execute(params![text, peer_id, message_id])?;
+            let (rowid, peer_id, message_id, text) = row?;
+            insert.execute(params![rowid, text, peer_id, message_id])?;
         }
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![FTS_ROWID_VERSION_KEY, FTS_ROWID_VERSION],
+        )?;
     }
     tx.commit()?;
+    Ok(())
+}
+
+/// Keep the FTS table in sync with one message row using O(log N) `rowid` lookup.
+pub fn index_message_by_rowid(
+    conn: &Connection,
+    rowid: i64,
+    peer_id: i64,
+    message_id: i64,
+    text: &str,
+    deleted: bool,
+) -> StoreResult<()> {
+    if !fts_table_exists(conn)? {
+        return Ok(());
+    }
+    conn.execute("DELETE FROM messages_fts WHERE rowid = ?1", params![rowid])?;
+    if !deleted {
+        conn.execute(
+            "INSERT INTO messages_fts (rowid, text, peer_id, message_id) VALUES (?1, ?2, ?3, ?4)",
+            params![rowid, text, peer_id, message_id],
+        )?;
+    }
     Ok(())
 }
 
@@ -153,15 +196,15 @@ pub fn index_message(
     if !fts_table_exists(conn)? {
         return Ok(());
     }
-    conn.execute(
-        "DELETE FROM messages_fts WHERE peer_id = ?1 AND message_id = ?2",
-        params![peer_id, message_id],
-    )?;
-    if !deleted {
-        conn.execute(
-            "INSERT INTO messages_fts (text, peer_id, message_id) VALUES (?1, ?2, ?3)",
-            params![text, peer_id, message_id],
-        )?;
+    let rowid: Option<i64> = conn
+        .query_row(
+            "SELECT rowid FROM messages WHERE peer_id = ?1 AND message_id = ?2",
+            params![peer_id, message_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(rowid) = rowid {
+        index_message_by_rowid(conn, rowid, peer_id, message_id, text, deleted)?;
     }
     Ok(())
 }
@@ -209,8 +252,7 @@ pub fn count_search_matches(conn: &Connection, query: &str) -> StoreResult<usize
     let count: i64 = match backend(conn)? {
         SearchBackend::Fts5 => conn.query_row(
             "SELECT COUNT(*) FROM messages_fts
-             JOIN messages m ON m.peer_id = messages_fts.peer_id
-                AND m.message_id = messages_fts.message_id
+             JOIN messages m ON m.rowid = messages_fts.rowid
              WHERE messages_fts MATCH ?1 AND m.deleted = 0",
             params![fts_query(trimmed)],
             |row| row.get(0),
@@ -235,8 +277,7 @@ fn search_fts(
     let mut stmt = conn.prepare(
         "SELECT messages_fts.peer_id, messages_fts.message_id, m.text
          FROM messages_fts
-         JOIN messages m ON m.peer_id = messages_fts.peer_id
-            AND m.message_id = messages_fts.message_id
+         JOIN messages m ON m.rowid = messages_fts.rowid
          WHERE messages_fts MATCH ?1 AND m.deleted = 0
          ORDER BY bm25(messages_fts) ASC, m.date DESC, m.message_id DESC
          LIMIT ?2 OFFSET ?3",
@@ -361,6 +402,61 @@ mod tests {
         conn.execute("DELETE FROM messages_fts", []).unwrap();
         ensure_index(conn).unwrap();
         assert_eq!(search_messages(conn, "hello", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_ensure_index_migrates_legacy_unaligned_fts_rowids() {
+        let store = Store::open_in_memory().unwrap();
+        let conn = store.connection();
+        crate::messages::upsert_message(conn, &sample(10, "alpha beta")).unwrap();
+        // Simulate legacy FTS rows with mismatched rowids and no version marker.
+        conn.execute("DELETE FROM messages_fts", []).unwrap();
+        conn.execute(
+            "INSERT INTO messages_fts (rowid, text, peer_id, message_id) VALUES (9999, 'alpha beta', 10, 10)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "DELETE FROM meta WHERE key = ?1",
+            params![FTS_ROWID_VERSION_KEY],
+        )
+        .unwrap();
+
+        ensure_index(conn).unwrap();
+        let msg_rowid: i64 = conn
+            .query_row(
+                "SELECT rowid FROM messages WHERE peer_id = 10 AND message_id = 10",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let fts_rowid: i64 = conn
+            .query_row(
+                "SELECT rowid FROM messages_fts WHERE peer_id = 10 AND message_id = 10",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(msg_rowid, fts_rowid);
+        assert_eq!(search_messages(conn, "alpha", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_reupserting_unchanged_message_skips_fts_write() {
+        let store = Store::open_in_memory().unwrap();
+        let conn = store.connection();
+        let msg = sample(1, "steady text");
+        crate::messages::upsert_message(conn, &msg).unwrap();
+        let before: i64 = conn
+            .query_row("SELECT total_changes()", [], |row| row.get(0))
+            .unwrap();
+        crate::messages::upsert_message(conn, &msg).unwrap();
+        let after: i64 = conn
+            .query_row("SELECT total_changes()", [], |row| row.get(0))
+            .unwrap();
+        // Only the messages table upsert runs (1 change); FTS delete+insert is skipped.
+        assert_eq!(after - before, 1);
+        assert_eq!(search_messages(conn, "steady", 10).unwrap().len(), 1);
     }
 
     fn sample(message_id: i64, text: &str) -> crate::messages::NewMessage {

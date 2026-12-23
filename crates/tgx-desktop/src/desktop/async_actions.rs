@@ -109,6 +109,12 @@ impl Desktop {
 
         if let Some(peer_id) = effects.history_loaded_peer {
             if active_peer == Some(peer_id) {
+                if let Some(app) = self.app.as_ref() {
+                    if !app.main.chat_pane.messages.is_empty() {
+                        self.history_cache
+                            .insert(peer_id, app.main.chat_pane.messages.clone());
+                    }
+                }
                 if let Some(task) = self.scan_disk_thumbnails_for_active_chat(peer_id) {
                     tasks.push(task);
                 }
@@ -125,6 +131,43 @@ impl Desktop {
         peer_id: PeerId,
         jump_message: Option<MessageId>,
     ) -> Task<Message> {
+        // Re-clicking the currently open chat must not wipe its loaded messages.
+        let already_open = self
+            .app
+            .as_ref()
+            .is_some_and(|app| app.main.chat_pane.peer_id == Some(peer_id));
+        if already_open {
+            let mut jump_cmd = None;
+            if let Some(app) = self.app.as_mut() {
+                app.main.news.close();
+                if let Some(message_id) = jump_message {
+                    if !app.main.request_jump_to_message(peer_id, message_id) {
+                        jump_cmd = Some(Command::LoadMessage {
+                            peer_id,
+                            message_id,
+                        });
+                    }
+                }
+            }
+            self.sync_message_scroll();
+            let mut tasks = vec![self.message_scroll_task()];
+            if let Some(cmd) = jump_cmd {
+                tasks.push(self.dispatch_command(cmd));
+            }
+            return Task::batch(tasks);
+        }
+
+        // Snapshot outgoing chat messages into the 64-chat LRU cache before switching.
+        if let Some(app) = self.app.as_ref() {
+            if let Some(prev_peer) = app.main.chat_pane.peer_id {
+                if !app.main.chat_pane.messages.is_empty() {
+                    self.history_cache
+                        .insert(prev_peer, app.main.chat_pane.messages.clone());
+                }
+            }
+        }
+
+        let cached_ram = self.history_cache.get(peer_id);
         let mut tasks = Vec::new();
         let initial_limit = initial_window_limit(self.message_scroll.viewport_height());
         let (store, self_peer_id, needs_store_history, prev_draft, outbox_cmds) = {
@@ -145,18 +188,13 @@ impl Desktop {
             } else {
                 None
             };
-            let self_peer_id = app
-                .self_peer
-                .as_ref()
-                .map(|peer| peer.id)
-                .or(app.main.chat_pane.self_peer_id)
-                .or_else(|| {
-                    app.active_account
-                        .as_ref()
-                        .and_then(|id| id.0.parse::<i64>().ok())
-                        .map(PeerId)
-                });
+            let self_peer_id = super::chat_cache::resolve_self_peer_id(app);
             app.main.open_chat(peer_id);
+            if !app.main.chat_pane.cached_loaded {
+                if let Some(messages) = cached_ram {
+                    app.main.apply_cached_history(peer_id, messages);
+                }
+            }
             for entry in app.main.composer.outbox.pending_for_peer(peer_id) {
                 app.main
                     .chat_pane
@@ -195,6 +233,12 @@ impl Desktop {
             tasks.push(self.dispatch_command(command));
         }
 
+        if !needs_store_history {
+            if let Some(task) = self.scan_disk_thumbnails_for_active_chat(peer_id) {
+                tasks.push(task);
+            }
+        }
+
         if let Some(store) = store {
             if let Some(snapshot) = prev_draft {
                 tasks.push(persist_draft_task(store.clone(), snapshot));
@@ -222,8 +266,19 @@ impl Desktop {
                         None
                     };
                     let draft = store.get_draft(peer_id.0).await.ok().flatten();
-                    let thumbs = match (&cache_root, &messages) {
-                        (Some(root), Some(msgs)) => scan_cached_thumbs(root, peer_id, msgs),
+                    let thumbs = match (cache_root, messages.as_ref()) {
+                        (Some(root), Some(msgs)) => {
+                            let ids: Vec<MessageId> = msgs
+                                .iter()
+                                .filter(|msg| msg.media.is_some())
+                                .map(|msg| msg.id)
+                                .collect();
+                            tokio::task::spawn_blocking(move || {
+                                scan_cached_thumb_ids(&root, peer_id, &ids)
+                            })
+                            .await
+                            .unwrap_or_default()
+                        }
                         _ => Vec::new(),
                     };
                     (peer_id, messages, draft, thumbs)
@@ -235,11 +290,51 @@ impl Desktop {
                     cached_thumbs,
                 },
             ));
-        } else if let Some(task) = self.scan_disk_thumbnails_for_active_chat(peer_id) {
-            tasks.push(task);
+        } else if needs_store_history {
+            if let Some(task) = self.scan_disk_thumbnails_for_active_chat(peer_id) {
+                tasks.push(task);
+            }
         }
 
         Task::batch(tasks)
+    }
+
+    pub(super) fn handle_chat_history_prewarmed(
+        &mut self,
+        entries: Vec<(PeerId, Vec<CoreMessage>)>,
+    ) -> Task<Message> {
+        let mut active_hydrated = None;
+        for (peer_id, messages) in entries {
+            self.history_cache
+                .insert_if_absent(peer_id, messages.clone());
+            if let Some(app) = self.app.as_mut() {
+                if app.main.chat_pane.peer_id == Some(peer_id)
+                    && !app.main.chat_pane.cached_loaded
+                    && !app.main.chat_pane.history_loaded
+                    && !messages.is_empty()
+                {
+                    app.main.apply_cached_history(peer_id, messages);
+                    for entry in app.main.composer.outbox.pending_for_peer(peer_id) {
+                        app.main
+                            .chat_pane
+                            .upsert_message(entry.optimistic_message());
+                    }
+                    active_hydrated = Some(peer_id);
+                }
+            }
+        }
+        if let Some(peer_id) = active_hydrated {
+            self.sync_message_scroll();
+            let mut tasks = vec![self.message_scroll_task()];
+            if let Some(task) = self.scan_disk_thumbnails_for_active_chat(peer_id) {
+                tasks.push(task);
+            }
+            for cmd in self.visible_media_thumbnail_commands() {
+                tasks.push(self.dispatch_command(cmd));
+            }
+            return Task::batch(tasks);
+        }
+        Task::none()
     }
 
     pub(super) fn handle_chat_cache_hydrated(
@@ -255,6 +350,9 @@ impl Desktop {
                 return Task::none();
             }
             if let Some(messages) = messages {
+                if !messages.is_empty() {
+                    self.history_cache.insert(peer_id, messages.clone());
+                }
                 if !app.main.chat_pane.cached_loaded && !app.main.chat_pane.history_loaded {
                     app.main.apply_cached_history(peer_id, messages);
                     for entry in app.main.composer.outbox.pending_for_peer(peer_id) {
@@ -569,6 +667,7 @@ impl Desktop {
 
     pub(super) fn confirm_clear_cache_non_blocking(&mut self) -> Task<Message> {
         clear_image_caches();
+        self.history_cache.clear();
         let Some(app) = self.app.as_mut() else {
             return Task::none();
         };
@@ -604,6 +703,7 @@ impl Desktop {
         app.screen = Screen::Intro;
         app.auth.reset_for_relogin();
         clear_image_caches();
+        self.history_cache.clear();
         self.player.stop();
         self.video_frame_handle = None;
         self.media_viewer_open = false;

@@ -23,6 +23,7 @@
 
 pub mod accounts;
 pub mod actor;
+mod actor_reader;
 pub mod avatars;
 pub mod cache;
 pub mod chats;

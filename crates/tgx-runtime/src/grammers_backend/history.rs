@@ -6,8 +6,8 @@ use tgx_core::api::{ApiError, HistoryDirection};
 
 use super::*;
 use crate::avatars::{
-    avatar_cache_dir, avatar_file_path, cached_avatar_path, chat_photo_for_ref, peer_photo_id,
-    spawn_avatar_downloads, AvatarDownloadJob,
+    avatar_cache_dir, avatar_file_path, chat_photo_for_ref, peer_photo_id,
+    scan_cached_avatar_files, spawn_avatar_downloads, AvatarDownloadJob,
 };
 use crate::backend::{BackendUpdate, DialogPage, HistoryPage, UpdateEnvelope};
 use crate::convert::{
@@ -32,7 +32,14 @@ impl GrammersBackend {
         let mut batch_peers = Vec::new();
         let mut batch_previews = Vec::new();
         let avatar_dir = avatar_cache_dir();
-        let cached_fallbacks = tgx_store::avatars::scan_cached_avatars_in_dir(&avatar_dir);
+        let scan_dir = avatar_dir.clone();
+        let (cached_exact, cached_fallbacks) = tokio::task::spawn_blocking(move || {
+            let exact = scan_cached_avatar_files(&scan_dir);
+            let fallbacks = tgx_store::avatars::scan_cached_avatars_in_dir(&scan_dir);
+            (exact, fallbacks)
+        })
+        .await
+        .unwrap_or_default();
         let updates_tx = self.inner.updates_tx.clone();
         while let Some(dialog) = iter.next().await.map_err(invocation_error)? {
             let mut model_peer = convert_peer(dialog.peer());
@@ -41,17 +48,18 @@ impl GrammersBackend {
             self.cache_peer_ref(peer_id, peer_ref);
 
             let photo_id = peer_photo_id(dialog.peer());
-            if let Some(cached) = cached_avatar_path(&avatar_dir, peer_id, photo_id) {
-                model_peer.avatar_ref = Some(cached);
+            let exact_path = photo_id.map(|pid| avatar_file_path(&avatar_dir, peer_id, pid));
+            if let Some(path) = exact_path.as_ref().filter(|p| cached_exact.contains(*p)) {
+                model_peer.avatar_ref = Some(path.to_string_lossy().into_owned());
             } else {
                 if let Some(cached) = cached_fallbacks.get(&peer_id.0) {
                     model_peer.avatar_ref = Some(cached.clone());
                 }
-                if let Some(pid) = photo_id {
+                if let (Some(pid), Some(target)) = (photo_id, exact_path) {
                     avatar_jobs.push(AvatarDownloadJob {
                         peer: model_peer.clone(),
                         photo: chat_photo_for_ref(peer_ref, pid, false),
-                        target: avatar_file_path(&avatar_dir, peer_id, pid),
+                        target,
                     });
                 }
             }

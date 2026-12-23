@@ -61,6 +61,13 @@ pub enum PageDirection {
 pub fn upsert_message(conn: &Connection, message: &NewMessage) -> StoreResult<()> {
     let now = now_unix();
     let search_text = message.text.to_ascii_lowercase();
+    let existing: Option<(i64, String, i64)> = conn
+        .query_row(
+            "SELECT rowid, search_text, deleted FROM messages WHERE peer_id = ?1 AND message_id = ?2",
+            params![message.peer_id, message.message_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
     conn.execute(
         "INSERT INTO messages
             (peer_id, message_id, sender_id, date, edited_at, text, search_text,
@@ -102,13 +109,23 @@ pub fn upsert_message(conn: &Connection, message: &NewMessage) -> StoreResult<()
             now
         ],
     )?;
-    search::index_message(
-        conn,
-        message.peer_id,
-        message.message_id,
-        &search_text,
-        false,
-    )?;
+    let needs_fts_update = match &existing {
+        Some((_, prev_text, prev_deleted)) => *prev_deleted != 0 || *prev_text != search_text,
+        None => true,
+    };
+    if needs_fts_update {
+        let rowid = existing
+            .map(|(id, _, _)| id)
+            .unwrap_or_else(|| conn.last_insert_rowid());
+        search::index_message_by_rowid(
+            conn,
+            rowid,
+            message.peer_id,
+            message.message_id,
+            &search_text,
+            false,
+        )?;
+    }
     Ok(())
 }
 

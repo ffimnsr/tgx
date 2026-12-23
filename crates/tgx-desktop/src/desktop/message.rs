@@ -31,6 +31,7 @@ pub enum Message {
         draft: Option<DraftRecord>,
         cached_thumbs: Vec<(MessageId, String)>,
     },
+    ChatHistoryPrewarmed(Vec<(PeerId, Vec<CoreMessage>)>),
     DiskThumbnailsReady {
         peer_id: PeerId,
         thumbs: Vec<(MessageId, String)>,

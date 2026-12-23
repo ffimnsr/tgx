@@ -174,6 +174,7 @@ enum ActorReply {
     History {
         peer_id: PeerId,
         anchored: bool,
+        switched_peer: bool,
         page: HistoryPage,
     },
     NewsFeed(NewsFeedPage),
@@ -315,6 +316,8 @@ struct RuntimeActor<B: RuntimeBackend> {
     state: RuntimeState,
     shutdown: CancellationToken,
     reconnect_in_progress: bool,
+    dialogs_in_flight: bool,
+    active_initial_history: Option<(PeerId, RequestId)>,
     auth_request: Option<RequestId>,
 }
 
@@ -345,6 +348,8 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             state: RuntimeState::new(),
             shutdown: CancellationToken::new(),
             reconnect_in_progress: false,
+            dialogs_in_flight: false,
+            active_initial_history: None,
             auth_request: None,
         }
     }

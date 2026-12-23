@@ -119,6 +119,10 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     .await;
                     return;
                 }
+                if self.dialogs_in_flight {
+                    return;
+                }
+                self.dialogs_in_flight = true;
                 let backend = self.backend.clone();
                 self.spawn_request(request_id, RequestKind::LoadDialogs, async move {
                     let page = backend.load_dialogs(folder_id, None, 100).await?;
@@ -216,6 +220,10 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 self.handle_community_command(request_id, command);
             }
             Command::RefreshDialogs => {
+                if self.dialogs_in_flight {
+                    return;
+                }
+                self.dialogs_in_flight = true;
                 let folder_id = self.state.active_folder;
                 let backend = self.backend.clone();
                 self.spawn_request(request_id, RequestKind::LoadDialogs, async move {
@@ -236,8 +244,17 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 limit,
                 direction,
             } => {
+                let switched_peer = self.state.active_peer != Some(peer_id);
                 self.state.active_peer = Some(peer_id);
                 let anchored = anchor.is_some();
+                if !anchored {
+                    if let Some((prev_peer, prev_req)) = self.active_initial_history.take() {
+                        if prev_peer != peer_id {
+                            self.cancel_request(prev_req);
+                        }
+                    }
+                    self.active_initial_history = Some((peer_id, request_id));
+                }
                 let backend = self.backend.clone();
                 self.spawn_request(request_id, RequestKind::LoadHistory, async move {
                     let page = backend
@@ -246,6 +263,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     Ok(ActorReply::History {
                         peer_id,
                         anchored,
+                        switched_peer,
                         page,
                     })
                 });
@@ -282,7 +300,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                         unread_count: 0,
                     })
                     .await;
-                    self.persist_unread(peer_id).await;
+                    self.enqueue_unread_persist(peer_id);
                 }
             }
             Command::SendText {

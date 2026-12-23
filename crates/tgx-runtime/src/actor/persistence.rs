@@ -1,7 +1,7 @@
 use super::support::dialog_record;
 use super::*;
 
-const PERSIST_QUEUE_CAPACITY: usize = 1024;
+const PERSIST_QUEUE_CAPACITY: usize = 4096;
 const PERSIST_BATCH_LIMIT: usize = 512;
 
 enum PersistJob {
@@ -538,23 +538,37 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         }
     }
 
-    pub(super) async fn persist_peer(&self, peer: &Peer) {
+    pub(super) async fn persist_messages_batch(&self, messages: &[Message]) {
         let Some(store) = &self.store else {
             return;
         };
-        let record = peer_record(peer);
-        if let Err(error) = store.upsert_peer(record).await {
+        let records: Vec<NewMessage> = messages.iter().filter_map(message_record).collect();
+        if records.is_empty() {
+            return;
+        }
+        let batch = tgx_store::actor::PersistBatch {
+            messages: records,
+            ..Default::default()
+        };
+        if let Err(error) = store.persist_batch(batch).await {
             self.emit_error(None, ApiError::Storage(error.to_string()))
                 .await;
         }
     }
 
-    pub(super) async fn persist_dialog(&self, dialog: &Dialog) {
+    pub(super) async fn persist_dialogs_and_peers(&self, peers: &[Peer], dialogs: &[Dialog]) {
         let Some(store) = &self.store else {
             return;
         };
-        let record = dialog_record(dialog);
-        if let Err(error) = store.upsert_dialog(record).await {
+        if peers.is_empty() && dialogs.is_empty() {
+            return;
+        }
+        let batch = tgx_store::actor::PersistBatch {
+            peers: peers.iter().map(peer_record).collect(),
+            dialogs: dialogs.iter().map(dialog_record).collect(),
+            ..Default::default()
+        };
+        if let Err(error) = store.persist_batch(batch).await {
             self.emit_error(None, ApiError::Storage(error.to_string()))
                 .await;
         }
@@ -578,19 +592,13 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         }
     }
 
-    pub(super) async fn persist_unread(&self, peer_id: PeerId) {
-        let Some(store) = &self.store else {
-            return;
-        };
+    pub(super) fn enqueue_unread_persist(&self, peer_id: PeerId) {
         let Some(dialog) = self.state.dialogs.get(&peer_id) else {
             return;
         };
         let unread = self.state.unread.get(&peer_id).copied().unwrap_or(0);
         let mut updated = dialog.clone();
         updated.unread_count = unread;
-        if let Err(error) = store.upsert_dialog(dialog_record(&updated)).await {
-            self.emit_error(None, ApiError::Storage(error.to_string()))
-                .await;
-        }
+        self.persist.enqueue_dialog(&updated);
     }
 }

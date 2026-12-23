@@ -18,6 +18,10 @@ const DEFAULT_DC: i32 = 2;
 struct Cache {
     home_dc: i32,
     dc_options: HashMap<i32, DcOption>,
+    /// In-memory mirror of `peer_info` (`bot_api_dialog_id -> (hash, subtype)`)
+    /// so peer lookups and unchanged `cache_peer` calls avoid SQLite I/O.
+    peers: HashMap<i64, (Option<i64>, Option<i64>)>,
+    self_peer_id: Option<i64>,
 }
 
 /// SQLite-backed grammers session compatible with the grammers `SqliteSession`
@@ -75,11 +79,34 @@ impl PersistentSession {
             }
         }
 
+        let mut peers = HashMap::new();
+        let mut self_peer_id = None;
+        {
+            let mut statement =
+                connection.prepare("SELECT peer_id, hash, subtype FROM peer_info")?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, Option<i64>>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (peer_id, hash, subtype) = row?;
+                if subtype.is_some_and(|s| s & 1 != 0) && self_peer_id.is_none() {
+                    self_peer_id = Some(peer_id);
+                }
+                peers.insert(peer_id, (hash, subtype));
+            }
+        }
+
         Ok(Self {
             connection: Mutex::new(connection),
             cache: Mutex::new(Cache {
                 home_dc,
                 dc_options,
+                peers,
+                self_peer_id,
             }),
         })
     }
@@ -258,45 +285,27 @@ impl Session for PersistentSession {
 
     fn peer(&self, peer: PeerId) -> BoxFuture<'_, Result<Option<PeerInfo>, Self::Error>> {
         Box::pin(async move {
-            let Ok(connection) = self.connection.lock() else {
-                return Ok(None);
-            };
             let is_self = peer == PeerId::self_user();
-            let row = if is_self {
-                connection
-                    .query_row(
-                        "SELECT peer_id, hash, subtype FROM peer_info WHERE subtype & 1 != 0 LIMIT 1",
-                        [],
-                        |row| {
-                            Ok((
-                                row.get::<_, i64>(0)?,
-                                row.get::<_, Option<i64>>(1)?,
-                                row.get::<_, Option<i64>>(2)?,
-                            ))
-                        },
-                    )
-                    .optional()
-                    .ok()
-                    .flatten()
-            } else {
-                let Some(peer_id) = peer.bot_api_dialog_id() else {
+            let row = {
+                let Ok(cache) = self.cache.lock() else {
                     return Ok(None);
                 };
-                connection
-                    .query_row(
-                        "SELECT peer_id, hash, subtype FROM peer_info WHERE peer_id = ?1 LIMIT 1",
-                        params![peer_id],
-                        |row| {
-                            Ok((
-                                row.get::<_, i64>(0)?,
-                                row.get::<_, Option<i64>>(1)?,
-                                row.get::<_, Option<i64>>(2)?,
-                            ))
-                        },
-                    )
-                    .optional()
-                    .ok()
-                    .flatten()
+                if is_self {
+                    cache.self_peer_id.and_then(|id| {
+                        cache
+                            .peers
+                            .get(&id)
+                            .map(|&(hash, subtype)| (id, hash, subtype))
+                    })
+                } else {
+                    let Some(peer_id) = peer.bot_api_dialog_id() else {
+                        return Ok(None);
+                    };
+                    cache
+                        .peers
+                        .get(&peer_id)
+                        .map(|&(hash, subtype)| (peer_id, hash, subtype))
+                }
             };
             let Some((stored_id, hash, subtype)) = row else {
                 return Ok(None);
@@ -328,18 +337,34 @@ impl Session for PersistentSession {
 
     fn cache_peer(&self, peer: PeerInfo) -> BoxFuture<'_, Result<(), Self::Error>> {
         Box::pin(async move {
-            let Ok(connection) = self.connection.lock() else {
-                return Ok(());
-            };
             let Some(peer_id) = peer.id().bot_api_dialog_id() else {
                 return Ok(());
             };
             let hash = peer.auth().map(|auth| auth.hash());
             let subtype = subtype_for_peer(&peer);
-            let _ = connection.execute(
-                "INSERT OR REPLACE INTO peer_info (peer_id, hash, subtype) VALUES (?1, ?2, ?3)",
-                params![peer_id, hash, subtype],
-            );
+            let changed = {
+                let Ok(mut cache) = self.cache.lock() else {
+                    return Ok(());
+                };
+                if cache.peers.get(&peer_id) == Some(&(hash, subtype)) {
+                    false
+                } else {
+                    if subtype.is_some_and(|s| s & 1 != 0) {
+                        cache.self_peer_id = Some(peer_id);
+                    }
+                    cache.peers.insert(peer_id, (hash, subtype));
+                    true
+                }
+            };
+            if !changed {
+                return Ok(());
+            }
+            if let Ok(connection) = self.connection.lock() {
+                let _ = connection.execute(
+                    "INSERT OR REPLACE INTO peer_info (peer_id, hash, subtype) VALUES (?1, ?2, ?3)",
+                    params![peer_id, hash, subtype],
+                );
+            }
             Ok(())
         })
     }
@@ -491,5 +516,46 @@ mod tests {
         assert_eq!(state.pts, 100);
         assert!(state.channels.contains(&ChannelState { id: 42, pts: 7 }));
         assert!(state.channels.contains(&ChannelState { id: 99, pts: 3 }));
+    }
+
+    #[tokio::test]
+    async fn cache_peer_is_in_memory_and_skips_unchanged_sqlite_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session");
+        let session = PersistentSession::open(&path).unwrap();
+        let peer = PeerInfo::User {
+            id: 777,
+            auth: Some(PeerAuth::from_hash(12345)),
+            bot: Some(false),
+            is_self: Some(true),
+        };
+        session.cache_peer(peer.clone()).await.unwrap();
+        let before: i64 = session
+            .connection
+            .lock()
+            .unwrap()
+            .query_row("SELECT total_changes()", [], |row| row.get(0))
+            .unwrap();
+        // Caching identical peer again must not touch SQLite.
+        session.cache_peer(peer.clone()).await.unwrap();
+        let after: i64 = session
+            .connection
+            .lock()
+            .unwrap()
+            .query_row("SELECT total_changes()", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(before, after);
+
+        // Reopening loads peer_info into memory and serves both by id and self_user.
+        drop(session);
+        let reopened = PersistentSession::open(&path).unwrap();
+        assert_eq!(
+            reopened.peer(PeerId::self_user()).await.unwrap(),
+            Some(peer.clone())
+        );
+        assert_eq!(
+            reopened.peer(PeerId::user(777).unwrap()).await.unwrap(),
+            Some(peer)
+        );
     }
 }

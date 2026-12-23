@@ -927,3 +927,51 @@ async fn folder_switch_reuses_fully_loaded_dialogs_without_backend_refetch() {
     assert_eq!(calls_after_switch, 1);
     handle.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn switching_back_to_visited_peer_emits_full_history_page() {
+    let fake = FakeBackend::new("1");
+    let a1 = message(10, 1, "hello from A");
+    let b1 = message(20, 1, "hello from B");
+    fake.push_history(Ok(HistoryPage {
+        messages: vec![a1.clone()],
+        has_more: false,
+    }));
+    fake.push_history(Ok(HistoryPage {
+        messages: vec![b1.clone()],
+        has_more: false,
+    }));
+    fake.push_history(Ok(HistoryPage {
+        messages: vec![a1.clone()],
+        has_more: false,
+    }));
+    let handle = spawn_runtime(fake, None, config("1"));
+
+    for peer_id in [PeerId(10), PeerId(20), PeerId(10)] {
+        handle
+            .send(Command::LoadHistory {
+                peer_id,
+                anchor: None,
+                limit: 30,
+                direction: HistoryDirection::Older,
+            })
+            .await
+            .unwrap();
+        let event = recv_matching(&handle, |event| {
+            matches!(event, Event::HistoryPageLoaded { .. })
+        })
+        .await;
+        match event {
+            Event::HistoryPageLoaded {
+                peer_id: loaded_peer,
+                messages,
+                ..
+            } => {
+                assert_eq!(loaded_peer, peer_id);
+                assert_eq!(messages.len(), 1);
+            }
+            _ => unreachable!(),
+        }
+    }
+    handle.shutdown().await.unwrap();
+}

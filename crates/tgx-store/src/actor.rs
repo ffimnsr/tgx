@@ -10,6 +10,7 @@ use std::path::Path;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::accounts::{self, AccountRecord, LocalDataReport};
+use crate::actor_reader::{spawn_reader_actor, ReadOp, ReaderHandle};
 use crate::cache::{self, CleanupReport};
 use crate::chats::{self, DialogRecord, FolderRecord, PeerRecord};
 use crate::drafts::{self, DraftRecord};
@@ -17,7 +18,7 @@ use crate::error::{StoreError, StoreResult};
 use crate::maintenance::{self, MaintenanceReport};
 use crate::messages::{self, MessageRecord, NewMessage, PageDirection};
 use crate::outbox::{self, OutboxRecord};
-use crate::search::{self, SearchHit};
+use crate::search::SearchHit;
 use crate::state::{self, DownloadRecord, MediaCacheEntry};
 use crate::store::Store;
 
@@ -53,11 +54,6 @@ enum ActorOp {
         message_id: i64,
         reply: Reply<bool>,
     },
-    GetMessage {
-        peer_id: i64,
-        message_id: i64,
-        reply: Reply<Option<MessageRecord>>,
-    },
     UpsertPeer {
         peer: PeerRecord,
         reply: Reply<()>,
@@ -65,12 +61,6 @@ enum ActorOp {
     UpsertFolder {
         folder: FolderRecord,
         reply: Reply<()>,
-    },
-    ListFolders {
-        reply: Reply<Vec<FolderRecord>>,
-    },
-    ListPeers {
-        reply: Reply<Vec<PeerRecord>>,
     },
     RemoveAccount {
         account_id: i64,
@@ -88,10 +78,6 @@ enum ActorOp {
         draft: DraftRecord,
         reply: Reply<()>,
     },
-    GetDraft {
-        peer_id: i64,
-        reply: Reply<Option<DraftRecord>>,
-    },
     DeleteDraft {
         peer_id: i64,
         reply: Reply<bool>,
@@ -100,32 +86,13 @@ enum ActorOp {
         record: OutboxRecord,
         reply: Reply<()>,
     },
-    ListOutbox {
-        reply: Reply<Vec<OutboxRecord>>,
-    },
     DeleteOutbox {
         local_id: String,
         reply: Reply<bool>,
     },
-    PageMessages {
-        peer_id: i64,
-        anchor: Option<i64>,
-        direction: PageDirection,
-        limit: usize,
-        reply: Reply<Vec<MessageRecord>>,
-    },
-    SearchMessages {
-        query: String,
-        offset: usize,
-        limit: usize,
-        reply: Reply<Vec<SearchHit>>,
-    },
     AddAccount {
         account: AccountRecord,
         reply: Reply<()>,
-    },
-    ListAccounts {
-        reply: Reply<Vec<AccountRecord>>,
     },
     ActivateAccount {
         account_id: i64,
@@ -135,43 +102,23 @@ enum ActorOp {
         dialog: DialogRecord,
         reply: Reply<()>,
     },
-    ListDialogs {
-        folder_id: Option<i64>,
-        reply: Reply<Vec<DialogRecord>>,
-    },
     SetSyncState {
         key: String,
         value_json: String,
         reply: Reply<()>,
-    },
-    GetSyncState {
-        key: String,
-        reply: Reply<Option<String>>,
     },
     SetSettingJson {
         key: String,
         value_json: String,
         reply: Reply<u32>,
     },
-    GetSettingJson {
-        key: String,
-        reply: Reply<Option<(String, u32)>>,
-    },
     UpsertDownload {
         record: DownloadRecord,
         reply: Reply<i64>,
     },
-    ListDownloads {
-        status: Option<String>,
-        reply: Reply<Vec<DownloadRecord>>,
-    },
     UpsertMediaCache {
         entry: MediaCacheEntry,
         reply: Reply<()>,
-    },
-    GetMediaCache {
-        key: String,
-        reply: Reply<Option<MediaCacheEntry>>,
     },
     Maintenance {
         reply: Reply<MaintenanceReport>,
@@ -185,9 +132,6 @@ enum ActorOp {
         limit_bytes: u64,
         reply: Reply<CleanupReport>,
     },
-    MediaCacheUsage {
-        reply: Reply<(u64, u64)>,
-    },
     PersistBatch {
         batch: PersistBatch,
         reply: Reply<()>,
@@ -197,16 +141,19 @@ enum ActorOp {
     },
 }
 
-/// Cloneable handle to the store actor.
+/// Cloneable handle to the store actor (writer + dedicated WAL reader).
 #[derive(Clone)]
 pub struct StoreHandle {
     tx: mpsc::Sender<ActorOp>,
+    reader: ReaderHandle,
 }
 
 /// Spawn a store actor for `db_path` with bounded queue `capacity`.
 pub fn spawn_store_actor(db_path: impl AsRef<Path>, capacity: usize) -> StoreResult<StoreHandle> {
     let capacity = capacity.max(1);
-    let store = Store::open(db_path)?;
+    let path = db_path.as_ref();
+    let store = Store::open(path)?;
+    let reader = spawn_reader_actor(path, capacity)?;
     let (tx, mut rx) = mpsc::channel::<ActorOp>(capacity);
     std::thread::Builder::new()
         .name("tgx-store-actor".into())
@@ -218,7 +165,7 @@ pub fn spawn_store_actor(db_path: impl AsRef<Path>, capacity: usize) -> StoreRes
             }
         })
         .map_err(|e| StoreError::io("tgx-store-actor", e))?;
-    Ok(StoreHandle { tx })
+    Ok(StoreHandle { tx, reader })
 }
 
 fn handle_op(store: &Store, op: ActorOp) -> bool {
@@ -258,13 +205,6 @@ fn handle_op(store: &Store, op: ActorOp) -> bool {
             let result = in_tx(conn, |tx| messages::delete_message(tx, peer_id, message_id));
             let _ = reply.send(result);
         }
-        ActorOp::GetMessage {
-            peer_id,
-            message_id,
-            reply,
-        } => {
-            let _ = reply.send(messages::get_message(conn, peer_id, message_id));
-        }
         ActorOp::UpsertPeer { peer, reply } => {
             let result = in_tx(conn, |tx| chats::upsert_peer(tx, &peer));
             let _ = reply.send(result);
@@ -272,12 +212,6 @@ fn handle_op(store: &Store, op: ActorOp) -> bool {
         ActorOp::UpsertFolder { folder, reply } => {
             let result = in_tx(conn, |tx| chats::upsert_folder(tx, &folder));
             let _ = reply.send(result);
-        }
-        ActorOp::ListFolders { reply } => {
-            let _ = reply.send(chats::list_folders(conn));
-        }
-        ActorOp::ListPeers { reply } => {
-            let _ = reply.send(chats::list_peers(conn));
         }
         ActorOp::RemoveAccount { account_id, reply } => {
             let result = in_tx(conn, |tx| accounts::remove_account(tx, account_id));
@@ -298,9 +232,6 @@ fn handle_op(store: &Store, op: ActorOp) -> bool {
             let result = in_tx(conn, |tx| drafts::upsert_draft(tx, &draft));
             let _ = reply.send(result);
         }
-        ActorOp::GetDraft { peer_id, reply } => {
-            let _ = reply.send(drafts::get_draft(conn, peer_id));
-        }
         ActorOp::DeleteDraft { peer_id, reply } => {
             let result = in_tx(conn, |tx| drafts::delete_draft(tx, peer_id));
             let _ = reply.send(result);
@@ -309,38 +240,13 @@ fn handle_op(store: &Store, op: ActorOp) -> bool {
             let result = in_tx(conn, |tx| outbox::upsert_outbox(tx, &record));
             let _ = reply.send(result);
         }
-        ActorOp::ListOutbox { reply } => {
-            let _ = reply.send(outbox::list_outbox(conn));
-        }
         ActorOp::DeleteOutbox { local_id, reply } => {
             let result = in_tx(conn, |tx| outbox::delete_outbox(tx, &local_id));
-            let _ = reply.send(result);
-        }
-        ActorOp::PageMessages {
-            peer_id,
-            anchor,
-            direction,
-            limit,
-            reply,
-        } => {
-            let result = messages::page_messages(conn, peer_id, anchor, direction, limit);
-            let _ = reply.send(result);
-        }
-        ActorOp::SearchMessages {
-            query,
-            offset,
-            limit,
-            reply,
-        } => {
-            let result = search::search_messages_page(conn, &query, offset, limit);
             let _ = reply.send(result);
         }
         ActorOp::AddAccount { account, reply } => {
             let result = in_tx(conn, |tx| accounts::add_account(tx, &account));
             let _ = reply.send(result);
-        }
-        ActorOp::ListAccounts { reply } => {
-            let _ = reply.send(accounts::list_accounts(conn));
         }
         ActorOp::ActivateAccount { account_id, reply } => {
             let result = in_tx(conn, |tx| accounts::activate_account(tx, account_id));
@@ -350,9 +256,6 @@ fn handle_op(store: &Store, op: ActorOp) -> bool {
             let result = in_tx(conn, |tx| chats::upsert_dialog(tx, &dialog));
             let _ = reply.send(result);
         }
-        ActorOp::ListDialogs { folder_id, reply } => {
-            let _ = reply.send(chats::list_dialogs(conn, folder_id));
-        }
         ActorOp::SetSyncState {
             key,
             value_json,
@@ -360,9 +263,6 @@ fn handle_op(store: &Store, op: ActorOp) -> bool {
         } => {
             let result = in_tx(conn, |tx| state::set_sync_state(tx, &key, &value_json));
             let _ = reply.send(result);
-        }
-        ActorOp::GetSyncState { key, reply } => {
-            let _ = reply.send(state::get_sync_state(conn, &key));
         }
         ActorOp::SetSettingJson {
             key,
@@ -372,22 +272,13 @@ fn handle_op(store: &Store, op: ActorOp) -> bool {
             let result = in_tx(conn, |tx| state::set_setting_json(tx, &key, &value_json));
             let _ = reply.send(result);
         }
-        ActorOp::GetSettingJson { key, reply } => {
-            let _ = reply.send(state::get_setting_json(conn, &key));
-        }
         ActorOp::UpsertDownload { record, reply } => {
             let result = in_tx(conn, |tx| state::upsert_download(tx, &record));
             let _ = reply.send(result);
         }
-        ActorOp::ListDownloads { status, reply } => {
-            let _ = reply.send(state::list_downloads(conn, status.as_deref()));
-        }
         ActorOp::UpsertMediaCache { entry, reply } => {
             let result = in_tx(conn, |tx| state::upsert_media_cache(tx, &entry));
             let _ = reply.send(result);
-        }
-        ActorOp::GetMediaCache { key, reply } => {
-            let _ = reply.send(state::get_media_cache(conn, &key));
         }
         ActorOp::Maintenance { reply } => {
             let result = maintenance::run_maintenance(conn);
@@ -406,9 +297,6 @@ fn handle_op(store: &Store, op: ActorOp) -> bool {
                 cache::enforce_cache_limit(tx, &cache_root, limit_bytes)
             });
             let _ = reply.send(result);
-        }
-        ActorOp::MediaCacheUsage { reply } => {
-            let _ = reply.send(cache::media_cache_usage(conn));
         }
         ActorOp::PersistBatch { batch, reply } => {
             let result = in_tx(conn, |tx| {
@@ -496,12 +384,13 @@ impl StoreHandle {
         peer_id: i64,
         message_id: i64,
     ) -> StoreResult<Option<MessageRecord>> {
-        self.request(|reply| ActorOp::GetMessage {
-            peer_id,
-            message_id,
-            reply,
-        })
-        .await
+        self.reader
+            .request(|reply| ReadOp::GetMessage {
+                peer_id,
+                message_id,
+                reply,
+            })
+            .await
     }
 
     pub async fn upsert_peer(&self, peer: PeerRecord) -> StoreResult<()> {
@@ -515,11 +404,15 @@ impl StoreHandle {
     }
 
     pub async fn list_folders(&self) -> StoreResult<Vec<FolderRecord>> {
-        self.request(|reply| ActorOp::ListFolders { reply }).await
+        self.reader
+            .request(|reply| ReadOp::ListFolders { reply })
+            .await
     }
 
     pub async fn list_peers(&self) -> StoreResult<Vec<PeerRecord>> {
-        self.request(|reply| ActorOp::ListPeers { reply }).await
+        self.reader
+            .request(|reply| ReadOp::ListPeers { reply })
+            .await
     }
 
     pub async fn remove_account(&self, account_id: i64) -> StoreResult<bool> {
@@ -546,7 +439,8 @@ impl StoreHandle {
     }
 
     pub async fn get_draft(&self, peer_id: i64) -> StoreResult<Option<DraftRecord>> {
-        self.request(|reply| ActorOp::GetDraft { peer_id, reply })
+        self.reader
+            .request(|reply| ReadOp::GetDraft { peer_id, reply })
             .await
     }
 
@@ -561,7 +455,9 @@ impl StoreHandle {
     }
 
     pub async fn list_outbox(&self) -> StoreResult<Vec<OutboxRecord>> {
-        self.request(|reply| ActorOp::ListOutbox { reply }).await
+        self.reader
+            .request(|reply| ReadOp::ListOutbox { reply })
+            .await
     }
 
     pub async fn delete_outbox(&self, local_id: String) -> StoreResult<bool> {
@@ -576,14 +472,34 @@ impl StoreHandle {
         direction: PageDirection,
         limit: usize,
     ) -> StoreResult<Vec<MessageRecord>> {
-        self.request(|reply| ActorOp::PageMessages {
-            peer_id,
-            anchor,
-            direction,
-            limit,
-            reply,
-        })
-        .await
+        self.reader
+            .request(|reply| ReadOp::PageMessages {
+                peer_id,
+                anchor,
+                direction,
+                limit,
+                reply,
+            })
+            .await
+    }
+
+    /// Fetch the latest `limit` cached messages for multiple peers in one
+    /// non-blocking WAL reader roundtrip (used to pre-warm top chats on boot).
+    pub async fn page_messages_batch(
+        &self,
+        peer_ids: Vec<i64>,
+        limit: usize,
+    ) -> StoreResult<Vec<(i64, Vec<MessageRecord>)>> {
+        if peer_ids.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        self.reader
+            .request(|reply| ReadOp::PageMessagesBatch {
+                peer_ids,
+                limit,
+                reply,
+            })
+            .await
     }
 
     pub async fn search_messages(
@@ -600,13 +516,14 @@ impl StoreHandle {
         offset: usize,
         limit: usize,
     ) -> StoreResult<Vec<SearchHit>> {
-        self.request(|reply| ActorOp::SearchMessages {
-            query: query.into(),
-            offset,
-            limit,
-            reply,
-        })
-        .await
+        self.reader
+            .request(|reply| ReadOp::SearchMessages {
+                query: query.into(),
+                offset,
+                limit,
+                reply,
+            })
+            .await
     }
 
     pub async fn add_account(&self, account: AccountRecord) -> StoreResult<()> {
@@ -615,7 +532,9 @@ impl StoreHandle {
     }
 
     pub async fn list_accounts(&self) -> StoreResult<Vec<AccountRecord>> {
-        self.request(|reply| ActorOp::ListAccounts { reply }).await
+        self.reader
+            .request(|reply| ReadOp::ListAccounts { reply })
+            .await
     }
 
     pub async fn activate_account(&self, account_id: i64) -> StoreResult<()> {
@@ -629,7 +548,8 @@ impl StoreHandle {
     }
 
     pub async fn list_dialogs(&self, folder_id: Option<i64>) -> StoreResult<Vec<DialogRecord>> {
-        self.request(|reply| ActorOp::ListDialogs { folder_id, reply })
+        self.reader
+            .request(|reply| ReadOp::ListDialogs { folder_id, reply })
             .await
     }
 
@@ -647,11 +567,12 @@ impl StoreHandle {
     }
 
     pub async fn get_sync_state(&self, key: impl Into<String>) -> StoreResult<Option<String>> {
-        self.request(|reply| ActorOp::GetSyncState {
-            key: key.into(),
-            reply,
-        })
-        .await
+        self.reader
+            .request(|reply| ReadOp::GetSyncState {
+                key: key.into(),
+                reply,
+            })
+            .await
     }
 
     pub async fn set_setting_json(
@@ -671,11 +592,12 @@ impl StoreHandle {
         &self,
         key: impl Into<String>,
     ) -> StoreResult<Option<(String, u32)>> {
-        self.request(|reply| ActorOp::GetSettingJson {
-            key: key.into(),
-            reply,
-        })
-        .await
+        self.reader
+            .request(|reply| ReadOp::GetSettingJson {
+                key: key.into(),
+                reply,
+            })
+            .await
     }
 
     pub async fn upsert_download(&self, record: DownloadRecord) -> StoreResult<i64> {
@@ -684,7 +606,8 @@ impl StoreHandle {
     }
 
     pub async fn list_downloads(&self, status: Option<String>) -> StoreResult<Vec<DownloadRecord>> {
-        self.request(|reply| ActorOp::ListDownloads { status, reply })
+        self.reader
+            .request(|reply| ReadOp::ListDownloads { status, reply })
             .await
     }
 
@@ -697,11 +620,12 @@ impl StoreHandle {
         &self,
         key: impl Into<String>,
     ) -> StoreResult<Option<MediaCacheEntry>> {
-        self.request(|reply| ActorOp::GetMediaCache {
-            key: key.into(),
-            reply,
-        })
-        .await
+        self.reader
+            .request(|reply| ReadOp::GetMediaCache {
+                key: key.into(),
+                reply,
+            })
+            .await
     }
 
     pub async fn run_maintenance(&self) -> StoreResult<MaintenanceReport> {
@@ -733,7 +657,8 @@ impl StoreHandle {
     }
 
     pub async fn media_cache_usage(&self) -> StoreResult<(u64, u64)> {
-        self.request(|reply| ActorOp::MediaCacheUsage { reply })
+        self.reader
+            .request(|reply| ReadOp::MediaCacheUsage { reply })
             .await
     }
 
@@ -743,9 +668,11 @@ impl StoreHandle {
             .await
     }
 
-    /// Flush and stop the actor thread.
+    /// Flush and stop both reader and writer actor threads.
     pub async fn shutdown(&self) -> StoreResult<()> {
-        self.request(|reply| ActorOp::Shutdown { reply }).await
+        let reader_res = self.reader.shutdown().await;
+        let writer_res = self.request(|reply| ActorOp::Shutdown { reply }).await;
+        writer_res.and(reader_res)
     }
 }
 
@@ -837,5 +764,33 @@ mod tests {
             handle.list_accounts().await,
             Err(StoreError::ActorClosed)
         ));
+    }
+
+    #[tokio::test]
+    async fn test_wal_reader_batch_and_read_after_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = spawn_store_actor(dir.path().join("store.db"), 8).unwrap();
+
+        let mut batch = PersistBatch::default();
+        for peer in 1..=3 {
+            for id in 1..=5 {
+                let mut m = message(id);
+                m.peer_id = peer;
+                batch.messages.push(m);
+            }
+        }
+        handle.persist_batch(batch).await.unwrap();
+
+        let pages = handle
+            .page_messages_batch(vec![1, 2, 999], 3)
+            .await
+            .unwrap();
+        assert_eq!(pages.len(), 2);
+        assert_eq!(pages[0].0, 1);
+        assert_eq!(pages[0].1.len(), 3);
+        assert_eq!(pages[0].1[0].message_id, 5);
+        assert_eq!(pages[1].0, 2);
+        assert_eq!(pages[1].1.len(), 3);
+        handle.shutdown().await.unwrap();
     }
 }

@@ -651,6 +651,7 @@ mod tests {
             video_frame_handle: None,
             select_text_editor: None,
             forward_message_ids: None,
+            history_cache: crate::desktop::chat_cache::DesktopHistoryCache::default(),
         }
     }
 

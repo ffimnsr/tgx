@@ -81,7 +81,7 @@ pub fn chat_pane<'a>(
     let items = state.message_items();
     let history_area: Element<'_, Message> = if items.is_empty() {
         let empty_pill = container(
-            text(app.label(MessageKey::MainChatEmpty))
+            text(super::chat_cache::chat_empty_placeholder(app))
                 .size(13)
                 .font(style::font_medium())
                 .color(Color::WHITE),

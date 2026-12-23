@@ -2,6 +2,7 @@
 
 mod actions;
 mod async_actions;
+mod chat_cache;
 mod community_actions;
 mod icons;
 mod image_cache;
@@ -125,6 +126,7 @@ pub struct Desktop {
     pub(crate) video_frame_handle: Option<(u64, iced::widget::image::Handle)>,
     pub(crate) select_text_editor: Option<(MessageId, iced::widget::text_editor::Content)>,
     pub(crate) forward_message_ids: Option<Vec<MessageId>>,
+    pub(crate) history_cache: chat_cache::DesktopHistoryCache,
 }
 
 impl Desktop {
@@ -173,6 +175,7 @@ impl Desktop {
             video_frame_handle: None,
             select_text_editor: None,
             forward_message_ids: None,
+            history_cache: chat_cache::DesktopHistoryCache::default(),
         };
         let task = Task::perform(tasks::bootstrap(Box::new(app), paths), |app| {
             Message::Booted(share(app))
@@ -277,7 +280,22 @@ impl Desktop {
             Message::Booted(shared) => {
                 self.app = take_app(&shared);
                 self.runtime_starting = false;
-                self.after_app_change()
+                // `tasks::bootstrap` already dispatched `StartAccount`, `LoadFolders`,
+                // `LoadDialogs`, and `LoadSelf` when booting straight into `Screen::Main`;
+                // mark `last_screen` so `after_app_change` does not fire a duplicate wave.
+                let prewarm = if let Some(app) = self.app.as_ref() {
+                    if app.screen == Screen::Main && app.runtime.is_some() {
+                        self.last_screen = Some(Screen::Main);
+                    }
+                    if app.screen == Screen::Main {
+                        chat_cache::prewarm_top_chats_task(app, &self.history_cache)
+                    } else {
+                        Task::none()
+                    }
+                } else {
+                    Task::none()
+                };
+                Task::batch([self.after_app_change(), prewarm])
             }
             Message::AppReturned(shared, error) => {
                 self.app = take_app(&shared);
@@ -311,6 +329,7 @@ impl Desktop {
                 draft,
                 cached_thumbs,
             } => self.handle_chat_cache_hydrated(peer_id, messages, draft, cached_thumbs),
+            Message::ChatHistoryPrewarmed(entries) => self.handle_chat_history_prewarmed(entries),
             Message::DiskThumbnailsReady { peer_id, thumbs } => {
                 self.handle_disk_thumbnails_ready(peer_id, thumbs)
             }

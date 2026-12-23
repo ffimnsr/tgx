@@ -229,6 +229,8 @@ impl App {
             }
             Event::Error { error, .. } if self.screen == Screen::Main => {
                 let _ = error;
+                self.main.chat_pane.clear_loading_on_error();
+                self.main.refresh_screens();
                 self.toasts
                     .push(MessageKey::MainErrorTitle, None, std::time::Instant::now());
                 if self.profile.saving {

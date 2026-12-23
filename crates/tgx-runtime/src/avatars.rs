@@ -14,7 +14,7 @@ use tgx_core::model::{Peer, PeerId};
 
 use crate::backend::{BackendUpdate, UpdateEnvelope};
 
-const MAX_CONCURRENT_AVATAR_DOWNLOADS: usize = 4;
+const MAX_CONCURRENT_AVATAR_DOWNLOADS: usize = 2;
 
 pub(crate) struct AvatarDownloadJob {
     pub(crate) peer: Peer,
@@ -58,6 +58,20 @@ pub(crate) fn chat_photo_for_ref(peer_ref: PeerRef, photo_id: i64, big: bool) ->
 
 pub(crate) fn avatar_file_path(cache_dir: &Path, peer_id: PeerId, photo_id: i64) -> PathBuf {
     cache_dir.join(format!("peer_{}_{}.jpg", peer_id.0, photo_id))
+}
+
+pub(crate) fn scan_cached_avatar_files(cache_dir: &Path) -> HashSet<PathBuf> {
+    let mut files = HashSet::new();
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return files;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() && entry.metadata().is_ok_and(|meta| meta.len() > 0) {
+            files.insert(path);
+        }
+    }
+    files
 }
 
 pub(crate) fn cached_avatar_path(
