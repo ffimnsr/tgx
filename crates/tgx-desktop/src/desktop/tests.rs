@@ -494,6 +494,80 @@ fn media_thumbnail_event_patches_bubble_without_full_rebuild() {
 }
 
 #[test]
+fn photo_viewer_uses_and_refreshes_full_downloaded_path() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut app = App::new_booting(dir.path().join("missing-config.toml"));
+    app.screen = Screen::Main;
+    let peer = PeerId(77);
+    let message_id = MessageId(301);
+    app.main.chat_pane.select(peer);
+    app.main.chat_pane.upsert_message(tgx_core::model::Message {
+        id: message_id,
+        peer_id: peer,
+        sender_id: None,
+        date: 1_700_000_000,
+        edit_date: None,
+        text: String::new(),
+        entities: Vec::new(),
+        media: Some(tgx_core::model::Media {
+            id: tgx_core::model::MediaId("photo:301".into()),
+            kind: MediaKind::Photo,
+            mime_type: Some("image/jpeg".into()),
+            size: Some(1024),
+            file_name: Some("photo.jpg".into()),
+            width: Some(640),
+            height: Some(480),
+            duration: None,
+            downloadable: true,
+        }),
+        reply_to_message_id: None,
+        grouped_id: None,
+        forward_from: None,
+        outbound: false,
+        service: None,
+        reactions: Vec::new(),
+        send_state: tgx_core::model::SendState::Sent,
+        local_id: None,
+    });
+    app.main
+        .chat_pane
+        .apply_event(&tgx_core::api::Event::ThumbnailReady {
+            request_id: tgx_core::api::RequestId(1),
+            peer_id: peer,
+            message_id,
+            path: "thumb-301.jpg".into(),
+        });
+
+    assert!(app.open_photo_viewer_for_message(message_id));
+    assert_eq!(
+        app.viewer().unwrap().current().unwrap().path.as_deref(),
+        Some("thumb-301.jpg")
+    );
+
+    app.main
+        .chat_pane
+        .note_download_request(tgx_core::api::RequestId(9), message_id);
+    let effects = app.apply_runtime_event_sync(tgx_core::api::Event::DownloadFinished {
+        request_id: tgx_core::api::RequestId(9),
+        path: Some("photo-301.jpg".into()),
+    });
+    assert!(effects
+        .invalidated_images
+        .contains(&"photo-301.jpg".to_string()));
+    assert_eq!(
+        app.viewer().unwrap().current().unwrap().path.as_deref(),
+        Some("photo-301.jpg")
+    );
+
+    app.viewer_close();
+    assert!(app.open_photo_viewer_for_message(message_id));
+    assert_eq!(
+        app.viewer().unwrap().current().unwrap().path.as_deref(),
+        Some("photo-301.jpg")
+    );
+}
+
+#[test]
 fn jump_to_message_scrolls_desktop_virtual_list_and_clears_target() {
     let dir = tempfile::TempDir::new().unwrap();
     let mut app = App::new_booting(dir.path().join("missing-config.toml"));

@@ -79,7 +79,9 @@ impl App {
         effects.outbox_removed = removed;
 
         let mut commands = if self.screen == Screen::Main {
-            self.main.apply_event(&event)
+            let commands = self.main.apply_event(&event);
+            self.sync_viewer_media_paths();
+            commands
         } else {
             match &event {
                 Event::ConnectionChanged { state } => {

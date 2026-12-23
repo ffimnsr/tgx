@@ -5,6 +5,7 @@ use iced::widget::{button, column, container, image, mouse_area, row, space, sta
 use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
 use tgx_desktop::i18n::MessageKey;
+use tgx_desktop::message_list::MediaPhase;
 use tgx_desktop::theme::ThemePalette;
 use tgx_desktop::App;
 
@@ -208,9 +209,11 @@ pub fn photo_viewer_overlay<'a>(
     .padding(Padding::from([12.0, 18.0]))
     .width(Fill);
 
-    let center_media: Element<'_, Message> = match viewer
+    let current_path = viewer.current().and_then(|item| item.path.as_deref());
+    let current_state = viewer
         .current()
-        .and_then(|item| item.path.as_deref())
+        .and_then(|item| app.main.chat_pane.media.get(item.message_id));
+    let center_media: Element<'_, Message> = match current_path
         .and_then(|path| style::cached_image_handle_sized(path, super::image_cache::VIEWER_MAX_DIM))
     {
         Some(handle) => container(
@@ -221,25 +224,41 @@ pub fn photo_viewer_overlay<'a>(
         .center_x(Fill)
         .center_y(Fill)
         .into(),
-        None => container(
-            column![
-                icon(Icon::Photo, 48.0, Color::from_rgba(1.0, 1.0, 1.0, 0.65)),
-                text(
-                    if viewer.current().and_then(|i| i.path.as_deref()).is_some() {
-                        "Loading image..."
-                    } else {
-                        "Image not downloaded locally yet"
+        None => {
+            let status = if current_path.is_some() {
+                "Loading image...".to_string()
+            } else if let Some(state) = current_state {
+                if state.is_downloading() {
+                    match state.progress() {
+                        Some(progress) => {
+                            format!("Downloading image... {:.0}%", progress * 100.0)
+                        }
+                        None => "Downloading image...".to_string(),
                     }
-                )
-                .size(14)
-                .color(Color::from_rgba(1.0, 1.0, 1.0, 0.85)),
-            ]
-            .spacing(12.0)
-            .align_x(Alignment::Center),
-        )
-        .center_x(Fill)
-        .center_y(Fill)
-        .into(),
+                } else if matches!(state.phase, MediaPhase::Failed { .. }) {
+                    "Image download failed".to_string()
+                } else if state.can_download() {
+                    "Downloading image...".to_string()
+                } else {
+                    "Image not downloaded locally yet".to_string()
+                }
+            } else {
+                "Image not downloaded locally yet".to_string()
+            };
+            container(
+                column![
+                    icon(Icon::Photo, 48.0, Color::from_rgba(1.0, 1.0, 1.0, 0.65)),
+                    text(status)
+                        .size(14)
+                        .color(Color::from_rgba(1.0, 1.0, 1.0, 0.85)),
+                ]
+                .spacing(12.0)
+                .align_x(Alignment::Center),
+            )
+            .center_x(Fill)
+            .center_y(Fill)
+            .into()
+        }
     };
 
     let prev_btn = button(icon(

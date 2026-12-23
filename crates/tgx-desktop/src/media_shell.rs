@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use tgx_core::api::ApiError;
-use tgx_core::model::MessageId;
+use tgx_core::model::{MediaKind, MessageId};
 use tgx_store::cache::CleanupReport;
 
 use crate::app::App;
@@ -13,6 +13,7 @@ use crate::media::{
     DecodeLimits, DownloadOutcome, MediaCache, MediaCacheError, PhotoViewer, TransferError,
     ViewerItem,
 };
+use crate::message_list::{MediaPhase, MediaViewState};
 
 pub const DEFAULT_MEDIA_CACHE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -155,31 +156,49 @@ impl App {
     }
 
     pub fn open_photo_viewer_for_message(&mut self, message_id: MessageId) -> bool {
-        let items: Vec<ViewerItem> = self
-            .main
-            .chat_pane
-            .messages
-            .iter()
-            .filter_map(|message| {
-                let media = message.media.as_ref()?;
-                let path = self
-                    .main
-                    .chat_pane
-                    .media
-                    .get(message.id)
-                    .and_then(|state| state.thumbnail_path().map(str::to_string));
-                Some(ViewerItem {
-                    message_id: message.id,
-                    media_id: media.id.clone(),
-                    path,
+        let items: Vec<ViewerItem> =
+            self.main
+                .chat_pane
+                .messages
+                .iter()
+                .filter_map(|message| {
+                    let media = message.media.as_ref()?;
+                    let path =
+                        self.main.chat_pane.media.get(message.id).and_then(|state| {
+                            viewer_item_path(state, media.kind == MediaKind::Photo)
+                        });
+                    Some(ViewerItem {
+                        message_id: message.id,
+                        media_id: media.id.clone(),
+                        path,
+                    })
                 })
-            })
-            .collect();
+                .collect();
         let index = items
             .iter()
             .position(|item| item.message_id == message_id)
             .unwrap_or(0);
         self.main.open_photo_viewer(items, index)
+    }
+
+    /// Refresh open viewer item paths after thumbnails or full downloads land.
+    pub fn sync_viewer_media_paths(&mut self) {
+        let main = &mut self.main;
+        if main.viewer.is_none() {
+            return;
+        }
+        for item in &mut main.viewer.as_mut().expect("viewer checked").items {
+            let is_photo = main
+                .chat_pane
+                .message(item.message_id)
+                .and_then(|message| message.media.as_ref())
+                .is_some_and(|media| media.kind == MediaKind::Photo);
+            item.path = main
+                .chat_pane
+                .media
+                .get(item.message_id)
+                .and_then(|state| viewer_item_path(state, is_photo));
+        }
     }
 
     pub fn viewer(&self) -> Option<&PhotoViewer> {
@@ -257,4 +276,13 @@ impl App {
     ) -> Result<DownloadOutcome, TransferError> {
         save_existing_file(source, target_dir, filename, collision)
     }
+}
+
+fn viewer_item_path(state: &MediaViewState, prefer_downloaded: bool) -> Option<String> {
+    if prefer_downloaded {
+        if let MediaPhase::Downloaded { path } = &state.phase {
+            return Some(path.clone());
+        }
+    }
+    state.thumbnail_path().map(str::to_string)
 }

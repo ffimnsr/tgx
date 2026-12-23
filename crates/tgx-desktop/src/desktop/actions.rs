@@ -512,7 +512,16 @@ impl Desktop {
                 let _ = app.main.composer.attachments.remove(index);
             }
             Message::OpenPhotoViewer(message_id) => {
-                let _ = app.open_photo_viewer_for_message(message_id);
+                let opened = app.open_photo_viewer_for_message(message_id);
+                let is_photo = app
+                    .main
+                    .chat_pane
+                    .media
+                    .get(message_id)
+                    .is_some_and(|state| state.kind == tgx_core::model::MediaKind::Photo);
+                if opened && is_photo {
+                    return self.download_media_non_blocking(message_id);
+                }
             }
             Message::ViewerNext => {
                 let _ = app.viewer_next();

@@ -63,6 +63,17 @@ impl MediaViewState {
             })
     }
 
+    /// Path used to render image previews. A fully downloaded photo is preferred
+    /// over its thumbnail so placeholder-only bubbles show the image afterwards.
+    pub fn preview_path(&self) -> Option<&str> {
+        if self.kind == MediaKind::Photo {
+            if let MediaPhase::Downloaded { path } = &self.phase {
+                return Some(path);
+            }
+        }
+        self.thumbnail_path()
+    }
+
     pub fn progress(&self) -> Option<f32> {
         match &self.phase {
             MediaPhase::Downloading {
@@ -357,6 +368,7 @@ mod tests {
         assert_eq!(downloaded.action_key(), MessageKey::MainMediaSave);
         assert_eq!(downloaded.status_key(), MessageKey::MainMediaDownloaded);
         assert_eq!(downloaded.thumbnail_path(), Some("thumb.jpg"));
+        assert_eq!(downloaded.preview_path(), Some("cache/photo.jpg"));
     }
 
     #[test]

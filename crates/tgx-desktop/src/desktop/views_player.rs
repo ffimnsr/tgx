@@ -119,7 +119,7 @@ fn album_tile<'a>(
     let thumbnail = item
         .media
         .as_ref()
-        .and_then(|media| media.thumbnail_path())
+        .and_then(|media| media.preview_path())
         .and_then(style::cached_image_handle);
     let visual: Element<'a, Message> = if let Some(handle) = thumbnail {
         image(handle)
@@ -156,7 +156,7 @@ fn media_preview<'a>(
     palette: ThemePalette,
     on_press: Message,
 ) -> Option<Element<'a, Message>> {
-    let thumbnail = media.thumbnail_path().and_then(style::cached_image_handle);
+    let thumbnail = media.preview_path().and_then(style::cached_image_handle);
     let visual: Element<'a, Message> = if let Some(handle) = thumbnail {
         image(handle)
             .width(width)
