@@ -48,6 +48,23 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
+# Text shaping is the UI hot path on chat open/re-layout; keep these
+# dependencies near release speed in `cargo run` builds as well.
+[profile.dev.package.cosmic-text]
+opt-level = 3
+
+[profile.dev.package.harfrust]
+opt-level = 3
+
+[profile.dev.package.read-fonts]
+opt-level = 3
+
+[profile.dev.package.font-types]
+opt-level = 3
+
+[profile.dev.package.fontdb]
+opt-level = 3
+
 [dev-dependencies]
 tempfile = "3"
 

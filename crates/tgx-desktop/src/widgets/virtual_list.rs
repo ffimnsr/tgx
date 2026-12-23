@@ -7,10 +7,11 @@
 
 use std::rc::Rc;
 
-use iced::widget::{scrollable, space, Column};
+use iced::widget::{scrollable, space};
 use iced::{Element, Length};
 
 use crate::message_list::VirtualList;
+use crate::widgets::keyed_column::KeyedColumn;
 use crate::widgets::measure;
 
 pub const VIRTUAL_LIST_ID: &str = "tgx-virtual-list";
@@ -19,37 +20,54 @@ pub fn id() -> iced::widget::Id {
     iced::widget::Id::new(VIRTUAL_LIST_ID)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlotKey<Key> {
+    Top,
+    Row(Key),
+    Bottom,
+}
+
 /// Build a scrollable list that renders only `list.visible_range()` rows.
 ///
+/// `key_for` returns a stable identity for the row so iced can preserve widget
+/// state (including shaped text paragraphs) when the visible window shifts.
 /// `render_row` is called once per visible row. `on_scroll` receives the
 /// absolute vertical viewport offset in pixels.
-pub fn view<'a, Message: Clone + 'a>(
+pub fn view<'a, Message, Key>(
     list: &'a VirtualList,
+    key_for: impl Fn(usize) -> Key,
     mut render_row: impl FnMut(usize) -> Element<'a, Message>,
     on_scroll: impl Fn(f32) -> Message + 'a,
     on_measure_row: impl Fn(usize, f32) -> Message + 'a,
     on_measure_viewport: impl Fn(f32) -> Message + 'a,
-) -> Element<'a, Message> {
+) -> Element<'a, Message>
+where
+    Message: Clone + 'a,
+    Key: Copy + Eq + 'static,
+{
     let range = list.visible_range();
     let top = list.offset_for(range.start);
     let bottom = (list.total_height() - list.offset_for(range.end)).max(0.0);
     let on_measure_row: Rc<dyn Fn(usize, f32) -> Message + 'a> = Rc::new(on_measure_row);
 
-    let mut content = Column::new().spacing(0);
-    // Keep top/bottom spacer child slots stable across scroll offset 0 so iced
-    // widget tree indices do not shift on every transition.
-    content = content.push(space().height(Length::Fixed(top)));
+    // Keyed children plus always-present spacers keep each row's widget tree
+    // aligned with its message across scroll range shifts and prepends.
+    let mut children = Vec::with_capacity(range.len() + 2);
+    children.push((SlotKey::Top, space().height(Length::Fixed(top)).into()));
     for index in range.start..range.end {
         let on_measure = Rc::clone(&on_measure_row);
         let row =
             measure::measure_height(render_row(index), list.height_for(index), move |height| {
                 on_measure(index, height)
             });
-        content = content.push(row);
+        children.push((SlotKey::Row(key_for(index)), row));
     }
-    content = content.push(space().height(Length::Fixed(bottom)));
+    children.push((
+        SlotKey::Bottom,
+        space().height(Length::Fixed(bottom)).into(),
+    ));
 
-    let scrollable = scrollable(content)
+    let scrollable = scrollable(KeyedColumn::new(children).spacing(0.0))
         .id(id())
         .width(Length::Fill)
         .height(Length::Fill)
@@ -84,6 +102,7 @@ mod tests {
         let list = ten_thousand_rows();
         let _element: Element<'_, ()> = view(
             &list,
+            |index| index,
             |index| {
                 rendered.push(index);
                 iced::widget::text(format!("row {index}")).into()
@@ -132,6 +151,7 @@ mod tests {
             let rendered = std::cell::Cell::new(0usize);
             let _element: Element<'_, ()> = view(
                 &list,
+                |index| index,
                 |index| {
                     rendered.set(rendered.get() + 1);
                     iced::widget::text(format!("row {index}")).into()

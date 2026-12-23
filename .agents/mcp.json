@@ -4,6 +4,11 @@
       "type": "stdio",
       "command": "atlas",
       "args": ["--repo", "~/Projects/tgx", "serve", "--direct-stdio"]
+    },
+    "computer-use": {
+      "type": "stdio",
+      "command": "computer-use-linux",
+      "args": ["mcp"]
     }
   }
 }

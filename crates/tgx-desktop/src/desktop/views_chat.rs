@@ -105,6 +105,7 @@ pub fn chat_pane<'a>(
             .is_some_and(|peer| matches!(peer.kind, PeerKind::Group | PeerKind::Supergroup));
         let list = virtual_list::view(
             state.message_scroll(),
+            |index| message_row_key(items.get(index)),
             |index| message_item(state, items, index, app, palette, show_sender),
             Message::ScrollMessages,
             move |index, height| Message::RowHeightMeasured {
@@ -373,6 +374,25 @@ fn in_chat_search_bar<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
         .width(Fill)
         .style(move |_| style::surface(&palette))
         .into()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MessageRowKey {
+    Date(i64),
+    Service(i32),
+    Message(i32),
+    Album(i64),
+    Missing,
+}
+
+fn message_row_key(item: Option<&MessageListItem>) -> MessageRowKey {
+    match item {
+        Some(MessageListItem::DateSeparator { date, .. }) => MessageRowKey::Date(*date),
+        Some(MessageListItem::Service { message_id, .. }) => MessageRowKey::Service(message_id.0),
+        Some(MessageListItem::Message(bubble)) => MessageRowKey::Message(bubble.message_id.0),
+        Some(MessageListItem::Album { group_id, .. }) => MessageRowKey::Album(*group_id),
+        None => MessageRowKey::Missing,
+    }
 }
 
 fn message_item<'a>(

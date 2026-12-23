@@ -9,6 +9,7 @@ use tgx_desktop::chat_list::{format_unread_count, ChatRow, DEFAULT_ROW_HEIGHT};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::layout::{FolderRailPlacement, LayoutMode};
 use tgx_desktop::theme::ThemePalette;
+use tgx_desktop::widgets::keyed_column::KeyedColumn;
 use tgx_desktop::App;
 
 use super::icons::{icon, Icon};
@@ -16,6 +17,13 @@ use super::style;
 use super::view::{error_text, key_text};
 use super::views_rail;
 use super::Message;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChatListKey {
+    Top,
+    Row(i64),
+    Bottom,
+}
 
 pub fn chat_list_pane<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> {
     let show_hamburger = app.main.layout.folder_rail != FolderRailPlacement::Side;
@@ -151,16 +159,20 @@ pub fn chat_list_pane<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
         let total = app.main.chat_list.row_count();
         let top = range.start as f32 * DEFAULT_ROW_HEIGHT;
         let bottom = total.saturating_sub(range.end) as f32 * DEFAULT_ROW_HEIGHT;
-        let mut list = Column::new().spacing(0.0).width(Fill);
-        if top > 0.0 {
-            list = list.push(space().height(Length::Fixed(top)));
-        }
+        let mut children = Vec::with_capacity(rows.len() + 2);
+        children.push((
+            ChatListKey::Top,
+            Element::from(space().height(Length::Fixed(top))),
+        ));
         for row_item in rows {
-            list = list.push(chat_row(app, row_item, palette));
+            let key = ChatListKey::Row(row_item.peer_id.0);
+            children.push((key, chat_row(app, row_item, palette)));
         }
-        if bottom > 0.0 {
-            list = list.push(space().height(Length::Fixed(bottom)));
-        }
+        children.push((
+            ChatListKey::Bottom,
+            Element::from(space().height(Length::Fixed(bottom))),
+        ));
+        let list = KeyedColumn::new(children).spacing(0.0).width(Fill);
         pane = pane.push(
             scrollable(list)
                 .width(Fill)
