@@ -685,20 +685,34 @@ fn long_chat_sliding_window_trims_far_end_and_jump_to_bottom_resets() {
         forward_message_ids: None,
     };
     desktop.sync_message_scroll();
+    // Simulate scroll_to(bottom) having completed before user scrolls up.
+    let bottom = desktop.message_scroll.scroll_offset();
+    desktop.applied_scroll_offset = bottom;
 
-    // Scroll up near the top of the loaded buffer -> arms scroll-settle
+    // Programmatic echo at the exact applied offset must be ignored.
+    let _ = desktop.handle_scroll_messages(bottom);
+    assert!(desktop.scroll_thumb_deadline.is_none());
+    assert!(!desktop.app().unwrap().main.chat_pane.loading_older);
+
+    // User scrolls up near the top of the loaded buffer -> arms scroll-settle
     // thumbnail debounce and triggers older partial page load.
     let _ = desktop.handle_scroll_messages(200.0);
     assert!(desktop.scroll_thumb_deadline.is_some());
     assert!(desktop.needs_housekeeping_tick());
     assert!(desktop.app().unwrap().main.chat_pane.loading_older);
 
-    // Trimming while near the top prunes the far newer tail and sets has_more_newer.
+    // Trimming while near the top prunes the far newer tail and sets has_more_newer,
+    // while keeping a >= 3x viewport deadband so trimming does NOT re-trigger newer preload.
     let before_items = desktop.message_items().len();
     assert!(desktop.trim_message_window_if_needed());
     assert!(desktop.message_items().len() < before_items);
     assert!(desktop.app().unwrap().main.chat_pane.has_more_newer);
     assert!(!desktop.app().unwrap().main.chat_pane.at_bottom);
+    assert!(!tgx_desktop::message_list::should_preload_newer(
+        desktop.message_scroll.scroll_offset(),
+        desktop.message_scroll.total_height(),
+        desktop.message_scroll.viewport_height(),
+    ));
 
     // Jump to bottom while viewing trimmed older slice resets window back to live bottom.
     let _ = desktop.update(Message::JumpToBottom);

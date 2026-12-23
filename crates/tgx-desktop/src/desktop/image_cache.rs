@@ -15,8 +15,8 @@ use iced::widget::image::Handle;
 use image::imageops::FilterType;
 use tokio::sync::watch;
 
-pub const AVATAR_MAX_DIM: u32 = 96;
-pub const THUMB_MAX_DIM: u32 = 480;
+pub const AVATAR_MAX_DIM: u32 = 160;
+pub const THUMB_MAX_DIM: u32 = 800;
 pub const STICKER_MAX_DIM: u32 = 256;
 pub const VIEWER_MAX_DIM: u32 = 1600;
 
@@ -181,6 +181,25 @@ impl ImageCache {
             .cloned()
             .collect();
         for key in matching {
+            guard.remove_entry(&key);
+        }
+    }
+
+    /// Remove only failed entries for `path` (preserving already-decoded
+    /// handles) so repeated `PeerUpdated` events never evict cached avatars.
+    pub fn invalidate_failed_path(&self, path: &str) {
+        if path.is_empty() {
+            return;
+        }
+        let target = Path::new(path);
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let failed: Vec<CacheKey> = guard
+            .entries
+            .iter()
+            .filter(|(key, entry)| key.path == target && matches!(entry, CacheEntry::Failed))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in failed {
             guard.remove_entry(&key);
         }
     }

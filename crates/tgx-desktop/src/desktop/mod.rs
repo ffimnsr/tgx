@@ -205,38 +205,36 @@ impl Desktop {
         if self.needs_housekeeping_tick() {
             subs.push(iced::time::every(HOUSEKEEPING_INTERVAL).map(|_| Message::Tick));
         }
-        let window = iced::window::events().map(|(_, event)| match event {
-            iced::window::Event::Resized(size) => {
-                Message::WindowResized(size.width.round() as u32, size.height.round() as u32)
+        let input_and_window = iced::event::listen_with(|event, _status, _window| match event {
+            iced::Event::Window(iced::window::Event::Resized(size)) => Some(
+                Message::WindowResized(size.width.round() as u32, size.height.round() as u32),
+            ),
+            iced::Event::Window(iced::window::Event::CloseRequested) => {
+                Some(Message::CloseRequested)
             }
-            iced::window::Event::CloseRequested => Message::CloseRequested,
-            _ => Message::Noop,
-        });
-        let keys = iced::keyboard::listen().map(|event| match event {
-            KeyEvent::KeyPressed {
+            iced::Event::Keyboard(KeyEvent::KeyPressed {
                 key: Key::Named(Named::Tab),
                 ..
-            } => Message::AutocompleteAccept,
-            KeyEvent::KeyPressed {
+            }) => Some(Message::AutocompleteAccept),
+            iced::Event::Keyboard(KeyEvent::KeyPressed {
                 key: Key::Named(Named::ArrowDown),
                 ..
-            } => Message::AutocompleteNext,
-            KeyEvent::KeyPressed {
+            }) => Some(Message::AutocompleteNext),
+            iced::Event::Keyboard(KeyEvent::KeyPressed {
                 key: Key::Named(Named::ArrowUp),
                 ..
-            } => Message::AutocompletePrev,
-            KeyEvent::KeyPressed {
+            }) => Some(Message::AutocompletePrev),
+            iced::Event::Keyboard(KeyEvent::KeyPressed {
                 key: Key::Named(Named::Escape),
                 ..
-            } => Message::EscapePressed,
-            _ => Message::Noop,
+            }) => Some(Message::EscapePressed),
+            _ => None,
         });
         let os_theme = iced::system::theme_changes().map(|mode| match mode {
             iced::theme::Mode::Dark => Message::OsThemeChanged(SystemTheme::Dark),
             _ => Message::OsThemeChanged(SystemTheme::Light),
         });
-        subs.push(window);
-        subs.push(keys);
+        subs.push(input_and_window);
         subs.push(os_theme);
         Subscription::batch(subs)
     }
@@ -687,6 +685,9 @@ impl Desktop {
         let Some(runtime) = self.app.as_ref().and_then(|app| app.runtime.clone()) else {
             return Task::none();
         };
+        if runtime.try_send(command.clone()).is_ok() {
+            return Task::none();
+        }
         Task::perform(
             async move { runtime.send(command).await },
             Message::CommandReady,

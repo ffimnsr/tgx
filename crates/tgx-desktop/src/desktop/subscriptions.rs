@@ -96,6 +96,9 @@ fn build_decoded_images_stream(_: &DecodedImagesTag) -> impl Stream<Item = Messa
     let mut rx = global_image_cache().subscribe();
     iced::stream::channel(16, move |mut output: Sender<Message>| async move {
         while rx.changed().await.is_ok() {
+            // Coalesce bursts of decoded avatars/thumbnails into one redraw per ~25ms.
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            let _ = rx.borrow_and_update();
             if output.send(Message::ImageDecoded).await.is_err() {
                 break;
             }

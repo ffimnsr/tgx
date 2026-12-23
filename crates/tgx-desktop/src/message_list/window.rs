@@ -15,16 +15,21 @@ use super::{MessageListState, VirtualList, DEFAULT_MESSAGE_ESTIMATE};
 
 /// Target height of the loaded message window in multiples of viewport height.
 pub const WINDOW_VIEWPORT_MULTIPLIER: f32 = 6.0;
-/// Preload next partial page when scrolling within halfway (`3x` viewport).
-pub const PRELOAD_HALFWAY_MULTIPLIER: f32 = 3.0;
-/// Trim the far opposite end once loaded height exceeds `8x` viewport height.
-pub const TRIM_VIEWPORT_MULTIPLIER: f32 = 8.0;
+/// Preload next partial page when remaining buffer on an edge drops below
+/// `1.5x` viewport height (half of a 3x side buffer, leaving a `1.5x` deadband
+/// against the `3.0x` trim margin so trimming can never re-trigger preloading).
+pub const PRELOAD_HALFWAY_MULTIPLIER: f32 = 1.5;
+/// Trim the far opposite end once loaded height exceeds `9x` viewport height.
+pub const TRIM_VIEWPORT_MULTIPLIER: f32 = 9.0;
+/// Minimum buffer margin (in viewports) preserved on each side of the visible
+/// viewport when trimming; strictly larger than [`PRELOAD_HALFWAY_MULTIPLIER`].
+pub const TRIM_KEEP_MARGIN_MULTIPLIER: f32 = 3.0;
 
 const MIN_PAGE_LIMIT: u32 = 20;
 const MAX_PAGE_LIMIT: u32 = 50;
 const MIN_INITIAL_LIMIT: u32 = 30;
 const MAX_INITIAL_LIMIT: u32 = 80;
-const MIN_TRIM_ITEMS: usize = 12;
+const MIN_TRIM_ITEMS: usize = 16;
 
 /// Number of items to prune from the head (older) and tail (newer) of the
 /// virtual list to maintain the `6x` viewport sliding window.
@@ -55,23 +60,23 @@ pub fn initial_window_limit(viewport_height: f32) -> u32 {
     (estimated as u32).clamp(MIN_INITIAL_LIMIT, MAX_INITIAL_LIMIT)
 }
 
-/// Incremental partial page size targeting half a window (`~3x` viewport height).
+/// Incremental partial page size targeting half a `6x` window (`~3x` viewport height).
 pub fn partial_page_limit(viewport_height: f32, avg_row_height: f32) -> u32 {
     let viewport = viewport_height.max(120.0);
     let avg = avg_row_height.clamp(48.0, 280.0);
-    let estimated = ((viewport * PRELOAD_HALFWAY_MULTIPLIER) / avg).ceil();
+    let estimated = ((viewport * (WINDOW_VIEWPORT_MULTIPLIER * 0.5)) / avg).ceil();
     (estimated as u32).clamp(MIN_PAGE_LIMIT, MAX_PAGE_LIMIT)
 }
 
-/// True when the user scrolled halfway up through the loaded window (`<= 3x`
-/// viewport from top).
+/// True when the user scrolled into the outer half of the top buffer
+/// (`<= 1.5x` viewport from top).
 pub fn should_preload_older(scroll_offset: f32, viewport_height: f32) -> bool {
     let threshold = (viewport_height.max(120.0) * PRELOAD_HALFWAY_MULTIPLIER).max(120.0);
     scroll_offset <= threshold
 }
 
-/// True when the user scrolled halfway down toward the bottom of a trimmed
-/// window (`<= 3x` viewport remaining below the viewport).
+/// True when the user scrolled into the outer half of the bottom buffer
+/// (`<= 1.5x` viewport remaining below the viewport).
 pub fn should_preload_newer(scroll_offset: f32, total_height: f32, viewport_height: f32) -> bool {
     let viewport = viewport_height.max(120.0);
     let remaining_below = (total_height - (scroll_offset + viewport)).max(0.0);
@@ -79,12 +84,13 @@ pub fn should_preload_newer(scroll_offset: f32, total_height: f32, viewport_heig
 }
 
 /// Compute how many leading/trailing items can be pruned safely outside the
-/// visible range + overscan while maintaining a `6x` viewport sliding window.
+/// visible range + overscan while keeping at least [`TRIM_KEEP_MARGIN_MULTIPLIER`]
+/// viewports buffered on both sides so trimming never re-triggers preloading.
 pub fn compute_trim_plan(list: &VirtualList, at_bottom: bool) -> WindowTrimPlan {
     let count = list.item_count();
     let viewport = list.viewport_height().max(120.0);
     let total = list.total_height();
-    if count <= 40 || total <= viewport * TRIM_VIEWPORT_MULTIPLIER {
+    if count <= 60 || total <= viewport * TRIM_VIEWPORT_MULTIPLIER {
         return WindowTrimPlan::default();
     }
 
@@ -98,10 +104,11 @@ pub fn compute_trim_plan(list: &VirtualList, at_bottom: bool) -> WindowTrimPlan 
             total,
         )
     } else {
-        // Keep 2.5x viewport above + 1x visible + 2.5x below = 6x viewport total.
-        let half_margin = viewport * ((WINDOW_VIEWPORT_MULTIPLIER - 1.0) * 0.5);
-        let top = (list.scroll_offset() - half_margin).max(0.0);
-        let bottom = (list.scroll_offset() + viewport + half_margin).min(total);
+        // Keep >= 3x viewport above and >= 3x viewport below (strictly greater
+        // than the 1.5x preload trigger so trim never causes a reload loop).
+        let margin = viewport * TRIM_KEEP_MARGIN_MULTIPLIER;
+        let top = (list.scroll_offset() - margin).max(0.0);
+        let bottom = (list.scroll_offset() + viewport + margin).min(total);
         (top, bottom)
     };
 
@@ -273,33 +280,50 @@ mod tests {
         assert_eq!(partial_page_limit(720.0, 72.0), 30);
         assert_eq!(partial_page_limit(720.0, 240.0), 20);
 
-        // 6x viewport = 4320px, halfway = 2160px.
-        assert!(should_preload_older(2160.0, 720.0));
-        assert!(!should_preload_older(2200.0, 720.0));
+        // Preload trigger = 1.5x viewport = 1080px (deadband vs 3.0x trim margin).
+        assert!(should_preload_older(1080.0, 720.0));
+        assert!(!should_preload_older(1200.0, 720.0));
 
-        // Remaining below = 4320 - (1440 + 720) = 2160 <= 2160 -> preload newer.
-        assert!(should_preload_newer(1440.0, 4320.0, 720.0));
-        assert!(!should_preload_newer(1000.0, 4320.0, 720.0));
+        // Remaining below = 4320 - (2520 + 720) = 1080 <= 1080 -> preload newer.
+        assert!(should_preload_newer(2520.0, 4320.0, 720.0));
+        assert!(!should_preload_newer(2000.0, 4320.0, 720.0));
     }
 
     #[test]
-    fn trim_plan_prunes_far_end_above_eight_viewports_without_touching_visible() {
-        // 120 items * 72px = 8640px = 12x viewport (720px).
-        let mut list = VirtualList::estimated(120, 72.0, 720.0, 5);
-        // User scrolled near top (around item 15, offset 1080px).
+    fn trim_plan_leaves_deadband_so_trim_never_retriggers_preload() {
+        // 160 items * 72px = 11520px = 16x viewport (720px) > 9x trim threshold.
+        let mut list = VirtualList::estimated(160, 72.0, 720.0, 5);
+        // User scrolled near top (offset 1080px).
         list.set_scroll_offset(1080.0);
         let visible = list.visible_range();
         let plan = compute_trim_plan(&list, false);
         assert_eq!(plan.trim_head, 0);
         assert!(plan.trim_tail >= 30);
-        assert!(120 - plan.trim_tail >= visible.end);
+        assert!(160 - plan.trim_tail >= visible.end);
 
-        // User pinned at bottom -> trims older head items only.
-        list.scroll_to_bottom();
-        let visible_bottom = list.visible_range();
-        let plan_bottom = compute_trim_plan(&list, true);
+        // After trimming, remaining height below viewport MUST exceed preload threshold!
+        list.trim_range(plan.trim_head, plan.trim_tail);
+        assert!(
+            !should_preload_newer(
+                list.scroll_offset(),
+                list.total_height(),
+                list.viewport_height()
+            ),
+            "trimming tail must never immediately re-trigger newer preload"
+        );
+
+        // User pinned at bottom -> trims older head items only, leaving >= 3x above.
+        let mut bottom_list = VirtualList::estimated(160, 72.0, 720.0, 5);
+        bottom_list.scroll_to_bottom();
+        let visible_bottom = bottom_list.visible_range();
+        let plan_bottom = compute_trim_plan(&bottom_list, true);
         assert!(plan_bottom.trim_head >= 30);
         assert_eq!(plan_bottom.trim_tail, 0);
         assert!(plan_bottom.trim_head <= visible_bottom.start);
+        bottom_list.trim_range(plan_bottom.trim_head, plan_bottom.trim_tail);
+        assert!(
+            !should_preload_older(bottom_list.scroll_offset(), bottom_list.viewport_height()),
+            "trimming head must never immediately re-trigger older preload"
+        );
     }
 }

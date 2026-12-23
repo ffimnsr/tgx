@@ -62,10 +62,17 @@ impl Desktop {
     }
 
     pub(super) fn handle_scroll_messages(&mut self, offset: f32) -> Task<Message> {
+        let is_programmatic_echo = (offset - self.applied_scroll_offset).abs() <= 1.5;
+        let prev_offset = self.applied_scroll_offset;
         self.applied_scroll_offset = offset;
         self.message_scroll.set_scroll_offset(offset);
+        if is_programmatic_echo {
+            return Task::none();
+        }
         self.scroll_thumb_deadline = Some(Instant::now() + SCROLL_THUMB_DEBOUNCE);
 
+        let scrolling_up = offset < prev_offset;
+        let scrolling_down = offset > prev_offset;
         let current = self.message_scroll.scroll_offset();
         let max_offset = self.message_scroll.max_scroll_offset();
         let viewport = self.message_scroll.viewport_height();
@@ -77,7 +84,8 @@ impl Desktop {
             let at_bottom = !app.main.chat_pane.has_more_newer && current + 24.0 >= max_offset;
             app.main.chat_pane.at_bottom = at_bottom;
             if app.main.chat_pane.history_loaded {
-                if app.main.chat_pane.has_more_older
+                if scrolling_up
+                    && app.main.chat_pane.has_more_older
                     && !app.main.chat_pane.loading_older
                     && should_preload_older(current, viewport)
                 {
@@ -89,7 +97,8 @@ impl Desktop {
                         commands.push(cmd);
                     }
                 }
-                if app.main.chat_pane.has_more_newer
+                if scrolling_down
+                    && app.main.chat_pane.has_more_newer
                     && !app.main.chat_pane.loading_newer
                     && should_preload_newer(current, total, viewport)
                 {

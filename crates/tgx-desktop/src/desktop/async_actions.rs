@@ -49,6 +49,9 @@ impl Desktop {
         for path in &effects.invalidated_images {
             global_image_cache().invalidate_path(path);
         }
+        for path in &effects.retry_failed_images {
+            global_image_cache().invalidate_failed_path(path);
+        }
 
         let mut tasks = Vec::new();
 
@@ -272,22 +275,13 @@ impl Desktop {
                 }
             }
             for (msg_id, path) in cached_thumbs {
-                if app.main.chat_pane.media.on_thumbnail(msg_id, path) {
-                    app.main.chat_pane.apply_event(&Event::ThumbnailReady {
-                        request_id: tgx_core::api::RequestId(0),
-                        peer_id,
-                        message_id: msg_id,
-                        path: app
-                            .main
-                            .chat_pane
-                            .media
-                            .get(msg_id)
-                            .and_then(|s| s.thumbnail_path())
-                            .unwrap_or_default()
-                            .to_string(),
-                    });
-                    synced = true;
-                }
+                app.main.chat_pane.apply_event(&Event::ThumbnailReady {
+                    request_id: tgx_core::api::RequestId(0),
+                    peer_id,
+                    message_id: msg_id,
+                    path,
+                });
+                synced = true;
             }
         }
         if synced {
@@ -398,12 +392,12 @@ impl Desktop {
         if let Some(store) = store {
             let encoded = serde_json::to_string(&folder_id.map(|id| id.0))
                 .unwrap_or_else(|_| "null".to_string());
-            tasks.push(Task::perform(
-                async move {
+            tasks.push(
+                Task::future(async move {
                     let _ = store.set_setting_json(ACTIVE_FOLDER_SETTING, encoded).await;
-                },
-                |_| Message::Noop,
-            ));
+                })
+                .discard(),
+            );
         }
         Task::batch(tasks)
     }
@@ -614,25 +608,23 @@ impl Desktop {
         self.video_frame_handle = None;
         self.media_viewer_open = false;
 
-        let cleanup = Task::perform(
-            async move {
-                if clear_local_data {
-                    if let Some(store) = store.clone() {
-                        let _ = store.delete_local_data(true).await;
-                    }
+        let cleanup = Task::future(async move {
+            if clear_local_data {
+                if let Some(store) = store.clone() {
+                    let _ = store.delete_local_data(true).await;
                 }
-                if let Some(runtime) = runtime {
-                    if let Some(account_id) = active_id {
-                        let _ = runtime.send(Command::LogoutAccount { account_id }).await;
-                    }
-                    let _ = runtime.shutdown().await;
+            }
+            if let Some(runtime) = runtime {
+                if let Some(account_id) = active_id {
+                    let _ = runtime.send(Command::LogoutAccount { account_id }).await;
                 }
-                if let Some(path) = session_path {
-                    let _ = tgx_core::session::clear_session(&path);
-                }
-            },
-            |_| Message::Noop,
-        );
+                let _ = runtime.shutdown().await;
+            }
+            if let Some(path) = session_path {
+                let _ = tgx_core::session::clear_session(&path);
+            }
+        })
+        .discard();
         Task::batch([self.after_app_change(), cleanup])
     }
 
@@ -683,23 +675,21 @@ impl Desktop {
 }
 
 pub(super) fn persist_draft_task(store: StoreHandle, snapshot: DraftSnapshot) -> Task<Message> {
-    Task::perform(
-        async move {
-            if snapshot.text.is_empty() {
-                let _ = store.delete_draft(snapshot.peer_id.0).await;
-            } else {
-                let _ = store
-                    .upsert_draft(DraftRecord {
-                        peer_id: snapshot.peer_id.0,
-                        text: snapshot.text,
-                        reply_to_message_id: snapshot.reply_to_message_id.map(|id| id.0 as i64),
-                        entities_json: "[]".to_string(),
-                    })
-                    .await;
-            }
-        },
-        |_| Message::Noop,
-    )
+    Task::future(async move {
+        if snapshot.text.is_empty() {
+            let _ = store.delete_draft(snapshot.peer_id.0).await;
+        } else {
+            let _ = store
+                .upsert_draft(DraftRecord {
+                    peer_id: snapshot.peer_id.0,
+                    text: snapshot.text,
+                    reply_to_message_id: snapshot.reply_to_message_id.map(|id| id.0 as i64),
+                    entities_json: "[]".to_string(),
+                })
+                .await;
+        }
+    })
+    .discard()
 }
 
 fn persist_outbox_task(
@@ -707,17 +697,15 @@ fn persist_outbox_task(
     upserted: Vec<OutboxEntry>,
     removed: Vec<String>,
 ) -> Task<Message> {
-    Task::perform(
-        async move {
-            for entry in upserted {
-                let _ = store.upsert_outbox(entry.to_record()).await;
-            }
-            for local_id in removed {
-                let _ = store.delete_outbox(local_id).await;
-            }
-        },
-        |_| Message::Noop,
-    )
+    Task::future(async move {
+        for entry in upserted {
+            let _ = store.upsert_outbox(entry.to_record()).await;
+        }
+        for local_id in removed {
+            let _ = store.delete_outbox(local_id).await;
+        }
+    })
+    .discard()
 }
 
 fn persist_login_account_task(

@@ -20,6 +20,7 @@ pub struct EventSyncEffects {
     pub login_account: Option<(AccountId, Option<String>)>,
     pub resolved_open_chat: Option<(PeerId, Option<MessageId>)>,
     pub invalidated_images: Vec<String>,
+    pub retry_failed_images: Vec<String>,
     pub history_loaded_peer: Option<PeerId>,
 }
 
@@ -35,6 +36,7 @@ impl EventSyncEffects {
             self.resolved_open_chat = other.resolved_open_chat;
         }
         self.invalidated_images.extend(other.invalidated_images);
+        self.retry_failed_images.extend(other.retry_failed_images);
         if other.history_loaded_peer.is_some() {
             self.history_loaded_peer = other.history_loaded_peer;
         }
@@ -59,7 +61,7 @@ impl App {
             }
             Event::PeerUpdated { peer } => {
                 if let Some(path) = &peer.avatar_ref {
-                    effects.invalidated_images.push(path.clone());
+                    effects.retry_failed_images.push(path.clone());
                 }
             }
             Event::HistoryPageLoaded { peer_id, .. } => {

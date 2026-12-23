@@ -36,9 +36,9 @@ pub fn view<'a, Message: Clone + 'a>(
     let on_measure_row: Rc<dyn Fn(usize, f32) -> Message + 'a> = Rc::new(on_measure_row);
 
     let mut content = Column::new().spacing(0);
-    if top > 0.0 {
-        content = content.push(space().height(Length::Fixed(top)));
-    }
+    // Keep top/bottom spacer child slots stable across scroll offset 0 so iced
+    // widget tree indices do not shift on every transition.
+    content = content.push(space().height(Length::Fixed(top)));
     for index in range.start..range.end {
         let on_measure = Rc::clone(&on_measure_row);
         let row =
@@ -47,9 +47,7 @@ pub fn view<'a, Message: Clone + 'a>(
             });
         content = content.push(row);
     }
-    if bottom > 0.0 {
-        content = content.push(space().height(Length::Fixed(bottom)));
-    }
+    content = content.push(space().height(Length::Fixed(bottom)));
 
     let scrollable = scrollable(content)
         .id(id())

@@ -14,6 +14,7 @@ const HEIGHT_EPSILON: f32 = 1.0;
 
 #[derive(Default)]
 struct State {
+    last_expected: f32,
     last_reported: Option<f32>,
 }
 
@@ -107,6 +108,10 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for MeasureHeight<'_
 
         let measured = layout.bounds().height;
         let state = tree.state.downcast_mut::<State>();
+        if (state.last_expected - self.expected_height).abs() > HEIGHT_EPSILON {
+            state.last_expected = self.expected_height;
+            state.last_reported = None;
+        }
         if measured.is_finite() && measured > 0.0 {
             if (measured - self.expected_height).abs() <= HEIGHT_EPSILON {
                 state.last_reported = None;
