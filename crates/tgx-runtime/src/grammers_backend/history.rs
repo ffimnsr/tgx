@@ -32,6 +32,7 @@ impl GrammersBackend {
         let mut batch_peers = Vec::new();
         let mut batch_previews = Vec::new();
         let avatar_dir = avatar_cache_dir();
+        let cached_fallbacks = tgx_store::avatars::scan_cached_avatars_in_dir(&avatar_dir);
         let updates_tx = self.inner.updates_tx.clone();
         while let Some(dialog) = iter.next().await.map_err(invocation_error)? {
             let mut model_peer = convert_peer(dialog.peer());
@@ -42,12 +43,17 @@ impl GrammersBackend {
             let photo_id = peer_photo_id(dialog.peer());
             if let Some(cached) = cached_avatar_path(&avatar_dir, peer_id, photo_id) {
                 model_peer.avatar_ref = Some(cached);
-            } else if let Some(pid) = photo_id {
-                avatar_jobs.push(AvatarDownloadJob {
-                    peer: model_peer.clone(),
-                    photo: chat_photo_for_ref(peer_ref, pid, false),
-                    target: avatar_file_path(&avatar_dir, peer_id, pid),
-                });
+            } else {
+                if let Some(cached) = cached_fallbacks.get(&peer_id.0) {
+                    model_peer.avatar_ref = Some(cached.clone());
+                }
+                if let Some(pid) = photo_id {
+                    avatar_jobs.push(AvatarDownloadJob {
+                        peer: model_peer.clone(),
+                        photo: chat_photo_for_ref(peer_ref, pid, false),
+                        target: avatar_file_path(&avatar_dir, peer_id, pid),
+                    });
+                }
             }
 
             if let Some(preview) = dialog_preview(&dialog) {
@@ -89,7 +95,12 @@ impl GrammersBackend {
                 })
                 .await;
         }
-        spawn_avatar_downloads(client, self.inner.updates_tx.clone(), avatar_jobs);
+        spawn_avatar_downloads(
+            client,
+            self.inner.updates_tx.clone(),
+            self.inner.avatar_in_flight.clone(),
+            avatar_jobs,
+        );
         Ok(DialogPage {
             dialogs,
             peers,

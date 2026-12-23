@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use grammers_client::media::ChatPhoto;
 use grammers_client::peer::{Peer as GrammersPeer, User as GrammersUser};
@@ -77,21 +77,29 @@ pub(crate) fn cached_avatar_path(
 pub(crate) fn spawn_avatar_downloads(
     client: Client,
     tx: mpsc::Sender<UpdateEnvelope>,
+    in_flight: Arc<Mutex<HashSet<PathBuf>>>,
     jobs: Vec<AvatarDownloadJob>,
 ) {
     if jobs.is_empty() {
         return;
     }
     let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_AVATAR_DOWNLOADS));
-    let mut seen = HashSet::new();
     for job in jobs {
-        if !seen.insert(job.target.clone()) {
-            continue;
+        {
+            let mut guard = in_flight.lock().unwrap_or_else(|error| error.into_inner());
+            if !guard.insert(job.target.clone()) {
+                continue;
+            }
         }
         let client = client.clone();
         let tx = tx.clone();
         let semaphore = Arc::clone(&semaphore);
+        let in_flight = Arc::clone(&in_flight);
         tokio::spawn(async move {
+            let _in_flight = AvatarInFlightGuard {
+                target: job.target.clone(),
+                in_flight,
+            };
             let Ok(_permit) = semaphore.acquire_owned().await else {
                 return;
             };
@@ -100,21 +108,26 @@ pub(crate) fn spawn_avatar_downloads(
                     return;
                 }
             }
-            let part = job.target.with_extension("jpg.part");
-            if client.download_media(&job.photo, &part).await.is_err() {
-                let _ = tokio::fs::remove_file(&part).await;
-                return;
-            }
-            let non_empty = tokio::fs::metadata(&part)
+            let already_cached = tokio::fs::metadata(&job.target)
                 .await
                 .is_ok_and(|meta| meta.len() > 0);
-            if !non_empty {
-                let _ = tokio::fs::remove_file(&part).await;
-                return;
-            }
-            if tokio::fs::rename(&part, &job.target).await.is_err() {
-                let _ = tokio::fs::remove_file(&part).await;
-                return;
+            if !already_cached {
+                let part = job.target.with_extension("jpg.part");
+                if client.download_media(&job.photo, &part).await.is_err() {
+                    let _ = tokio::fs::remove_file(&part).await;
+                    return;
+                }
+                let non_empty = tokio::fs::metadata(&part)
+                    .await
+                    .is_ok_and(|meta| meta.len() > 0);
+                if !non_empty {
+                    let _ = tokio::fs::remove_file(&part).await;
+                    return;
+                }
+                if tokio::fs::rename(&part, &job.target).await.is_err() {
+                    let _ = tokio::fs::remove_file(&part).await;
+                    return;
+                }
             }
             let mut updated = job.peer;
             updated.avatar_ref = Some(job.target.to_string_lossy().into_owned());
@@ -125,6 +138,20 @@ pub(crate) fn spawn_avatar_downloads(
                 })
                 .await;
         });
+    }
+}
+
+struct AvatarInFlightGuard {
+    target: PathBuf,
+    in_flight: Arc<Mutex<HashSet<PathBuf>>>,
+}
+
+impl Drop for AvatarInFlightGuard {
+    fn drop(&mut self) {
+        self.in_flight
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.target);
     }
 }
 

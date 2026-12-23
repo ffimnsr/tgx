@@ -180,6 +180,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             }
             (RequestKind::LoadDialogs, ActorReply::Dialogs(page)) => {
                 self.mark_connected_if_needed().await;
+                self.state.dialogs_exhausted = !page.has_more && page.next_cursor.is_none();
                 let changed_peers = self.state.merge_peers(&page.peers);
                 let changed_dialogs = self.state.merge_dialogs(&page.dialogs);
                 for peer in &changed_peers {

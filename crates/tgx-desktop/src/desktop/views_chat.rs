@@ -468,25 +468,29 @@ fn bubble_row<'a>(
                     .background(accent)
                     .border(iced::Border::default().rounded(2.0))
             });
-        let quote = container(
-            row![
-                bar,
-                column![
-                    text(style::truncate_line(&reply_author, 28))
-                        .size(12)
-                        .font(style::font_semibold())
-                        .color(accent),
-                    text(style::truncate_line(&reply.preview, 42))
-                        .size(12)
-                        .color(secondary),
+        let quote = mouse_area(
+            container(
+                row![
+                    bar,
+                    column![
+                        text(style::truncate_line(&reply_author, 28))
+                            .size(12)
+                            .font(style::font_semibold())
+                            .color(accent),
+                        text(style::truncate_line(&reply.preview, 42))
+                            .size(12)
+                            .color(secondary),
+                    ]
+                    .spacing(1.0),
                 ]
-                .spacing(1.0),
-            ]
-            .spacing(8.0)
-            .align_y(Alignment::Center),
+                .spacing(8.0)
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([4.0, 8.0]))
+            .style(move |_| style::reply_quote(&palette, outbound)),
         )
-        .padding(Padding::from([4.0, 8.0]))
-        .style(move |_| style::reply_quote(&palette, outbound));
+        .on_press(Message::JumpTo(reply.message_id))
+        .interaction(iced::mouse::Interaction::Pointer);
         col = col.push(quote);
     }
 
@@ -728,7 +732,13 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
             .map(|m| style::truncate_line(&m.text, 56))
             .unwrap_or_else(|| format!("Message #{}", reply_id.0));
         stack_col = stack_col
-            .push(context_strip(Icon::Reply, "Reply", preview, palette))
+            .push(context_strip(
+                Icon::Reply,
+                "Reply",
+                preview,
+                Some(Message::JumpTo(reply_id)),
+                palette,
+            ))
             .push(style::divider_h(palette));
     } else if let Some(edit_id) = app.main.composer.edit_target {
         let preview = app
@@ -739,7 +749,13 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
             .map(|t| style::truncate_line(t, 56))
             .unwrap_or_else(|| format!("Message #{}", edit_id.0));
         stack_col = stack_col
-            .push(context_strip(Icon::Edit, "Edit message", preview, palette))
+            .push(context_strip(
+                Icon::Edit,
+                "Edit message",
+                preview,
+                None,
+                palette,
+            ))
             .push(style::divider_h(palette));
     }
 
@@ -906,6 +922,7 @@ fn context_strip<'a>(
     glyph: Icon,
     label: &'a str,
     preview: String,
+    open: Option<Message>,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let accent = style::color(palette.colors.accent);
@@ -920,19 +937,35 @@ fn context_strip<'a>(
                 .border(iced::Border::default().rounded(2.0))
         });
 
+    let info: Element<'a, Message> = row![
+        icon(glyph, 18.0, accent),
+        accent_bar,
+        column![
+            text(label)
+                .size(12)
+                .font(style::font_semibold())
+                .color(accent),
+            text(preview).size(12).color(secondary),
+        ]
+        .spacing(1.0)
+        .width(Fill),
+    ]
+    .spacing(10.0)
+    .align_y(Alignment::Center)
+    .width(Fill)
+    .into();
+
+    let info = match open {
+        Some(message) => mouse_area(info)
+            .on_press(message)
+            .interaction(iced::mouse::Interaction::Pointer)
+            .into(),
+        None => info,
+    };
+
     container(
         row![
-            icon(glyph, 18.0, accent),
-            accent_bar,
-            column![
-                text(label)
-                    .size(12)
-                    .font(style::font_semibold())
-                    .color(accent),
-                text(preview).size(12).color(secondary),
-            ]
-            .spacing(1.0)
-            .width(Fill),
+            info,
             button(icon(Icon::Close, 16.0, secondary))
                 .on_press(Message::CancelReplyOrEdit)
                 .padding(6.0)

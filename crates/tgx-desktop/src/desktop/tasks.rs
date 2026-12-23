@@ -60,6 +60,7 @@ pub(crate) async fn bootstrap(mut app: Box<App>, paths: DesktopPaths) -> Box<App
             account_id,
             paths.session_path.clone(),
             Some(store.clone()),
+            paths.cache_root.clone(),
         );
         app.attach_runtime(runtime);
     }
@@ -90,6 +91,7 @@ pub(crate) fn spawn_grammers_runtime(
     account_id: AccountId,
     session_path: PathBuf,
     store: Option<StoreHandle>,
+    media_cache_root: Option<PathBuf>,
 ) -> RuntimeHandle {
     let backend = GrammersBackend::new(
         account_id.clone(),
@@ -98,7 +100,11 @@ pub(crate) fn spawn_grammers_runtime(
         session_path,
         SessionOptions::default(),
     );
-    spawn_runtime(backend, store, RuntimeConfig::new(account_id))
+    let mut runtime_config = RuntimeConfig::new(account_id);
+    if let Some(cache_root) = media_cache_root {
+        runtime_config.media_cache_root = cache_root;
+    }
+    spawn_runtime(backend, store, runtime_config)
 }
 
 pub(crate) async fn open_chat(app: &mut App, peer_id: PeerId) -> Option<MessageKey> {

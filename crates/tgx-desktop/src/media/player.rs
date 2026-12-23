@@ -11,6 +11,7 @@ use gstreamer_video as gst_video;
 use tgx_core::model::{MediaKind, MessageId, PeerId};
 
 use super::stream::ProgressiveMediaBuffer;
+use super::stream_server::{SharedMediaStream, StreamServer};
 
 static GST_INIT: OnceLock<Result<(), String>> = OnceLock::new();
 
@@ -103,11 +104,15 @@ struct GstPipelineHandle {
 
 impl GstPipelineHandle {
     fn open_file(path: &Path, with_video: bool) -> Result<Self, String> {
-        ensure_gst_initialized()?;
         let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let uri = file_path_to_uri(&abs)?;
+        Self::open_uri(&uri, with_video, true)
+    }
+
+    fn open_uri(uri: &str, with_video: bool, start_playing: bool) -> Result<Self, String> {
+        ensure_gst_initialized()?;
         let playbin = gst::ElementFactory::make("playbin")
-            .property("uri", &uri)
+            .property("uri", uri)
             .build()
             .map_err(|e| format!("Failed to construct GStreamer playbin: {e}"))?;
 
@@ -170,9 +175,11 @@ impl GstPipelineHandle {
             playbin.set_property("video-sink", &fakesink);
         }
 
-        playbin
-            .set_state(gst::State::Playing)
-            .map_err(|e| format!("Failed to start GStreamer playback: {e:?}"))?;
+        if start_playing {
+            playbin
+                .set_state(gst::State::Playing)
+                .map_err(|e| format!("Failed to start GStreamer playback: {e:?}"))?;
+        }
 
         Ok(Self {
             playbin,
@@ -276,8 +283,10 @@ fn file_path_to_uri(path: &Path) -> Result<String, String> {
 /// (`ProgressiveMediaBuffer`) and native GStreamer audio/video playback.
 pub struct MediaPlaybackController {
     snapshot: PlaybackSnapshot,
-    stream: Option<ProgressiveMediaBuffer>,
+    stream: Option<Arc<SharedMediaStream>>,
+    stream_server: Option<StreamServer>,
     pipeline: Option<GstPipelineHandle>,
+    pipeline_started: bool,
     pending_seek_secs: Option<f64>,
 }
 
@@ -292,7 +301,9 @@ impl MediaPlaybackController {
         Self {
             snapshot: PlaybackSnapshot::default(),
             stream: None,
+            stream_server: None,
             pipeline: None,
+            pipeline_started: false,
             pending_seek_secs: None,
         }
     }
@@ -333,6 +344,7 @@ impl MediaPlaybackController {
                 pipe.set_volume(self.snapshot.volume);
                 pipe.set_muted(self.snapshot.muted);
                 self.pipeline = Some(pipe);
+                self.pipeline_started = true;
                 self.snapshot.status = PlaybackStatus::Playing;
             }
             Err(err) => {
@@ -349,13 +361,17 @@ impl MediaPlaybackController {
         backing_path: PathBuf,
     ) -> Vec<u64> {
         self.stop();
-        let mut buffer =
+        let buffer =
             ProgressiveMediaBuffer::new(target.peer_id, target.message_id, target.total_bytes)
                 .with_disk_backing(backing_path.clone());
-        let initial = buffer.prefetch_offsets();
-        for &off in &initial {
-            buffer.mark_in_flight(off);
-        }
+        let stream = SharedMediaStream::new(buffer);
+        let server = match StreamServer::start(Arc::clone(&stream)) {
+            Ok(server) => server,
+            Err(err) => {
+                self.snapshot.status = PlaybackStatus::Error(err);
+                return Vec::new();
+            }
+        };
         self.snapshot.duration_secs = target.duration_secs.unwrap_or(0.0);
         self.snapshot.position_secs = 0.0;
         self.snapshot.buffered_ratio = 0.0;
@@ -365,7 +381,23 @@ impl MediaPlaybackController {
             source_path: Some(backing_path),
             ..target
         });
-        self.stream = Some(buffer);
+        let url = server.url();
+        let pipeline = match GstPipelineHandle::open_uri(&url, self.snapshot.has_video, false) {
+            Ok(pipe) => {
+                pipe.set_volume(self.snapshot.volume);
+                pipe.set_muted(self.snapshot.muted);
+                pipe
+            }
+            Err(err) => {
+                self.snapshot.status = PlaybackStatus::Error(err);
+                return Vec::new();
+            }
+        };
+        let initial = stream.take_requests();
+        self.pipeline = Some(pipeline);
+        self.stream = Some(stream);
+        self.stream_server = Some(server);
+        self.pipeline_started = false;
         initial
     }
 
@@ -381,35 +413,29 @@ impl MediaPlaybackController {
         total_size: Option<u64>,
         eof: bool,
     ) -> Vec<u64> {
-        let Some(stream) = &mut self.stream else {
+        let Some(stream) = self.stream.as_ref() else {
             return Vec::new();
         };
-        if stream.peer_id != peer_id || stream.message_id != message_id {
+        let matches_target = self
+            .snapshot
+            .target
+            .as_ref()
+            .is_some_and(|target| target.peer_id == peer_id && target.message_id == message_id);
+        if !matches_target {
             return Vec::new();
         }
         stream.ingest_chunk(offset, bytes, total_size, eof);
         self.snapshot.buffered_ratio = stream.buffered_ratio();
-
-        let next_offsets = stream.prefetch_offsets();
-        for &off in &next_offsets {
-            stream.mark_in_flight(off);
-        }
-
-        // Start playback once the file is buffered enough (or complete) on disk.
-        let ready_to_start = self.pipeline.is_none()
-            && (stream.is_fully_buffered() || eof || self.snapshot.buffered_ratio >= 0.20);
-        if ready_to_start {
-            if let Some(path) = stream.disk_backing_path().map(Path::to_path_buf) {
-                let with_video = self.snapshot.has_video;
-                match GstPipelineHandle::open_file(&path, with_video) {
-                    Ok(pipe) => {
-                        pipe.set_volume(self.snapshot.volume);
-                        pipe.set_muted(self.snapshot.muted);
-                        if let Some(seek_to) = self.pending_seek_secs.take() {
+        if !self.pipeline_started {
+            if let Some(pipe) = &self.pipeline {
+                let pending_seek = self.pending_seek_secs.take();
+                match pipe.set_playing(true) {
+                    Ok(()) => {
+                        self.pipeline_started = true;
+                        self.snapshot.status = PlaybackStatus::Playing;
+                        if let Some(seek_to) = pending_seek {
                             pipe.seek_secs(seek_to);
                         }
-                        self.pipeline = Some(pipe);
-                        self.snapshot.status = PlaybackStatus::Playing;
                     }
                     Err(err) => {
                         self.snapshot.status = PlaybackStatus::Error(err);
@@ -417,7 +443,25 @@ impl MediaPlaybackController {
                 }
             }
         }
-        next_offsets
+        stream.take_requests()
+    }
+
+    /// Drain byte-range requests demanded by the local HTTP reader or
+    /// lookahead prefetch, returning `(peer, message, aligned_offset)`.
+    pub fn take_stream_requests(&mut self) -> Vec<(PeerId, MessageId, u64)> {
+        let Some(target) = self.snapshot.target.as_ref() else {
+            return Vec::new();
+        };
+        let Some(stream) = self.stream.as_ref() else {
+            return Vec::new();
+        };
+        let peer_id = target.peer_id;
+        let message_id = target.message_id;
+        stream
+            .take_requests()
+            .into_iter()
+            .map(|offset| (peer_id, message_id, offset))
+            .collect()
     }
 
     pub fn toggle_play_pause(&mut self) {
@@ -452,7 +496,7 @@ impl MediaPlaybackController {
         }
     }
 
-    pub fn seek_secs(&mut self, secs: f64) {
+    pub fn seek_secs(&mut self, secs: f64) -> Vec<u64> {
         let clamped = if self.snapshot.duration_secs > 0.0 {
             secs.clamp(0.0, self.snapshot.duration_secs)
         } else {
@@ -460,23 +504,41 @@ impl MediaPlaybackController {
         };
         self.snapshot.position_secs = clamped;
         if let Some(pipe) = &self.pipeline {
-            pipe.seek_secs(clamped);
-            if self.snapshot.status == PlaybackStatus::Ended {
-                let _ = pipe.set_playing(true);
-                self.snapshot.status = PlaybackStatus::Playing;
+            if self.pipeline_started {
+                pipe.seek_secs(clamped);
+                if self.snapshot.status == PlaybackStatus::Ended {
+                    let _ = pipe.set_playing(true);
+                    self.snapshot.status = PlaybackStatus::Playing;
+                }
+            } else {
+                self.pending_seek_secs = Some(clamped);
             }
         } else {
             self.pending_seek_secs = Some(clamped);
         }
+        let Some(stream) = self.stream.as_ref() else {
+            return Vec::new();
+        };
+        let Some(total) = stream.total_size().filter(|total| *total > 0) else {
+            return Vec::new();
+        };
+        let byte_offset = if self.snapshot.duration_secs > 0.0 {
+            ((clamped / self.snapshot.duration_secs).clamp(0.0, 1.0) * total as f64) as u64
+        } else {
+            0
+        };
+        stream.seek_requests(byte_offset)
     }
 
-    pub fn seek_relative(&mut self, delta_secs: f64) {
-        self.seek_secs(self.snapshot.position_secs + delta_secs);
+    pub fn seek_relative(&mut self, delta_secs: f64) -> Vec<u64> {
+        self.seek_secs(self.snapshot.position_secs + delta_secs)
     }
 
-    pub fn seek_fraction(&mut self, fraction: f64) {
+    pub fn seek_fraction(&mut self, fraction: f64) -> Vec<u64> {
         if self.snapshot.duration_secs > 0.0 {
-            self.seek_secs(fraction.clamp(0.0, 1.0) * self.snapshot.duration_secs);
+            self.seek_secs(fraction.clamp(0.0, 1.0) * self.snapshot.duration_secs)
+        } else {
+            Vec::new()
         }
     }
 
@@ -501,10 +563,12 @@ impl MediaPlaybackController {
 
     pub fn stop(&mut self) {
         self.pipeline = None;
-        if let Some(stream) = &mut self.stream {
+        self.pipeline_started = false;
+        if let Some(stream) = &self.stream {
             stream.cancel();
         }
         self.stream = None;
+        self.stream_server = None;
         self.pending_seek_secs = None;
         let vol = self.snapshot.volume;
         let muted = self.snapshot.muted;

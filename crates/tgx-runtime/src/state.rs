@@ -34,6 +34,7 @@ pub(crate) struct RuntimeState {
     pub messages: HashMap<(PeerId, MessageId), Message>,
     pub peers: HashMap<PeerId, Peer>,
     pub folders: Vec<Folder>,
+    pub dialogs_exhausted: bool,
     pub active_folder: Option<FolderId>,
     pub active_peer: Option<PeerId>,
     pub unread: HashMap<PeerId, u32>,
@@ -57,6 +58,7 @@ impl RuntimeState {
             messages: HashMap::new(),
             peers: HashMap::new(),
             folders: Vec::new(),
+            dialogs_exhausted: false,
             active_folder: None,
             active_peer: None,
             unread: HashMap::new(),
@@ -75,9 +77,15 @@ impl RuntimeState {
     pub fn merge_peers(&mut self, peers: &[Peer]) -> Vec<Peer> {
         let mut changed = Vec::new();
         for peer in peers {
-            if self.peers.get(&peer.id) != Some(peer) {
-                self.peers.insert(peer.id, peer.clone());
-                changed.push(peer.clone());
+            let mut merged = peer.clone();
+            if merged.avatar_ref.is_none() {
+                if let Some(existing) = self.peers.get(&peer.id) {
+                    merged.avatar_ref = existing.avatar_ref.clone();
+                }
+            }
+            if self.peers.get(&peer.id) != Some(&merged) {
+                self.peers.insert(peer.id, merged.clone());
+                changed.push(merged);
             }
         }
         changed
@@ -327,6 +335,29 @@ mod tests {
         assert_eq!(merged.unread_count, 0);
         assert_eq!(merged.last_message_id, Some(MessageId(2)));
         assert_eq!(state.unread.get(&PeerId(10)), Some(&0));
+    }
+
+    #[test]
+    fn merge_peers_preserves_cached_avatar_when_incoming_is_blank() {
+        let mut state = RuntimeState::new();
+        let peer = || Peer {
+            id: PeerId(10),
+            kind: tgx_core::model::PeerKind::User,
+            username: Some("alice".into()),
+            display_name: "Alice".into(),
+            phone: None,
+            avatar_ref: None,
+        };
+        state.merge_peers(&[Peer {
+            avatar_ref: Some("/cache/peer_10_1.jpg".into()),
+            ..peer()
+        }]);
+        let changed = state.merge_peers(&[peer()]);
+        assert!(changed.is_empty());
+        assert_eq!(
+            state.peers.get(&PeerId(10)).unwrap().avatar_ref.as_deref(),
+            Some("/cache/peer_10_1.jpg")
+        );
     }
 
     #[test]

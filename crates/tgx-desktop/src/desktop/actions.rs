@@ -100,6 +100,7 @@ impl Desktop {
             }
             Message::JumpToBottom => {
                 let _ = app.jump_to_bottom();
+                app.main.chat_pane.jump_target = None;
                 app.main.chat_pane.at_bottom = true;
                 self.message_scroll.scroll_to_bottom();
                 return self.message_scroll_task();
@@ -707,8 +708,19 @@ impl Desktop {
                 });
             }
             Message::OpenBotUrl(url) => {
-                app.main.bots.callback_alert = Some(format!("Link: {url}"));
-                let _ = tgx_desktop::platform::open_external_url(&url);
+                return self.open_url_link(url);
+            }
+            Message::OpenLinkTarget(target) => {
+                return self.open_link_target(target);
+            }
+            Message::JumpTo(message_id) => {
+                return self.jump_to_message(message_id);
+            }
+            Message::ConfirmExternalLink => {
+                return self.confirm_external_link();
+            }
+            Message::CancelExternalLink => {
+                return self.cancel_external_link();
             }
             Message::SwitchInlineQuery(query) => {
                 let text = if query.is_empty() {
@@ -823,28 +835,19 @@ impl Desktop {
                     if is_video {
                         self.media_viewer_open = true;
                     }
-                    let tasks: Vec<Task<Message>> = offsets
-                        .into_iter()
-                        .map(|offset| {
-                            self.dispatch_command(tgx_core::api::Command::StreamMediaChunk {
-                                peer_id,
-                                message_id,
-                                offset,
-                                limit: tgx_core::api::raw_tl_stream::MEDIA_STREAM_CHUNK_SIZE as u32,
-                            })
-                        })
-                        .collect();
-                    return Task::batch(tasks);
+                    return self.dispatch_stream_offsets(peer_id, message_id, offsets);
                 }
             }
             Message::PlayerTogglePlayPause => {
                 self.player.toggle_play_pause();
             }
             Message::PlayerSeekFraction(frac) => {
-                self.player.seek_fraction(frac);
+                let offsets = self.player.seek_fraction(frac);
+                return self.dispatch_player_stream_offsets(offsets);
             }
             Message::PlayerSeekRelative(delta) => {
-                self.player.seek_relative(delta);
+                let offsets = self.player.seek_relative(delta);
+                return self.dispatch_player_stream_offsets(offsets);
             }
             Message::PlayerToggleMute => {
                 self.player.toggle_mute();
@@ -867,7 +870,9 @@ impl Desktop {
                 self.player.stop();
             }
             Message::EscapePressed => {
-                if app.main.tools.autocomplete.is_open() {
+                if app.pending_external_link.is_some() {
+                    app.cancel_external_link();
+                } else if app.main.tools.autocomplete.is_open() {
                     app.main.tools.autocomplete.clear();
                 } else if app.main.tools.instant_view.open {
                     app.main.close_instant_view();

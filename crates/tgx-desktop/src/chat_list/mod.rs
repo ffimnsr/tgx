@@ -92,7 +92,12 @@ impl ChatListState {
         previews: Vec<(PeerId, String)>,
     ) {
         let mut peers_changed = false;
-        for peer in peers {
+        for mut peer in peers {
+            if peer.avatar_ref.is_none() {
+                if let Some(existing) = self.peers.get(&peer.id) {
+                    peer.avatar_ref = existing.avatar_ref.clone();
+                }
+            }
             if self.peers.get(&peer.id) != Some(&peer) {
                 self.peers.insert(peer.id, peer);
                 peers_changed = true;
@@ -894,5 +899,11 @@ mod tests {
         let row = list.row(PeerId(10)).unwrap();
         assert_eq!(row.avatar_path.as_deref(), Some("/tmp/peer_10_1.jpg"));
         assert_eq!(row.last_message, "Hello from Telegram");
+
+        list.apply_dialogs(vec![dialog(10, 0, 100)], vec![peer(10, "Ada")]);
+        assert_eq!(
+            list.row(PeerId(10)).unwrap().avatar_path.as_deref(),
+            Some("/tmp/peer_10_1.jpg")
+        );
     }
 }

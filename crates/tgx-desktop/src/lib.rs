@@ -27,6 +27,7 @@ pub mod main_state;
 pub mod media;
 pub mod media_shell;
 pub mod menu;
+pub mod message_links;
 pub mod message_list;
 pub mod news;
 pub mod notifications;

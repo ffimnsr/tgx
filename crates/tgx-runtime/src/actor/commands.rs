@@ -1,6 +1,9 @@
 use super::support::{account_info, reconnect_with_backoff, search_kind, search_local};
 use super::*;
 
+const STREAM_CHUNK_MAX_RETRIES: u32 = 2;
+const STREAM_CHUNK_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
+
 impl<B: RuntimeBackend> RuntimeActor<B> {
     pub(super) async fn handle_command(&mut self, envelope: CommandEnvelope) {
         let CommandEnvelope {
@@ -102,6 +105,20 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             }
             Command::LoadDialogs { folder_id } => {
                 self.state.active_folder = folder_id;
+                if self.state.dialogs_exhausted && !self.state.dialogs.is_empty() {
+                    let dialogs = self.state.sorted_dialogs(folder_id);
+                    let peers = dialogs
+                        .iter()
+                        .filter_map(|dialog| self.state.peers.get(&dialog.peer_id).cloned())
+                        .collect();
+                    self.emit(Event::DialogsLoaded {
+                        request_id,
+                        dialogs,
+                        peers,
+                    })
+                    .await;
+                    return;
+                }
                 let backend = self.backend.clone();
                 self.spawn_request(request_id, RequestKind::LoadDialogs, async move {
                     let page = backend.load_dialogs(folder_id, None, 100).await?;
@@ -500,9 +517,23 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             } => {
                 let backend = self.backend.clone();
                 self.spawn_request(request_id, RequestKind::StreamMediaChunk, async move {
-                    let chunk = backend
-                        .stream_media_chunk(peer_id, message_id, offset, limit)
-                        .await?;
+                    let mut retries = 0u32;
+                    let chunk = loop {
+                        match backend
+                            .stream_media_chunk(peer_id, message_id, offset, limit)
+                            .await
+                        {
+                            Ok(chunk) => break chunk,
+                            Err(error)
+                                if retries < STREAM_CHUNK_MAX_RETRIES
+                                    && matches!(error, ApiError::Network(_)) =>
+                            {
+                                retries += 1;
+                                tokio::time::sleep(STREAM_CHUNK_RETRY_DELAY * retries).await;
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    };
                     Ok(ActorReply::StreamChunk {
                         peer_id,
                         message_id,

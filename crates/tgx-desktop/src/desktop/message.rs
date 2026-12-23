@@ -6,7 +6,7 @@ use tgx_core::model::{AccountId, FolderId, MessageId, NewsFeedType, PeerId, Reac
 use tgx_desktop::composer::formatting::{FormatStyle, SchedulePreset};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::menu::SettingsSection;
-use tgx_desktop::message_list::MessageContextAction;
+use tgx_desktop::message_list::{LinkTarget, MessageContextAction};
 use tgx_desktop::theme::{SystemTheme, ThemeMode};
 use tgx_desktop::tools::PickerTab;
 
@@ -137,6 +137,10 @@ pub enum Message {
         data: Vec<u8>,
     },
     OpenBotUrl(String),
+    OpenLinkTarget(LinkTarget),
+    JumpTo(MessageId),
+    ConfirmExternalLink,
+    CancelExternalLink,
     SwitchInlineQuery(String),
     PressReplyKey(String),
     DismissReplyKeyboard,

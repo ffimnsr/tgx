@@ -120,6 +120,52 @@ pub fn clear_cache_modal<'a>(app: &'a App, palette: ThemePalette) -> Element<'a,
     centered_modal(modal.into(), Message::CancelClearCache, palette)
 }
 
+pub fn external_link_modal<'a>(
+    app: &'a App,
+    palette: ThemePalette,
+) -> Option<Element<'a, Message>> {
+    let url = app.pending_external_link.as_deref()?;
+    let primary = style::color(palette.colors.text_primary);
+    let secondary = style::color(palette.colors.text_secondary);
+
+    let modal = container(
+        column![
+            text(app.label(MessageKey::SettingsExternalLinkConfirm))
+                .size(17)
+                .font(style::font_semibold())
+                .color(primary),
+            text(style::truncate_line(url, 80))
+                .size(13)
+                .color(secondary),
+            row![
+                space().width(Fill),
+                button(text(app.label(MessageKey::SettingsExternalLinkCancel)).size(13))
+                    .on_press(Message::CancelExternalLink)
+                    .padding(Padding::from([8.0, 14.0]))
+                    .style(move |_, status| style::secondary_button(&palette, status)),
+                button(text("Open").size(13))
+                    .on_press(Message::ConfirmExternalLink)
+                    .padding(Padding::from([8.0, 16.0]))
+                    .style(move |_, status| style::primary_button(&palette, status)),
+            ]
+            .spacing(8.0)
+            .align_y(Alignment::Center)
+            .width(Fill),
+        ]
+        .spacing(14.0)
+        .width(Fill),
+    )
+    .width(Length::Fixed(420.0))
+    .padding(20.0)
+    .style(move |_| style::modal_card(&palette));
+
+    Some(centered_modal(
+        modal.into(),
+        Message::CancelExternalLink,
+        palette,
+    ))
+}
+
 pub fn photo_viewer_overlay<'a>(
     app: &'a App,
     palette: ThemePalette,

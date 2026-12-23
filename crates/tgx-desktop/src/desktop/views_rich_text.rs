@@ -6,7 +6,7 @@ use iced::widget::{button, container, rich_text, row, span, text, Column};
 use iced::{Border, Color, Element, Font, Length, Padding};
 
 use tgx_core::model::MessageId;
-use tgx_desktop::message_list::RichText;
+use tgx_desktop::message_list::{LinkTarget, RichText};
 use tgx_desktop::theme::ThemePalette;
 
 use super::style;
@@ -28,7 +28,7 @@ pub fn rich_message_body<'a>(
     let has_blockquote = rich.spans.iter().any(|span| span.style.quote);
     let has_spoiler = rich.spans.iter().any(|span| span.style.spoiler);
 
-    let mut spans: Vec<iced::widget::text::Span<'a, Message, Font>> =
+    let mut spans: Vec<iced::widget::text::Span<'a, LinkTarget, Font>> =
         Vec::with_capacity(rich.spans.len());
     for rich_span in &rich.spans {
         let rendered: Cow<'a, str> = if rich_span.style.spoiler && !spoiler_revealed {
@@ -76,13 +76,22 @@ pub fn rich_message_body<'a>(
         } else {
             sp = sp.color(primary);
         }
+        let hidden_spoiler = rich_span.style.spoiler && !spoiler_revealed;
+        if let Some(target) = rich_span.target.clone() {
+            if !hidden_spoiler {
+                sp = sp.link(target);
+            }
+        }
         spans.push(sp);
     }
 
     let body: Element<'a, Message> = if spans.is_empty() {
         text("").size(14).color(primary).into()
     } else {
-        rich_text(spans).size(14).into()
+        rich_text(spans)
+            .size(14)
+            .on_link_click(Message::OpenLinkTarget)
+            .into()
     };
 
     let decorated: Element<'a, Message> = if has_blockquote {

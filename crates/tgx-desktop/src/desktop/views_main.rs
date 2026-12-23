@@ -136,6 +136,10 @@ pub fn main_view<'a>(
         layers.push(instant_view);
     }
 
+    if let Some(external_link) = views_overlays::external_link_modal(app, palette) {
+        layers.push(external_link);
+    }
+
     if let Some(toasts) = views_overlays::toast_overlay(app, palette) {
         layers.push(toasts);
     }

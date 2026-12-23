@@ -23,6 +23,7 @@
 
 pub mod accounts;
 pub mod actor;
+pub mod avatars;
 pub mod cache;
 pub mod chats;
 pub mod compat;

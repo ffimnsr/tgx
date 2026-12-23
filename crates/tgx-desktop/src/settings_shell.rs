@@ -428,7 +428,7 @@ impl App {
         }
     }
 
-    fn resolve_deep_link_peer(
+    pub(crate) fn resolve_deep_link_peer(
         &self,
         username: Option<&str>,
         peer_id: Option<PeerId>,

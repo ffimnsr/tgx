@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -48,6 +48,9 @@ struct GrammersInner {
     updates_tx: mpsc::Sender<UpdateEnvelope>,
     peer_cache: Mutex<HashMap<i64, PeerRef>>,
     sticker_docs: Mutex<HashMap<i64, grammers_client::tl::types::Document>>,
+    avatar_in_flight: Arc<Mutex<HashSet<PathBuf>>>,
+    stream_locations:
+        tokio::sync::Mutex<HashMap<(i64, i32), tgx_core::api::raw_tl_stream::MediaFileLocation>>,
 }
 
 /// Live grammers-backed implementation of [`RuntimeBackend`].
@@ -79,6 +82,8 @@ impl GrammersBackend {
                 updates_tx,
                 peer_cache: Mutex::new(HashMap::new()),
                 sticker_docs: Mutex::new(HashMap::new()),
+                avatar_in_flight: Arc::new(Mutex::new(HashSet::new())),
+                stream_locations: tokio::sync::Mutex::new(HashMap::new()),
             }),
         }
     }

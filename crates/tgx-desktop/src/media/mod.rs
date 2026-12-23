@@ -7,6 +7,7 @@ pub mod perf;
 pub mod player;
 pub mod security;
 pub mod stream;
+pub(crate) mod stream_server;
 pub mod transfer;
 pub mod upload;
 pub mod viewer;

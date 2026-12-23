@@ -2,7 +2,7 @@ mod support;
 
 use support::recv_matching;
 use tgx_core::api::raw_tl_stream::StreamChunk;
-use tgx_core::api::{Command, Event};
+use tgx_core::api::{ApiError, Command, Event};
 use tgx_core::model::{AccountId, MessageId, PeerId};
 use tgx_runtime::{spawn_runtime, FakeBackend, FakeCall, RuntimeConfig};
 
@@ -86,5 +86,51 @@ async fn stream_media_chunk_roundtrips_through_runtime_actor() {
         } if *peer_id == peer && *message_id == msg
     )));
 
+    handle.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn retries_transient_network_errors_when_streaming_chunks() {
+    let backend = FakeBackend::new(AccountId("1".into()));
+    let peer = PeerId(55);
+    let msg = MessageId(88);
+    backend.push_stream_chunk(Err(ApiError::Network("timed out".into())));
+    backend.push_stream_chunk(Ok(StreamChunk {
+        offset: 0,
+        bytes: vec![9, 8, 7, 6],
+        total_size: Some(4),
+        eof: true,
+    }));
+
+    let handle = spawn_runtime(
+        backend.clone(),
+        None,
+        RuntimeConfig::new(AccountId("1".into())),
+    );
+    handle
+        .send(Command::StreamMediaChunk {
+            peer_id: peer,
+            message_id: msg,
+            offset: 0,
+            limit: 4096,
+        })
+        .await
+        .unwrap();
+    let event = recv_matching(&handle, |e| matches!(e, Event::MediaChunkLoaded { .. })).await;
+    match event {
+        Event::MediaChunkLoaded { bytes, eof, .. } => {
+            assert_eq!(bytes, vec![9, 8, 7, 6]);
+            assert!(eof);
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    let calls = backend.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| matches!(call, FakeCall::StreamMediaChunk { .. }))
+            .count(),
+        2
+    );
     handle.shutdown().await.unwrap();
 }

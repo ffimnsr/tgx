@@ -99,6 +99,7 @@ impl GrammersBackend {
                 spawn_avatar_downloads(
                     client,
                     self.inner.updates_tx.clone(),
+                    self.inner.avatar_in_flight.clone(),
                     vec![AvatarDownloadJob {
                         peer: peer.clone(),
                         photo: chat_photo,
@@ -128,17 +129,59 @@ impl GrammersBackend {
         offset: u64,
         limit: u32,
     ) -> Result<tgx_core::api::raw_tl_stream::StreamChunk, ApiError> {
+        use tgx_core::api::raw_tl_stream::{fetch_media_chunk_at, resolve_media_file_location};
+
         let client = self.client().await?;
-        let peer_ref = self.resolve_peer_ref(peer_id).await?;
-        tgx_core::api::raw_tl_stream::fetch_media_chunk(
-            &client,
-            peer_ref,
-            message_id,
-            offset,
-            limit as usize,
-            REQUEST_TIMEOUT,
-        )
-        .await
-        .map_err(anyhow_error)
+        let key = (peer_id.0, message_id.0);
+        let source = {
+            let mut cached = self.inner.stream_locations.lock().await;
+            match cached.get(&key).cloned() {
+                Some(source) => source,
+                None => {
+                    let peer_ref = self.resolve_peer_ref(peer_id).await?;
+                    let source =
+                        resolve_media_file_location(&client, peer_ref, message_id, REQUEST_TIMEOUT)
+                            .await
+                            .map_err(anyhow_error)?;
+                    cached.insert(key, source.clone());
+                    source
+                }
+            }
+        };
+
+        let result =
+            fetch_media_chunk_at(&client, &source, offset, limit as usize, REQUEST_TIMEOUT).await;
+        match result {
+            Ok(chunk) => Ok(chunk),
+            Err(error) if is_file_reference_error(&error) => {
+                self.inner.stream_locations.lock().await.remove(&key);
+                let peer_ref = self.resolve_peer_ref(peer_id).await?;
+                let refreshed =
+                    resolve_media_file_location(&client, peer_ref, message_id, REQUEST_TIMEOUT)
+                        .await
+                        .map_err(anyhow_error)?;
+                let chunk = fetch_media_chunk_at(
+                    &client,
+                    &refreshed,
+                    offset,
+                    limit as usize,
+                    REQUEST_TIMEOUT,
+                )
+                .await
+                .map_err(anyhow_error)?;
+                self.inner
+                    .stream_locations
+                    .lock()
+                    .await
+                    .insert(key, refreshed);
+                Ok(chunk)
+            }
+            Err(error) => Err(anyhow_error(error)),
+        }
     }
+}
+
+fn is_file_reference_error(error: &anyhow::Error) -> bool {
+    let text = format!("{error:#}").to_ascii_uppercase();
+    text.contains("FILE_REFERENCE") || text.contains("FILE_ID_INVALID")
 }

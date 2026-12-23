@@ -874,3 +874,56 @@ async fn news_read_failure_does_not_fail_the_feed() {
     );
     handle.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn folder_switch_reuses_fully_loaded_dialogs_without_backend_refetch() {
+    let fake = FakeBackend::new("1");
+    fake.push_folders(Ok(vec![folder(2, "Work", &[10])]));
+    fake.push_dialogs(Ok(DialogPage {
+        dialogs: vec![dialog(10, 2, 5), dialog(11, 0, 4)],
+        peers: vec![peer(10, "A"), peer(11, "B")],
+        next_cursor: None,
+        has_more: false,
+    }));
+    let handle = spawn_runtime(fake.clone(), None, config("1"));
+    handle.send(Command::LoadFolders).await.unwrap();
+    recv_matching(&handle, |event| {
+        matches!(event, Event::FolderListLoaded { .. })
+    })
+    .await;
+
+    handle
+        .send(Command::LoadDialogs { folder_id: None })
+        .await
+        .unwrap();
+    let first = recv_matching(&handle, |event| {
+        matches!(event, Event::DialogsLoaded { .. })
+    })
+    .await;
+    assert!(matches!(first, Event::DialogsLoaded { dialogs, .. } if dialogs.len() == 2));
+    let calls_after_first = fake
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, tgx_runtime::FakeCall::LoadDialogs { .. }))
+        .count();
+    assert_eq!(calls_after_first, 1);
+
+    handle
+        .send(Command::LoadDialogs {
+            folder_id: Some(FolderId(2)),
+        })
+        .await
+        .unwrap();
+    let second = recv_matching(&handle, |event| {
+        matches!(event, Event::DialogsLoaded { .. })
+    })
+    .await;
+    assert!(matches!(second, Event::DialogsLoaded { dialogs, .. } if dialogs.len() == 1));
+    let calls_after_switch = fake
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, tgx_runtime::FakeCall::LoadDialogs { .. }))
+        .count();
+    assert_eq!(calls_after_switch, 1);
+    handle.shutdown().await.unwrap();
+}

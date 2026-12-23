@@ -40,6 +40,7 @@ pub struct ProgressiveMediaBuffer {
     chunks: BTreeMap<u64, Vec<u8>>,
     lru: VecDeque<u64>,
     in_flight: BTreeSet<u64>,
+    pending_requests: BTreeSet<u64>,
     disk_backing: Option<PathBuf>,
     written_disk_chunks: BTreeSet<u64>,
 }
@@ -52,13 +53,15 @@ impl ProgressiveMediaBuffer {
             chunk_size: MEDIA_STREAM_CHUNK_SIZE,
             total_size,
             max_cached_chunks: 24, // 24 * 256 KiB = 6 MiB bounded RAM ring
-            prefetch_chunks: 2,
+            // Match tdesktop's ~1 MiB streaming read-ahead (4 * 256 KiB).
+            prefetch_chunks: 4,
             read_cursor: 0,
             cancelled: false,
             eof_offset: total_size,
             chunks: BTreeMap::new(),
             lru: VecDeque::new(),
             in_flight: BTreeSet::new(),
+            pending_requests: BTreeSet::new(),
             disk_backing: None,
             written_disk_chunks: BTreeSet::new(),
         }
@@ -90,6 +93,7 @@ impl ProgressiveMediaBuffer {
     pub fn cancel(&mut self) {
         self.cancelled = true;
         self.in_flight.clear();
+        self.pending_requests.clear();
     }
 
     /// Seek to an arbitrary byte offset, dropping stale out-of-window
@@ -106,7 +110,11 @@ impl ProgressiveMediaBuffer {
         );
         self.in_flight
             .retain(|&off| off >= base && off < window_end);
-        self.missing_chunks_for_window(base)
+        self.pending_requests
+            .retain(|&off| off >= base && off < window_end);
+        let missing = self.missing_chunks_for_window(base);
+        self.pending_requests.extend(missing.iter().copied());
+        missing
     }
 
     /// Insert a downloaded chunk into the progressive buffer (and optional
@@ -123,13 +131,20 @@ impl ProgressiveMediaBuffer {
         }
         let aligned = align_stream_offset(offset, self.chunk_size);
         self.in_flight.remove(&aligned);
+        self.pending_requests.remove(&aligned);
         if let Some(total) = total_size {
             self.total_size = Some(total);
             self.eof_offset = Some(total);
         }
         if eof {
             let end = aligned.saturating_add(bytes.len() as u64);
-            self.eof_offset = Some(self.eof_offset.map_or(end, |prev| prev.min(end)));
+            let eof = self.eof_offset.map_or(end, |prev| prev.min(end));
+            self.eof_offset = Some(eof);
+            // One fewer byte than requested means this is the final chunk; use
+            // it to learn the total when metadata omitted the document size.
+            if self.total_size.is_none() {
+                self.total_size = Some(eof);
+            }
         }
         if let Some(path) = &self.disk_backing {
             if write_sparse_chunk(path, aligned, &bytes).is_ok() {
@@ -167,8 +182,36 @@ impl ProgressiveMediaBuffer {
             self.read_cursor = offset.saturating_add(take as u64);
             return StreamRead::Ready(data);
         }
+        // Re-anchor prefetching on the reader-demanded range so random HTTP
+        // range requests (demuxer seeks, trailing metadata) fetch nearby chunks.
+        self.read_cursor = offset;
         let missing = self.missing_chunks_for_window(aligned);
+        self.pending_requests.extend(missing.iter().copied());
         StreamRead::NeedChunks(missing)
+    }
+
+    /// Drain reader-demanded and lookahead chunks that still need fetching,
+    /// marking each returned offset in flight exactly once.
+    pub fn take_fetch_requests(&mut self) -> Vec<u64> {
+        if self.cancelled {
+            return Vec::new();
+        }
+        let base = align_stream_offset(self.read_cursor, self.chunk_size);
+        let prefetch = self.missing_chunks_for_window(base);
+        let pending: Vec<u64> = self.pending_requests.iter().copied().collect();
+        self.pending_requests.clear();
+        let mut offsets = Vec::new();
+        for off in pending.into_iter().chain(prefetch) {
+            if self.chunks.contains_key(&off) || self.written_disk_chunks.contains(&off) {
+                continue;
+            }
+            if self.in_flight.insert(off) {
+                offsets.push(off);
+            }
+        }
+        offsets.sort_unstable();
+        offsets.dedup();
+        offsets
     }
 
     /// Return aligned chunk offsets ahead of the current `read_cursor` that
@@ -300,11 +343,86 @@ mod tests {
     use super::*;
 
     #[test]
+    fn take_fetch_requests_slides_window_as_reader_advances() {
+        let chunk = 4096usize;
+        let total = (chunk * 8) as u64;
+        let mut buf = ProgressiveMediaBuffer::new(PeerId(1), MessageId(2), Some(total))
+            .with_chunk_size(chunk);
+        assert_eq!(
+            buf.take_fetch_requests(),
+            vec![
+                0,
+                chunk as u64,
+                (chunk * 2) as u64,
+                (chunk * 3) as u64,
+                (chunk * 4) as u64
+            ]
+        );
+        for index in 0..3 {
+            buf.ingest_chunk(
+                (index * chunk) as u64,
+                vec![index as u8; chunk],
+                Some(total),
+                false,
+            );
+        }
+        let StreamRead::Ready(_) = buf.read_at((chunk * 2) as u64, 4) else {
+            panic!("expected cached chunk");
+        };
+        // Reader advanced to chunk 2: chunks 3..4 are still in flight and the
+        // window now reaches chunks 5..6.
+        assert_eq!(
+            buf.take_fetch_requests(),
+            vec![(chunk * 5) as u64, (chunk * 6) as u64]
+        );
+    }
+
+    #[test]
+    fn seek_drops_stale_pending_requests_outside_new_window() {
+        let chunk = 4096usize;
+        let total = (chunk * 10) as u64;
+        let mut buf = ProgressiveMediaBuffer::new(PeerId(1), MessageId(2), Some(total))
+            .with_chunk_size(chunk);
+        let StreamRead::NeedChunks(needed) = buf.read_at(chunk as u64, 4) else {
+            panic!("expected NeedChunks");
+        };
+        assert_eq!(
+            needed,
+            vec![
+                chunk as u64,
+                (chunk * 2) as u64,
+                (chunk * 3) as u64,
+                (chunk * 4) as u64,
+                (chunk * 5) as u64
+            ]
+        );
+        let seek_needed = buf.seek((chunk * 8) as u64);
+        assert_eq!(seek_needed, vec![(chunk * 8) as u64, (chunk * 9) as u64]);
+        assert_eq!(
+            buf.take_fetch_requests(),
+            vec![(chunk * 8) as u64, (chunk * 9) as u64]
+        );
+    }
+
+    #[test]
+    fn eof_chunk_infers_total_size_when_metadata_is_missing() {
+        let chunk = 4096usize;
+        let mut buf =
+            ProgressiveMediaBuffer::new(PeerId(1), MessageId(2), None).with_chunk_size(chunk);
+        buf.ingest_chunk(0, vec![1u8; chunk], None, false);
+        buf.ingest_chunk(chunk as u64, vec![2u8; 100], None, true);
+        let expected = (chunk + 100) as u64;
+        assert_eq!(buf.total_size, Some(expected));
+        assert_eq!(buf.eof_offset, Some(expected));
+        assert!(buf.is_fully_buffered());
+    }
+
+    #[test]
     fn progressive_buffer_reads_prefetches_seeks_and_evicts_cleanly() {
         let dir = tempfile::TempDir::new().unwrap();
         let backing = dir.path().join("stream.bin");
         let chunk = 4096usize;
-        let total = (chunk * 4) as u64;
+        let total = (chunk * 6) as u64;
         let mut buf = ProgressiveMediaBuffer::new(PeerId(1), MessageId(2), Some(total))
             .with_chunk_size(chunk)
             .with_max_cached_chunks(2)
@@ -327,15 +445,18 @@ mod tests {
         // Reading chunk 0 reloads seamlessly from sparse disk cache!
         assert_eq!(buf.read_at(16, 4), StreamRead::Ready(vec![0xAA; 4]));
 
-        // Seek to final chunk -> requests only missing chunk 3.
-        let seek_needed = buf.seek((chunk * 3) as u64 + 10);
-        assert_eq!(seek_needed, vec![(chunk * 3) as u64]);
-        buf.ingest_chunk((chunk * 3) as u64, vec![0xDD; chunk], Some(total), true);
+        // Seek to final chunk -> stale in-flight markers are dropped and only
+        // the missing chunk 5 is requested.
+        let seek_needed = buf.seek((chunk * 5) as u64 + 10);
+        assert_eq!(seek_needed, vec![(chunk * 5) as u64]);
+        buf.ingest_chunk((chunk * 3) as u64, vec![0xDD; chunk], Some(total), false);
+        buf.ingest_chunk((chunk * 4) as u64, vec![0xEE; chunk], Some(total), false);
+        buf.ingest_chunk((chunk * 5) as u64, vec![0xFF; chunk], Some(total), true);
         assert!(buf.is_fully_buffered());
         assert_eq!(buf.buffered_ratio(), 1.0);
         assert_eq!(
-            buf.read_at((chunk * 3) as u64, 4),
-            StreamRead::Ready(vec![0xDD; 4])
+            buf.read_at((chunk * 5) as u64, 4),
+            StreamRead::Ready(vec![0xFF; 4])
         );
         assert_eq!(buf.read_at(total, 4), StreamRead::Eof);
 

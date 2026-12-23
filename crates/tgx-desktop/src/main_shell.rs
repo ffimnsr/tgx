@@ -79,7 +79,15 @@ impl App {
             }
             converted_dialogs.push(dialog_from_record(record));
         }
-        let converted_peers: Vec<Peer> = peers.into_iter().map(peer_from_record).collect();
+        let mut converted_peers: Vec<Peer> = peers.into_iter().map(peer_from_record).collect();
+        if let Some(cache_root) = &self.cache_root {
+            let cached_avatars = tgx_store::avatars::scan_cached_avatars(cache_root);
+            for peer in &mut converted_peers {
+                if peer.avatar_ref.is_none() {
+                    peer.avatar_ref = cached_avatars.get(&peer.id.0).cloned();
+                }
+            }
+        }
         let converted_folders: Vec<Folder> = folders.into_iter().map(folder_from_record).collect();
 
         self.main

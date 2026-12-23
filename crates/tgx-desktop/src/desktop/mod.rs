@@ -3,7 +3,9 @@
 mod actions;
 mod community_actions;
 mod icons;
+mod interactions;
 mod message;
+mod streaming;
 mod style;
 mod tasks;
 mod view;
@@ -417,6 +419,14 @@ impl Desktop {
             screen_changed = self.last_screen != Some(app.screen);
         }
         self.player.poll();
+        for (peer_id, message_id, offset) in self.player.take_stream_requests() {
+            stream_commands.push(Command::StreamMediaChunk {
+                peer_id,
+                message_id,
+                offset,
+                limit: tgx_core::api::raw_tl_stream::MEDIA_STREAM_CHUNK_SIZE as u32,
+            });
+        }
         if !stream_commands.is_empty() {
             let tasks: Vec<Task<Message>> = stream_commands
                 .into_iter()
@@ -692,9 +702,18 @@ impl Desktop {
             .clone()
             .unwrap_or_else(|| AccountId("0".to_string()));
         let session_path = self.paths.session_path.clone();
+        let media_cache_root = self.paths.cache_root.clone();
         self.runtime_starting = true;
         Task::perform(
-            async move { tasks::spawn_grammers_runtime(&config, account_id, session_path, store) },
+            async move {
+                tasks::spawn_grammers_runtime(
+                    &config,
+                    account_id,
+                    session_path,
+                    store,
+                    media_cache_root,
+                )
+            },
             Message::RuntimeReady,
         )
     }
@@ -773,6 +792,7 @@ impl Desktop {
         let peers_changed = self.last_peers_revision != peers_revision;
         if !chat_changed && !render_changed && !peers_changed {
             self.message_scroll.set_viewport_height(viewport);
+            self.apply_message_jump();
             return;
         }
         let show_sender = app
@@ -800,6 +820,7 @@ impl Desktop {
             self.last_render_revision = render_revision;
             self.last_non_append_revision = non_append_revision;
             self.last_peers_revision = peers_revision;
+            self.apply_message_jump();
             return;
         }
         let old_item_count = self.message_items.len();
@@ -841,6 +862,7 @@ impl Desktop {
             self.last_peers_revision = peers_revision;
             self.last_first_message = first_message_id(&self.message_items);
             self.message_scroll.set_viewport_height(viewport);
+            self.apply_message_jump();
             return;
         }
         let items = app.main.message_items();
@@ -883,6 +905,7 @@ impl Desktop {
         self.last_render_revision = render_revision;
         self.last_non_append_revision = non_append_revision;
         self.last_peers_revision = peers_revision;
+        self.apply_message_jump();
     }
 
     fn chat_viewport(&self) -> f32 {
