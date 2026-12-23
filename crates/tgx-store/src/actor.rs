@@ -726,6 +726,7 @@ mod tests {
             date: id,
             edited_at: None,
             text: format!("msg {id}"),
+            service: None,
             entities_json: "[]".into(),
             media_json: None,
             reply_to_message_id: None,

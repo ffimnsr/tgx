@@ -172,6 +172,13 @@ ALTER TABLE messages ADD COLUMN outbound INTEGER NOT NULL DEFAULT 0;
 UPDATE messages SET outbound = 1 WHERE sender_id = 0;
 "#,
     },
+    Migration {
+        version: 5,
+        name: "message_service",
+        sql: r#"
+ALTER TABLE messages ADD COLUMN service TEXT;
+"#,
+    },
 ];
 
 pub fn latest_version() -> u32 {

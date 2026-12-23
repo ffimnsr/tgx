@@ -37,7 +37,7 @@ pub(super) fn message_from_record(record: tgx_store::messages::MessageRecord) ->
             .as_deref()
             .and_then(|raw| serde_json::from_str(raw).ok()),
         outbound: record.outbound,
-        service: None,
+        service: record.service,
         send_state: SendState::Sent,
         local_id: None,
     }

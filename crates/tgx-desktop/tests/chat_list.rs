@@ -399,6 +399,7 @@ async fn selection_loads_cached_history_marks_read_focuses_composer_and_refreshe
             date: 1,
             edited_at: None,
             text: "cached hello".into(),
+            service: None,
             entities_json: "[]".into(),
             media_json: None,
             reply_to_message_id: None,

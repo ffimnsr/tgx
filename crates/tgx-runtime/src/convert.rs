@@ -140,7 +140,9 @@ pub(crate) fn dialog_preview(dialog: &grammers_client::peer::Dialog) -> Option<S
         };
         return Some(label.to_string());
     }
-    message.action().map(|_| "Service message".to_string())
+    message
+        .action()
+        .map(|action| crate::service_text::render_service_action(message, action))
 }
 
 pub(crate) fn convert_message(message: &grammers_client::message::Message) -> Message {
@@ -169,7 +171,9 @@ pub(crate) fn convert_message(message: &grammers_client::message::Message) -> Me
         grouped_id: message.grouped_id(),
         forward_from: None,
         outbound: message.outgoing(),
-        service: message.action().map(|action| format!("{:?}", action)),
+        service: message
+            .action()
+            .map(|action| crate::service_text::render_service_action(message, action)),
         send_state: tgx_core::model::SendState::Sent,
         local_id: None,
     }

@@ -17,6 +17,7 @@ pub mod channel;
 mod convert;
 pub mod fake;
 pub mod grammers_backend;
+mod service_text;
 mod state;
 
 pub use accounts::{AccountEntryInfo, AccountManager};

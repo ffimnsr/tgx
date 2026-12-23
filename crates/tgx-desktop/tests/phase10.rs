@@ -143,6 +143,7 @@ async fn seed_message(store: &StoreHandle, peer_id: i64, id: i64, text: &str) {
             date: 1_700_000_000 + id,
             edited_at: None,
             text: text.to_string(),
+            service: None,
             entities_json: "[]".into(),
             media_json: None,
             reply_to_message_id: None,

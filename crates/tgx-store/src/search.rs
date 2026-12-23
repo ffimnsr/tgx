@@ -310,6 +310,7 @@ mod tests {
             date: message_id * 10,
             edited_at: None,
             text: text.to_string(),
+            service: None,
             entities_json: "[]".to_string(),
             media_json: None,
             reply_to_message_id: None,

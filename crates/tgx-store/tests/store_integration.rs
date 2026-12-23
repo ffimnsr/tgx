@@ -32,6 +32,7 @@ fn message(peer_id: i64, message_id: i64, text: &str) -> NewMessage {
         date: message_id * 10,
         edited_at: None,
         text: text.to_string(),
+        service: None,
         entities_json: r#"[{"type":"bold"}]"#.to_string(),
         media_json: Some(r#"{"kind":"document"}"#.to_string()),
         reply_to_message_id: None,

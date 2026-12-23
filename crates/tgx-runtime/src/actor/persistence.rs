@@ -127,6 +127,7 @@ fn message_record(message: &Message) -> Option<NewMessage> {
         date: message.date,
         edited_at: message.edit_date,
         text: message.text.clone(),
+        service: message.service.clone(),
         entities_json,
         media_json,
         reply_to_message_id: message.reply_to_message_id.map(|id| id.0 as i64),
