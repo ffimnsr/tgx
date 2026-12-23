@@ -104,6 +104,62 @@ async fn search_boundary_debounce_and_cancellation() {
     handle.shutdown().await.unwrap();
 }
 
+#[tokio::test(start_paused = true)]
+async fn in_chat_search_by_message_id_returns_loaded_message() {
+    let fake = FakeBackend::new("1");
+    let alpha = message(10, 5, "content");
+    fake.push_history(Ok(HistoryPage {
+        messages: vec![alpha.clone()],
+        has_more: false,
+    }));
+    let mut cfg = config("1");
+    cfg.search_debounce = Duration::from_millis(100);
+    let handle = spawn_runtime(fake.clone(), None, cfg);
+
+    handle
+        .send(Command::LoadHistory {
+            peer_id: PeerId(10),
+            anchor: None,
+            limit: 10,
+            direction: HistoryDirection::Older,
+        })
+        .await
+        .unwrap();
+    recv_matching(&handle, |event| {
+        matches!(event, Event::HistoryPageLoaded { .. })
+    })
+    .await;
+
+    handle
+        .send(Command::SearchInChat {
+            peer_id: PeerId(10),
+            query: "5".to_string(),
+        })
+        .await
+        .unwrap();
+    handle.barrier().await.unwrap();
+    tokio::time::advance(Duration::from_millis(250)).await;
+
+    let event = recv_matching(&handle, |event| {
+        matches!(event, Event::SearchResults { .. })
+    })
+    .await;
+    match event {
+        Event::SearchResults {
+            query, messages, ..
+        } => {
+            assert_eq!(query, "5");
+            assert_eq!(messages, vec![alpha]);
+        }
+        _ => unreachable!(),
+    }
+    assert!(!fake
+        .calls()
+        .into_iter()
+        .any(|call| matches!(call, FakeCall::SearchInChat { .. })));
+    handle.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn folders_profile_and_sessions_commands() {
     let fake = FakeBackend::new("1");

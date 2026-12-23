@@ -22,7 +22,17 @@ impl Desktop {
             None => return Task::none(),
         };
         match outcome {
-            LinkOpenOutcome::Handled | LinkOpenOutcome::ExternalConfirmation => Task::none(),
+            LinkOpenOutcome::Handled => Task::none(),
+            LinkOpenOutcome::ExternalConfirmation => {
+                if let Some(app) = self.app.as_mut() {
+                    if let Some(url) = app.confirm_external_link() {
+                        if platform::open_external_url(&url).is_err() {
+                            app.push_toast(MessageKey::SettingsDeepLinkUnsupported, None, now);
+                        }
+                    }
+                }
+                Task::none()
+            }
             LinkOpenOutcome::Unsupported(key) => {
                 if let Some(app) = self.app.as_mut() {
                     app.push_toast(key, None, now);
@@ -92,9 +102,6 @@ impl Desktop {
         self.message_scroll.scroll_to_index(index);
         let at_bottom = self.message_scroll.is_at_bottom();
         if let Some(app) = self.app.as_mut() {
-            if app.main.chat_pane.jump_target == Some(target) {
-                app.main.chat_pane.jump_target = None;
-            }
             app.main.chat_pane.at_bottom = at_bottom;
         }
     }

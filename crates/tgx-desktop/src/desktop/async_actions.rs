@@ -314,6 +314,11 @@ impl Desktop {
                     && !messages.is_empty()
                 {
                     app.main.apply_cached_history(peer_id, messages);
+                    if let Some((pending_peer, pending_message)) = app.main.pending_search_jump {
+                        let _ = app
+                            .main
+                            .request_jump_to_message(pending_peer, pending_message);
+                    }
                     for entry in app.main.composer.outbox.pending_for_peer(peer_id) {
                         app.main
                             .chat_pane
@@ -355,6 +360,11 @@ impl Desktop {
                 }
                 if !app.main.chat_pane.cached_loaded && !app.main.chat_pane.history_loaded {
                     app.main.apply_cached_history(peer_id, messages);
+                    if let Some((pending_peer, pending_message)) = app.main.pending_search_jump {
+                        let _ = app
+                            .main
+                            .request_jump_to_message(pending_peer, pending_message);
+                    }
                     for entry in app.main.composer.outbox.pending_for_peer(peer_id) {
                         app.main
                             .chat_pane

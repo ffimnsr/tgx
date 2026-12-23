@@ -56,6 +56,7 @@ pub fn chat_list_pane<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
         icon(Icon::Search, 15.0, secondary),
         text_input(&app.label(MessageKey::MainSearchPlaceholder), query)
             .on_input(Message::ChatSearch)
+            .on_submit(Message::ChatSearchSubmit)
             .padding(Padding::from([6.0, 4.0]))
             .size(13)
             .style(move |_, status| style::composer_input(&palette, status))
@@ -338,13 +339,22 @@ fn chat_row<'a>(app: &'a App, row_data: ChatRow, palette: ThemePalette) -> Eleme
 
     let details = column![top_line, bottom_line].spacing(4.0).width(Fill);
 
+    let open_action = match app
+        .main
+        .chat_list
+        .search_deep_link_message(row_data.peer_id)
+    {
+        Some(message_id) => Message::OpenChatAt(row_data.peer_id, message_id),
+        None => Message::OpenChat(row_data.peer_id),
+    };
+
     button(
         row![avatar, details]
             .spacing(10.0)
             .align_y(Alignment::Center)
             .width(Fill),
     )
-    .on_press(Message::OpenChat(row_data.peer_id))
+    .on_press(open_action)
     .width(Fill)
     .height(Length::Fixed(DEFAULT_ROW_HEIGHT))
     .padding(Padding::from([8.0, 10.0]))

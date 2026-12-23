@@ -620,3 +620,30 @@ fn reaction_update_patches_cached_message_and_invalidates_layout() {
     assert!(state.non_append_revision() > before);
     assert_eq!(state.message(MessageId(1)).unwrap().reactions, reactions);
 }
+
+#[test]
+fn cached_record_conversion_preserves_group_and_service_metadata() {
+    let message = crate::main_shell::message_from_record(
+        tgx_store::messages::MessageRecord {
+            peer_id: 10,
+            message_id: 9,
+            sender_id: Some(20),
+            date: 100,
+            edited_at: None,
+            text: "caption".into(),
+            service: Some("pinned".into()),
+            grouped_id: Some(42),
+            entities_json: "[]".into(),
+            media_json: None,
+            reply_to_message_id: None,
+            forward_json: None,
+            dedupe_key: None,
+            outbound: false,
+            deleted: false,
+        },
+        Some(PeerId(1)),
+    );
+    assert_eq!(message.id, MessageId(9));
+    assert_eq!(message.grouped_id, Some(42));
+    assert_eq!(message.service.as_deref(), Some("pinned"));
+}

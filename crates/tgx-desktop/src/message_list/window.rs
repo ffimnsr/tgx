@@ -177,6 +177,12 @@ impl MessageListState {
         }
     }
 
+    /// Invalidate index-keyed row height callbacks after the visible item
+    /// window is trimmed or remapped in place.
+    pub fn invalidate_row_measurements(&mut self) {
+        self.touch_structural();
+    }
+
     /// Prune messages outside `[min_keep_id, max_keep_id]` in lockstep with the
     /// UI sliding window, updating `has_more_older` / `has_more_newer` without
     /// bumping structural revisions (the caller trims `message_items` in place).

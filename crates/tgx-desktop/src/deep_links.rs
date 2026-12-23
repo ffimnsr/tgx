@@ -91,10 +91,23 @@ fn parse_tg_scheme(input: &str) -> DeepLinkAction {
                 .find(|(key, _)| key == "domain")
                 .map(|(_, value)| value.clone())
                 .filter(|value| valid_username(value));
+            let message_id = params
+                .iter()
+                .find(|(key, _)| matches!(key.as_str(), "post" | "message_id" | "message"))
+                .and_then(|(_, value)| value.parse::<i32>().ok())
+                .filter(|id| *id > 0)
+                .map(MessageId);
             match username {
-                Some(username) => DeepLinkAction::OpenChat {
-                    username: Some(username),
-                    peer_id: None,
+                Some(username) => match message_id {
+                    Some(message_id) => DeepLinkAction::OpenMessage {
+                        username: Some(username),
+                        peer_id: None,
+                        message_id,
+                    },
+                    None => DeepLinkAction::OpenChat {
+                        username: Some(username),
+                        peer_id: None,
+                    },
                 },
                 None => DeepLinkAction::Unsupported {
                     reason: "resolve link requires a valid domain".into(),
@@ -164,15 +177,28 @@ fn parse_web_link(rest: &str) -> DeepLinkAction {
     }
     let host = parts[0].to_ascii_lowercase();
     if matches!(host.as_str(), "t.me" | "telegram.me" | "telegram.dog") {
-        return parse_web_link(parts[1..].join("/").as_str());
+        if parts.len() < 2 {
+            return DeepLinkAction::Unsupported {
+                reason: "empty t.me path".into(),
+            };
+        }
+        return parse_web_link(&with_query(parts[1..].join("/"), query));
     }
     if parts[0] == "s" && parts.len() >= 3 {
-        return parse_web_link(&parts[1..].join("/"));
+        return parse_web_link(&with_query(parts[1..].join("/"), query));
     }
+    let query_message_id = query_message_id(query);
     match parts.as_slice() {
-        [username] if valid_username(username) => DeepLinkAction::OpenChat {
-            username: Some((*username).to_string()),
-            peer_id: None,
+        [username] if valid_username(username) => match query_message_id {
+            Some(message_id) => DeepLinkAction::OpenMessage {
+                username: Some((*username).to_string()),
+                peer_id: None,
+                message_id,
+            },
+            None => DeepLinkAction::OpenChat {
+                username: Some((*username).to_string()),
+                peer_id: None,
+            },
         },
         [username, message] if valid_username(username) => {
             match message.parse::<i32>().ok().filter(|id| *id > 0) {
@@ -210,6 +236,23 @@ fn parse_web_link(rest: &str) -> DeepLinkAction {
             reason: "unsupported t.me path".into(),
         },
     }
+}
+
+fn with_query(path: String, query: &str) -> String {
+    if query.is_empty() {
+        path
+    } else {
+        format!("{path}?{query}")
+    }
+}
+
+fn query_message_id(query: &str) -> Option<MessageId> {
+    parse_query(query)
+        .into_iter()
+        .find(|(key, _)| matches!(key.as_str(), "post" | "message_id" | "message"))
+        .and_then(|(_, value)| value.parse::<i32>().ok())
+        .filter(|id| *id > 0)
+        .map(MessageId)
 }
 
 fn parse_query(query: &str) -> Vec<(String, String)> {
@@ -291,6 +334,30 @@ mod tests {
                 username: Some("alice".into()),
                 peer_id: None,
                 message_id: MessageId(9)
+            }
+        );
+        assert_eq!(
+            parse_deep_link("https://t.me/alice/9?single"),
+            DeepLinkAction::OpenMessage {
+                username: Some("alice".into()),
+                peer_id: None,
+                message_id: MessageId(9)
+            }
+        );
+        assert_eq!(
+            parse_deep_link("https://t.me/alice?post=42"),
+            DeepLinkAction::OpenMessage {
+                username: Some("alice".into()),
+                peer_id: None,
+                message_id: MessageId(42)
+            }
+        );
+        assert_eq!(
+            parse_deep_link("tg://resolve?domain=alice&post=77"),
+            DeepLinkAction::OpenMessage {
+                username: Some("alice".into()),
+                peer_id: None,
+                message_id: MessageId(77)
             }
         );
         assert_eq!(

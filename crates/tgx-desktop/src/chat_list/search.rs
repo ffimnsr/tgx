@@ -3,7 +3,9 @@
 use std::time::{Duration, Instant};
 
 use tgx_core::api::{Command, RequestId};
-use tgx_core::model::{Message, PeerId};
+use tgx_core::model::{Message, MessageId, PeerId};
+
+use crate::deep_links::{parse_deep_link, DeepLinkAction};
 
 pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(120);
 
@@ -17,12 +19,20 @@ pub enum SearchPhase {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatSearchDeepLink {
+    pub username: Option<String>,
+    pub peer_id: Option<PeerId>,
+    pub message_id: Option<MessageId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatSearch {
     pub query: String,
     pub phase: SearchPhase,
     pub deadline: Option<Instant>,
     pub pending_request_id: Option<RequestId>,
     pub result_peers: Vec<PeerId>,
+    pub deep_link: Option<ChatSearchDeepLink>,
 }
 
 impl Default for ChatSearch {
@@ -33,6 +43,7 @@ impl Default for ChatSearch {
             deadline: None,
             pending_request_id: None,
             result_peers: Vec::new(),
+            deep_link: None,
         }
     }
 }
@@ -58,6 +69,7 @@ impl ChatSearch {
             return false;
         }
         self.query = query;
+        self.deep_link = parse_chat_search_deep_link(&self.query);
         self.pending_request_id = None;
         self.result_peers.clear();
         if self.query.is_empty() {
@@ -113,6 +125,11 @@ impl ChatSearch {
         true
     }
 
+    /// Parsed Telegram deep-link target for the active query, if any.
+    pub fn deep_link(&self) -> Option<&ChatSearchDeepLink> {
+        self.deep_link.as_ref()
+    }
+
     /// Local text match plus runtime result peers.
     pub fn matches(&self, peer_id: PeerId, title: &str, preview: &str) -> bool {
         if self.query.is_empty() {
@@ -124,6 +141,29 @@ impl ChatSearch {
         let needle = self.query.to_ascii_lowercase();
         title.to_ascii_lowercase().contains(&needle)
             || preview.to_ascii_lowercase().contains(&needle)
+    }
+}
+
+fn parse_chat_search_deep_link(query: &str) -> Option<ChatSearchDeepLink> {
+    if query.is_empty() {
+        return None;
+    }
+    match parse_deep_link(query) {
+        DeepLinkAction::OpenChat { username, peer_id } => Some(ChatSearchDeepLink {
+            username,
+            peer_id,
+            message_id: None,
+        }),
+        DeepLinkAction::OpenMessage {
+            username,
+            peer_id,
+            message_id,
+        } => Some(ChatSearchDeepLink {
+            username,
+            peer_id,
+            message_id: Some(message_id),
+        }),
+        _ => None,
     }
 }
 
@@ -175,6 +215,25 @@ mod tests {
         assert!(search.set_query("", t0 + SEARCH_DEBOUNCE));
         assert_eq!(search.phase, SearchPhase::Idle);
         assert!(search.matches(PeerId(1), "Alice", "hi"));
+    }
+
+    #[test]
+    fn deep_link_query_exposes_target_chat_and_message() {
+        let mut search = ChatSearch::new();
+        let now = Instant::now();
+        assert!(search.set_query("https://t.me/AliceLink/42?single", now));
+        let target = search.deep_link().expect("deep link target");
+        assert_eq!(target.username.as_deref(), Some("AliceLink"));
+        assert_eq!(target.peer_id, None);
+        assert_eq!(target.message_id, Some(MessageId(42)));
+
+        assert!(search.set_query("tg://resolve?domain=alice&post=7", now));
+        let target = search.deep_link().expect("resolve target");
+        assert_eq!(target.username.as_deref(), Some("alice"));
+        assert_eq!(target.message_id, Some(MessageId(7)));
+
+        assert!(search.set_query("https://example.com", now));
+        assert!(search.deep_link().is_none());
     }
 
     #[test]

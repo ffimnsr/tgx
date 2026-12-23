@@ -62,6 +62,23 @@ pub(super) fn search_kind(scope: SearchScope) -> RequestKind {
     }
 }
 
+pub(super) fn message_id_query(query: &str) -> Option<MessageId> {
+    let trimmed = query.trim();
+    let digits = trimmed
+        .strip_prefix("id:")
+        .or_else(|| trimmed.strip_prefix('#'))
+        .unwrap_or(trimmed)
+        .trim();
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits
+        .parse::<i32>()
+        .ok()
+        .filter(|id| *id > 0)
+        .map(MessageId)
+}
+
 pub(super) async fn search_local(
     store: Option<&StoreHandle>,
     snapshot: &[Message],

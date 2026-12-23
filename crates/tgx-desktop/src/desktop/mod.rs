@@ -9,6 +9,7 @@ mod image_cache;
 mod interactions;
 mod message;
 mod scroll_sync;
+mod scroll_sync_helpers;
 mod streaming;
 mod style;
 mod subscriptions;
@@ -111,6 +112,7 @@ pub struct Desktop {
     last_peers_revision: u64,
     cached_message_count: usize,
     pub(crate) applied_scroll_offset: f32,
+    pub(crate) programmatic_scroll_targets: Vec<f32>,
     pub(crate) scroll_thumb_deadline: Option<Instant>,
     last_chat: Option<PeerId>,
     last_first_message: Option<MessageId>,
@@ -160,6 +162,7 @@ impl Desktop {
             last_peers_revision: 0,
             cached_message_count: 0,
             applied_scroll_offset: 0.0,
+            programmatic_scroll_targets: Vec::new(),
             scroll_thumb_deadline: None,
             last_chat: None,
             last_first_message: None,
@@ -426,6 +429,9 @@ impl Desktop {
             Message::ChooseFolder(folder_id) => self.choose_folder_non_blocking(folder_id),
             Message::RefreshChats => self.refresh_chats_non_blocking(),
             Message::OpenChat(peer_id) => self.open_chat_non_blocking(peer_id, None),
+            Message::OpenChatAt(peer_id, message_id) => {
+                self.open_chat_non_blocking(peer_id, Some(message_id))
+            }
             Message::LoadOlder => self.load_older_non_blocking(),
             Message::SendComposer => self.send_composer_non_blocking(),
             Message::DownloadMedia(message_id) => self.download_media_non_blocking(message_id),
@@ -905,5 +911,7 @@ pub(crate) fn next_language(app: &App) -> String {
     locales[(current + 1) % locales.len()].clone()
 }
 
+#[cfg(test)]
+mod jump_tests;
 #[cfg(test)]
 mod tests;

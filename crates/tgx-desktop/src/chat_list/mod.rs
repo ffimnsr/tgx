@@ -21,7 +21,7 @@ pub use rows::{
     format_unread_count, row_for, ChatContextAction, ChatRow, ContextActionOutcome, FolderTab,
     MAX_UNREAD_DISPLAY,
 };
-pub use search::{ChatSearch, SearchPhase, SEARCH_DEBOUNCE};
+pub use search::{ChatSearch, ChatSearchDeepLink, SearchPhase, SEARCH_DEBOUNCE};
 pub use virtualize::{visible_range, VisibleRange, DEFAULT_OVERSCAN, DEFAULT_ROW_HEIGHT};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -625,9 +625,28 @@ impl ChatListState {
             .unwrap_or(false)
     }
 
+    fn matches_deep_link_target(&self, peer_id: PeerId, target: &ChatSearchDeepLink) -> bool {
+        if target.peer_id == Some(peer_id) {
+            return true;
+        }
+        let Some(username) = target.username.as_deref() else {
+            return false;
+        };
+        let Some(peer) = self.peers.get(&peer_id) else {
+            return false;
+        };
+        peer.username
+            .as_deref()
+            .is_some_and(|value| value.eq_ignore_ascii_case(username))
+            || peer.display_name.trim().eq_ignore_ascii_case(username)
+    }
+
     fn matches_search(&self, peer_id: PeerId) -> bool {
         if !self.search.is_active() {
             return true;
+        }
+        if let Some(target) = self.search.deep_link() {
+            return self.matches_deep_link_target(peer_id, target);
         }
         let title = self
             .peers
@@ -640,6 +659,15 @@ impl ChatListState {
             .map(String::as_str)
             .unwrap_or("");
         self.search.matches(peer_id, title, preview)
+    }
+
+    /// Message id targeted by an active deep-link search for `peer_id`.
+    pub fn search_deep_link_message(&self, peer_id: PeerId) -> Option<MessageId> {
+        let target = self.search.deep_link()?;
+        if !self.matches_deep_link_target(peer_id, target) {
+            return None;
+        }
+        target.message_id
     }
 
     fn matches_filters(&self, peer_id: PeerId) -> bool {

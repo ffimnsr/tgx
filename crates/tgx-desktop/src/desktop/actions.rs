@@ -62,6 +62,13 @@ impl Desktop {
                     return views_chat_list::scroll_to_top();
                 }
             }
+            Message::ChatSearchSubmit => {
+                let query = app.main.chat_list.search().query().to_string();
+                if app.main.chat_list.search().deep_link().is_some() {
+                    return self.open_url_link(query);
+                }
+                return Task::none();
+            }
             Message::ClearChatSearch => {
                 if app.set_search_query(String::new(), Instant::now()) {
                     return views_chat_list::scroll_to_top();

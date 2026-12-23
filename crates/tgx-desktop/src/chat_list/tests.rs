@@ -287,6 +287,36 @@ fn peer_updated_and_dialog_preview_events_refresh_row() {
 }
 
 #[test]
+fn deep_link_search_filters_chat_and_exposes_message_target() {
+    let mut list = ChatListState::new();
+    let mut alice = peer(10, "Alice");
+    alice.username = Some("AliceLink".to_string());
+    list.apply_dialogs(
+        vec![dialog(10, 0, 100), dialog(11, 0, 90)],
+        vec![alice, peer(11, "Bob")],
+    );
+    let now = Instant::now();
+
+    assert!(list.set_query("https://t.me/aliceLink/42", now));
+    assert_eq!(list.peer_ids(), &[PeerId(10)]);
+    assert_eq!(
+        list.search_deep_link_message(PeerId(10)),
+        Some(MessageId(42))
+    );
+
+    assert!(list.set_query("https://t.me/c/11/7?thread=1", now));
+    assert_eq!(list.peer_ids(), &[PeerId(11)]);
+    assert_eq!(
+        list.search_deep_link_message(PeerId(11)),
+        Some(MessageId(7))
+    );
+
+    assert!(list.set_query("", now));
+    assert_eq!(list.peer_ids(), &[PeerId(10), PeerId(11)]);
+    assert_eq!(list.search_deep_link_message(PeerId(10)), None);
+}
+
+#[test]
 fn folder_and_search_changes_reset_scroll_offset() {
     let mut list = ChatListState::new();
     list.apply_dialogs(

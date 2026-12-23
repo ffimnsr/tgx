@@ -1,4 +1,7 @@
-use super::support::{account_info, reconnect_with_backoff, search_kind, search_local};
+use super::support::{
+    account_info, message_from_record, message_id_query, reconnect_with_backoff, search_kind,
+    search_local,
+};
 use super::*;
 
 const STREAM_CHUNK_MAX_RETRIES: u32 = 2;
@@ -828,13 +831,46 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                                 query: query_for_call,
                                 messages,
                             }),
-                        SearchScope::Chat(peer_id) => backend
-                            .search_in_chat(peer_id, query_for_call.clone())
-                            .await
-                            .map(|messages| ActorReply::SearchResults {
-                                query: query_for_call,
-                                messages,
-                            }),
+                        SearchScope::Chat(peer_id) => {
+                            if let Some(message_id) = message_id_query(&query_for_call) {
+                                let mut found = snapshot
+                                    .iter()
+                                    .find(|message| {
+                                        message.peer_id == peer_id && message.id == message_id
+                                    })
+                                    .cloned();
+                                if found.is_none() {
+                                    if let Some(store) = store.as_ref() {
+                                        if let Ok(Some(record)) = store
+                                            .get_message(peer_id.0, i64::from(message_id.0))
+                                            .await
+                                        {
+                                            found = Some(message_from_record(record));
+                                        }
+                                    }
+                                }
+                                match found {
+                                    Some(message) => Ok(ActorReply::SearchResults {
+                                        query: query_for_call,
+                                        messages: vec![message],
+                                    }),
+                                    None => backend.load_message(peer_id, message_id).await.map(
+                                        |message| ActorReply::SearchResults {
+                                            query: query_for_call,
+                                            messages: message.into_iter().collect(),
+                                        },
+                                    ),
+                                }
+                            } else {
+                                backend
+                                    .search_in_chat(peer_id, query_for_call.clone())
+                                    .await
+                                    .map(|messages| ActorReply::SearchResults {
+                                        query: query_for_call,
+                                        messages,
+                                    })
+                            }
+                        }
                     };
                 Completion::Command {
                     request_id,
