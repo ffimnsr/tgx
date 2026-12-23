@@ -3,21 +3,24 @@
 //! layout measurements reported by the iced widget tree.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use iced::widget::operation::scroll_to;
 use iced::widget::scrollable::AbsoluteOffset;
 use iced::Task;
 
+use tgx_core::api::HistoryDirection;
 use tgx_core::model::{MessageId, PeerId, PeerKind};
 use tgx_desktop::chat_list::{avatar_initials, ChatListState};
 use tgx_desktop::message_list::{
-    append_items, estimated_item_height, MediaTracker, MessageBubble, MessageListItem, VirtualList,
-    DEFAULT_MESSAGE_ESTIMATE,
+    append_items, average_row_height, compute_trim_plan, estimated_item_height, partial_page_limit,
+    should_preload_newer, should_preload_older, MediaTracker, MessageBubble, MessageListItem,
+    VirtualList, DEFAULT_MESSAGE_ESTIMATE,
 };
 
 use super::{Desktop, Message, MESSAGE_OVERSCAN};
 
-const HISTORY_PRELOAD_SCREENS: f32 = 3.0;
+const SCROLL_THUMB_DEBOUNCE: Duration = Duration::from_millis(120);
 
 impl Desktop {
     pub(super) fn handle_message_row_measured(
@@ -61,33 +64,54 @@ impl Desktop {
     pub(super) fn handle_scroll_messages(&mut self, offset: f32) -> Task<Message> {
         self.applied_scroll_offset = offset;
         self.message_scroll.set_scroll_offset(offset);
+        self.scroll_thumb_deadline = Some(Instant::now() + SCROLL_THUMB_DEBOUNCE);
+
         let current = self.message_scroll.scroll_offset();
         let max_offset = self.message_scroll.max_scroll_offset();
-        let at_bottom = current + 24.0 >= max_offset;
-        let preload_threshold = self.message_scroll.viewport_height() * HISTORY_PRELOAD_SCREENS;
+        let viewport = self.message_scroll.viewport_height();
+        let total = self.message_scroll.total_height();
+        let page_limit = partial_page_limit(viewport, average_row_height(&self.message_scroll));
 
-        let mut command = None;
+        let mut commands = Vec::new();
         if let Some(app) = self.app.as_mut() {
+            let at_bottom = !app.main.chat_pane.has_more_newer && current + 24.0 >= max_offset;
             app.main.chat_pane.at_bottom = at_bottom;
-            if app.main.chat_pane.history_loaded
-                && app.main.chat_pane.has_more_older
-                && !app.main.chat_pane.loading_older
-                && current <= preload_threshold
-            {
-                command = app.main.load_older_history();
+            if app.main.chat_pane.history_loaded {
+                if app.main.chat_pane.has_more_older
+                    && !app.main.chat_pane.loading_older
+                    && should_preload_older(current, viewport)
+                {
+                    if let Some(cmd) = app
+                        .main
+                        .chat_pane
+                        .history_page_command_with_limit(HistoryDirection::Older, page_limit)
+                    {
+                        commands.push(cmd);
+                    }
+                }
+                if app.main.chat_pane.has_more_newer
+                    && !app.main.chat_pane.loading_newer
+                    && should_preload_newer(current, total, viewport)
+                {
+                    if let Some(cmd) = app
+                        .main
+                        .chat_pane
+                        .history_page_command_with_limit(HistoryDirection::Newer, page_limit)
+                    {
+                        commands.push(cmd);
+                    }
+                }
             }
         }
-        let mut tasks = Vec::new();
-        if let Some(command) = command {
-            tasks.push(self.dispatch_command(command));
-        }
-        for thumb_cmd in self.visible_media_thumbnail_commands() {
-            tasks.push(self.dispatch_command(thumb_cmd));
-        }
-        if tasks.is_empty() {
+        if commands.is_empty() {
             Task::none()
         } else {
-            Task::batch(tasks)
+            Task::batch(
+                commands
+                    .into_iter()
+                    .map(|cmd| self.dispatch_command(cmd))
+                    .collect::<Vec<_>>(),
+            )
         }
     }
 
@@ -212,6 +236,7 @@ impl Desktop {
             self.last_non_append_revision = non_append_revision;
             self.last_peers_revision = peers_revision;
             self.last_first_message = first_message_id(&self.message_items);
+            self.trim_message_window_if_needed();
             self.apply_message_jump();
             return;
         }
@@ -302,7 +327,78 @@ impl Desktop {
         self.last_render_revision = render_revision;
         self.last_non_append_revision = non_append_revision;
         self.last_peers_revision = peers_revision;
+        self.trim_message_window_if_needed();
         self.apply_message_jump();
+    }
+
+    /// Prune far-away items outside the `6x` viewport sliding window (when total
+    /// height exceeds `8x` viewport) in lockstep across `message_items`,
+    /// `VirtualList`, `message_index`, and `chat_pane.messages` with zero
+    /// rebuilds and exact scroll-offset compensation.
+    pub(super) fn trim_message_window_if_needed(&mut self) -> bool {
+        let at_bottom = self
+            .app
+            .as_ref()
+            .is_some_and(|app| app.main.chat_pane.at_bottom && !app.main.chat_pane.has_more_newer);
+        let mut plan = compute_trim_plan(&self.message_scroll, at_bottom);
+        if plan.is_empty() {
+            return false;
+        }
+        let len = self.message_items.len();
+        if plan.trim_head + plan.trim_tail >= len {
+            return false;
+        }
+        // Avoid leaving a trailing orphan date separator when trimming the tail.
+        while plan.trim_tail > 0
+            && len - plan.trim_tail > plan.trim_head + 1
+            && matches!(
+                self.message_items[len - plan.trim_tail - 1],
+                MessageListItem::DateSeparator { .. }
+            )
+        {
+            plan.trim_tail += 1;
+        }
+        let kept_start = plan.trim_head;
+        let kept_end = len - plan.trim_tail;
+        let kept = &self.message_items[kept_start..kept_end];
+        let min_keep_id = if plan.trim_head > 0 {
+            first_message_id(kept)
+        } else {
+            None
+        };
+        let max_keep_id = if plan.trim_tail > 0 {
+            last_message_id(kept)
+        } else {
+            None
+        };
+        if plan.trim_head > 0 && min_keep_id.is_none() {
+            return false;
+        }
+        if plan.trim_tail > 0 && max_keep_id.is_none() {
+            return false;
+        }
+
+        if plan.trim_tail > 0 {
+            self.message_items.truncate(kept_end);
+        }
+        if plan.trim_head > 0 {
+            self.message_items.drain(0..plan.trim_head);
+        }
+        let _removed_head_px = self
+            .message_scroll
+            .trim_range(plan.trim_head, plan.trim_tail);
+        self.message_index = build_message_index(&self.message_items);
+        self.last_first_message = first_message_id(&self.message_items);
+        if let Some(app) = self.app.as_mut() {
+            app.main
+                .chat_pane
+                .trim_to_message_bounds(min_keep_id, max_keep_id);
+            self.cached_message_count = app.main.chat_pane.messages.len();
+            if app.main.chat_pane.has_more_newer {
+                app.main.chat_pane.at_bottom = false;
+            }
+        }
+        true
     }
 
     pub(super) fn chat_viewport(&self) -> f32 {
@@ -460,6 +556,22 @@ fn first_message_id(items: &[MessageListItem]) -> Option<MessageId> {
     None
 }
 
+fn last_message_id(items: &[MessageListItem]) -> Option<MessageId> {
+    for item in items.iter().rev() {
+        match item {
+            MessageListItem::DateSeparator { .. } => {}
+            MessageListItem::Service { message_id, .. } => return Some(*message_id),
+            MessageListItem::Message(bubble) => return Some(bubble.message_id),
+            MessageListItem::Album { bubbles, .. } => {
+                if let Some(bubble) = bubbles.last() {
+                    return Some(bubble.message_id);
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -514,6 +626,7 @@ mod tests {
             last_peers_revision: 0,
             cached_message_count: 0,
             applied_scroll_offset: 0.0,
+            scroll_thumb_deadline: None,
             last_chat: None,
             last_first_message: None,
             last_screen: Some(Screen::Main),

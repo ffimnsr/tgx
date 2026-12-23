@@ -162,6 +162,22 @@ impl RuntimeState {
             }
         }
         self.messages.insert(key, message);
+        const MAX_RUNTIME_MESSAGES: usize = 4096;
+        if self.messages.len() > MAX_RUNTIME_MESSAGES {
+            let active = self.active_peer;
+            // First drop messages belonging to inactive peers; if still over
+            // cap (e.g. deep scroll in one multi-year chat), drop the oldest
+            // half by message id so runtime memory stays bounded.
+            self.messages.retain(|(peer, _), _| Some(*peer) == active);
+            if self.messages.len() > MAX_RUNTIME_MESSAGES {
+                let mut keys: Vec<(PeerId, MessageId)> = self.messages.keys().copied().collect();
+                keys.sort_by_key(|(_, id)| id.0);
+                let drop_count = self.messages.len() - (MAX_RUNTIME_MESSAGES / 2);
+                for old_key in keys.into_iter().take(drop_count) {
+                    self.messages.remove(&old_key);
+                }
+            }
+        }
         true
     }
 

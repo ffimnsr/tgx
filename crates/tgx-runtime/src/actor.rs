@@ -173,6 +173,7 @@ enum ActorReply {
     Dialogs(DialogPage),
     History {
         peer_id: PeerId,
+        anchored: bool,
         page: HistoryPage,
     },
     NewsFeed(NewsFeedPage),

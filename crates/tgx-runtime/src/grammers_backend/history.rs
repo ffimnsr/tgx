@@ -114,12 +114,15 @@ impl GrammersBackend {
         peer_id: PeerId,
         anchor: Option<MessageId>,
         limit: u32,
-        _direction: HistoryDirection,
+        direction: HistoryDirection,
     ) -> Result<HistoryPage, ApiError> {
         let client = self.client().await?;
         let peer_ref = self.resolve_peer_ref(peer_id).await?;
         let limit = limit.max(1) as usize;
         let mut iter = client.iter_messages(peer_ref).limit(limit + 1);
+        if direction == HistoryDirection::Newer {
+            iter = iter.reverse(true);
+        }
         if let Some(anchor) = anchor {
             iter = iter.offset_id(anchor.0);
         }

@@ -98,9 +98,14 @@ pub fn chat_pane<'a>(
     } else {
         let mut message_stack_items: Vec<Element<'_, Message>> = Vec::new();
         let revision = app.main.chat_pane.render_revision();
+        let show_sender = app
+            .main
+            .chat_list
+            .peer(peer_id)
+            .is_some_and(|peer| matches!(peer.kind, PeerKind::Group | PeerKind::Supergroup));
         let list = virtual_list::view(
             state.message_scroll(),
-            |index| message_item(state, items, index, app, palette),
+            |index| message_item(state, items, index, app, palette, show_sender),
             Message::ScrollMessages,
             move |index, height| Message::RowHeightMeasured {
                 peer_id,
@@ -376,6 +381,7 @@ fn message_item<'a>(
     index: usize,
     app: &'a App,
     palette: ThemePalette,
+    show_sender: bool,
 ) -> Element<'a, Message> {
     match items.get(index) {
         Some(MessageListItem::DateSeparator { label, .. }) => {
@@ -411,21 +417,9 @@ fn message_item<'a>(
                 .into()
         }
         Some(MessageListItem::Message(bubble)) => {
-            let show_sender = app
-                .main
-                .chat_pane
-                .peer_id
-                .and_then(|id| app.main.chat_list.peer(id))
-                .is_some_and(|peer| matches!(peer.kind, PeerKind::Group | PeerKind::Supergroup));
             bubble_row(state, bubble, app, palette, show_sender)
         }
         Some(MessageListItem::Album { bubbles, .. }) => {
-            let show_sender = app
-                .main
-                .chat_pane
-                .peer_id
-                .and_then(|id| app.main.chat_list.peer(id))
-                .is_some_and(|peer| matches!(peer.kind, PeerKind::Group | PeerKind::Supergroup));
             album_row(bubbles, app, palette, show_sender)
         }
         None => space().into(),

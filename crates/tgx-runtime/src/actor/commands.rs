@@ -237,12 +237,17 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 direction,
             } => {
                 self.state.active_peer = Some(peer_id);
+                let anchored = anchor.is_some();
                 let backend = self.backend.clone();
                 self.spawn_request(request_id, RequestKind::LoadHistory, async move {
                     let page = backend
                         .load_history(peer_id, anchor, limit, direction)
                         .await?;
-                    Ok(ActorReply::History { peer_id, page })
+                    Ok(ActorReply::History {
+                        peer_id,
+                        anchored,
+                        page,
+                    })
                 });
             }
             Command::LoadMessage {

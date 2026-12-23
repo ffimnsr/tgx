@@ -89,6 +89,9 @@ impl Desktop {
                 return self.handle_message_viewport_measured(height);
             }
             Message::JumpToBottom => {
+                if app.main.chat_pane.has_more_newer {
+                    return self.jump_to_live_bottom_non_blocking();
+                }
                 let _ = app.jump_to_bottom();
                 app.main.chat_pane.jump_target = None;
                 app.main.chat_pane.at_bottom = true;

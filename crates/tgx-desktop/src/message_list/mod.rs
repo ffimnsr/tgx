@@ -10,6 +10,7 @@ pub mod read;
 pub mod rich_text;
 pub mod rows;
 pub mod virtualize;
+pub mod window;
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -40,6 +41,11 @@ pub use rows::{
 pub use virtualize::{
     ScrollAnchor, VirtualList, DEFAULT_MESSAGE_ESTIMATE, DEFAULT_MESSAGE_HEIGHT,
     DEFAULT_MESSAGE_OVERSCAN,
+};
+pub use window::{
+    average_row_height, compute_trim_plan, initial_window_limit, partial_page_limit,
+    should_preload_newer, should_preload_older, WindowTrimPlan, PRELOAD_HALFWAY_MULTIPLIER,
+    TRIM_VIEWPORT_MULTIPLIER, WINDOW_VIEWPORT_MULTIPLIER,
 };
 
 pub const DEFAULT_HISTORY_LIMIT: u32 = 50;
@@ -155,6 +161,10 @@ impl MessageListState {
 
     fn touch_append(&mut self) {
         self.render_revision = self.render_revision.wrapping_add(1);
+    }
+
+    pub(crate) fn bump_structural_for_window_reset(&mut self) {
+        self.touch_structural();
     }
 
     fn touch_structural(&mut self) {

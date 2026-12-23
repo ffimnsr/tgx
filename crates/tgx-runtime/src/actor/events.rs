@@ -214,15 +214,23 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 })
                 .await;
             }
-            (RequestKind::LoadHistory, ActorReply::History { peer_id, page }) => {
+            (
+                RequestKind::LoadHistory,
+                ActorReply::History {
+                    peer_id,
+                    anchored,
+                    page,
+                },
+            ) => {
                 let changed = self.state.merge_messages(&page.messages);
                 for message in &changed {
                     self.persist_message(message).await;
                 }
+                let emitted = if anchored { page.messages } else { changed };
                 self.emit(Event::HistoryPageLoaded {
                     request_id,
                     peer_id,
-                    messages: changed,
+                    messages: emitted,
                     has_more: page.has_more,
                 })
                 .await;

@@ -57,13 +57,19 @@ pub fn album_row<'a>(
         grid = grid.push(r);
     }
 
-    let caption = bubbles
-        .iter()
-        .find_map(|b| {
-            let text = b.rich_text.plain_text();
-            (!text.is_empty()).then_some(text)
-        })
-        .unwrap_or_default();
+    let caption: Option<std::borrow::Cow<'a, str>> = bubbles.iter().find_map(|b| {
+        if b.rich_text.is_empty() {
+            return None;
+        }
+        match b.rich_text.single_plain_text() {
+            Some(text) if !text.is_empty() => Some(std::borrow::Cow::Borrowed(text)),
+            Some(_) => None,
+            None => {
+                let text = b.rich_text.plain_text();
+                (!text.is_empty()).then_some(std::borrow::Cow::Owned(text))
+            }
+        }
+    });
 
     let mut inner = column![].spacing(6.0).width(Fill);
     if !outbound && show_sender {
@@ -75,7 +81,7 @@ pub fn album_row<'a>(
         );
     }
     inner = inner.push(grid);
-    if !caption.is_empty() {
+    if let Some(caption) = caption {
         inner = inner.push(text(caption).size(14));
     }
     inner = inner.push(

@@ -318,7 +318,11 @@ impl VirtualList {
         } else {
             self.rebuild_prefix();
         }
-        self.restore_anchor(was_at_bottom, anchor);
+        if was_at_bottom || index < anchor.index {
+            self.restore_anchor(was_at_bottom, anchor);
+        } else {
+            self.scroll_offset = self.scroll_offset.min(self.max_scroll_offset());
+        }
         true
     }
 
@@ -433,6 +437,40 @@ impl VirtualList {
         let new_index = anchor.index + count;
         let base = self.prefix.get(new_index).copied().unwrap_or(0.0);
         self.scroll_offset = (base + anchor.offset).min(self.max_scroll_offset());
+    }
+
+    /// Remove `trim_head` items from the front and `trim_tail` items from the
+    /// back while preserving remaining measured heights and adjusting
+    /// `scroll_offset` by the exact trimmed leading height so the viewport
+    /// does not jump. Returns the exact pixel height removed from the head.
+    pub fn trim_range(&mut self, trim_head: usize, trim_tail: usize) -> f32 {
+        if trim_head == 0 && trim_tail == 0 {
+            return 0.0;
+        }
+        let head = trim_head.min(self.item_count);
+        let tail = trim_tail.min(self.item_count.saturating_sub(head));
+        let removed_head_height = self.offset_for(head);
+        let new_count = self.item_count - head - tail;
+        if let Some(height) = self.fixed_height {
+            self.item_count = new_count;
+            self.scroll_offset = (self.scroll_offset - removed_head_height)
+                .max(0.0)
+                .min(self.max_scroll_offset());
+            let _ = height;
+            return removed_head_height;
+        }
+        if tail > 0 {
+            self.heights.truncate(self.item_count - tail);
+        }
+        if head > 0 {
+            self.heights.drain(0..head);
+        }
+        self.item_count = self.heights.len();
+        self.rebuild_prefix();
+        self.scroll_offset = (self.scroll_offset - removed_head_height)
+            .max(0.0)
+            .min(self.max_scroll_offset());
+        removed_head_height
     }
 
     pub fn append(&mut self, count: usize) {
@@ -597,6 +635,19 @@ mod tests {
         assert!(pinned.set_measured_viewport(300.0));
         assert!(pinned.is_at_bottom());
         assert!(!pinned.set_measured_viewport(300.01));
+    }
+
+    #[test]
+    fn trim_range_preserves_remaining_heights_and_scroll_anchor() {
+        let mut heights = vec![72.0; 20];
+        heights[10] = 150.0;
+        let mut list = VirtualList::with_heights(heights, 72.0, 200.0, 2);
+        list.set_scroll_offset(list.offset_for(10) + 12.0);
+        let removed_px = list.trim_range(4, 3);
+        assert_eq!(removed_px, 4.0 * 72.0);
+        assert_eq!(list.item_count(), 13);
+        assert_eq!(list.height_for(6), 150.0);
+        assert!((list.scroll_offset() - (list.offset_for(6) + 12.0)).abs() < 0.01);
     }
 
     #[test]

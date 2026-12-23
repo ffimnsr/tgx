@@ -50,11 +50,13 @@ pub struct ChatListState {
     peers_revision: u64,
     /// Peers whose display name or avatar changed since last drained by UI.
     peer_updates: Vec<PeerId>,
+    /// Cached folder tab counts so `view()` never scans all dialogs per frame.
+    cached_folder_tabs: Vec<FolderTab>,
 }
 
 impl Default for ChatListState {
     fn default() -> Self {
-        Self {
+        let mut state = Self {
             dialogs: HashMap::new(),
             peers: HashMap::new(),
             previews: HashMap::new(),
@@ -76,7 +78,10 @@ impl Default for ChatListState {
             incremental_reorders: 0,
             peers_revision: 0,
             peer_updates: Vec::new(),
-        }
+            cached_folder_tabs: Vec::new(),
+        };
+        state.rebuild_folder_tabs();
+        state
     }
 }
 
@@ -162,6 +167,15 @@ impl ChatListState {
     }
 
     pub fn folder_tabs(&self) -> Vec<FolderTab> {
+        self.cached_folder_tabs.clone()
+    }
+
+    /// Borrow precomputed folder tabs without scanning all dialogs per frame.
+    pub fn folder_tabs_cached(&self) -> &[FolderTab] {
+        &self.cached_folder_tabs
+    }
+
+    fn rebuild_folder_tabs(&mut self) {
         let mut tabs = Vec::with_capacity(self.folders.len() + 1);
         let all_unread: u32 = self
             .dialogs
@@ -176,22 +190,23 @@ impl ChatListState {
             active: self.active_folder.is_none(),
         });
         for folder in &self.folders {
-            let matching: Vec<&Dialog> = self
-                .dialogs
-                .values()
-                .filter(|dialog| {
-                    dialog_matches_folder(dialog, self.peers.get(&dialog.peer_id), folder)
-                })
-                .collect();
+            let mut chat_count = 0usize;
+            let mut unread_count = 0u32;
+            for dialog in self.dialogs.values() {
+                if dialog_matches_folder(dialog, self.peers.get(&dialog.peer_id), folder) {
+                    chat_count += 1;
+                    unread_count = unread_count.saturating_add(dialog.unread_count);
+                }
+            }
             tabs.push(FolderTab {
                 folder_id: Some(folder.id),
                 title: folder.title.clone(),
-                chat_count: matching.len(),
-                unread_count: matching.iter().map(|dialog| dialog.unread_count).sum(),
+                chat_count,
+                unread_count,
                 active: self.active_folder == Some(folder.id),
             });
         }
-        tabs
+        self.cached_folder_tabs = tabs;
     }
 
     pub fn set_connection(&mut self, state: ConnectionState) {
@@ -317,6 +332,9 @@ impl ChatListState {
             self.queue_peer_update(peer_id);
         }
         self.peers_revision = self.peers_revision.wrapping_add(1);
+        if !self.folders.is_empty() {
+            self.rebuild_folder_tabs();
+        }
     }
 
     pub fn peers_revision(&self) -> u64 {
@@ -556,6 +574,7 @@ impl ChatListState {
             return false;
         }
         dialog.unread_count = unread_count;
+        self.rebuild_folder_tabs();
         true
     }
 
@@ -580,9 +599,14 @@ impl ChatListState {
             .last_message_id
             .map(|last| last <= up_to)
             .unwrap_or(true);
+        let mut unread_cleared = false;
         if last_read && dialog.unread_count != 0 {
             dialog.unread_count = 0;
             changed = true;
+            unread_cleared = true;
+        }
+        if unread_cleared {
+            self.rebuild_folder_tabs();
         }
         changed
     }
@@ -645,6 +669,7 @@ impl ChatListState {
         order.sort_by(|a, b| self.compare(*a, *b));
         self.order = order;
         self.full_sorts += 1;
+        self.rebuild_folder_tabs();
     }
 
     fn reorder_peer(&mut self, peer_id: PeerId) -> bool {

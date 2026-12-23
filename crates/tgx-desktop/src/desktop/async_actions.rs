@@ -16,8 +16,8 @@ use tgx_desktop::composer::{ComposerSendPlan, DraftSnapshot, OutboxEntry};
 use tgx_desktop::event_sync::EventSyncEffects;
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::main_shell::{message_from_record, ACTIVE_FOLDER_SETTING};
-use tgx_desktop::main_state::HISTORY_PAGE_LIMIT;
 use tgx_desktop::media::ChunkRequestCallback;
+use tgx_desktop::message_list::initial_window_limit;
 use tgx_desktop::Screen;
 use tgx_store::accounts::AccountRecord;
 use tgx_store::actor::StoreHandle;
@@ -97,8 +97,10 @@ impl Desktop {
         } else {
             self.sync_message_scroll();
             tasks.push(self.message_scroll_task());
-            for command in self.visible_media_thumbnail_commands() {
-                tasks.push(self.dispatch_command(command));
+            if self.scroll_thumb_deadline.is_none() {
+                for command in self.visible_media_thumbnail_commands() {
+                    tasks.push(self.dispatch_command(command));
+                }
             }
         }
 
@@ -121,6 +123,7 @@ impl Desktop {
         jump_message: Option<MessageId>,
     ) -> Task<Message> {
         let mut tasks = Vec::new();
+        let initial_limit = initial_window_limit(self.message_scroll.viewport_height());
         let (store, self_peer_id, needs_store_history, prev_draft, outbox_cmds) = {
             let Some(app) = self.app.as_mut() else {
                 return Task::none();
@@ -156,7 +159,12 @@ impl Desktop {
                     .chat_pane
                     .upsert_message(entry.optimistic_message());
             }
-            let mut commands = vec![app.main.load_history_command(peer_id)];
+            let mut commands = vec![Command::LoadHistory {
+                peer_id,
+                anchor: None,
+                limit: initial_limit,
+                direction: tgx_core::api::HistoryDirection::Older,
+            }];
             if let Some(mark_read) = app.main.mark_read_command(peer_id) {
                 commands.push(mark_read);
             }
@@ -197,7 +205,7 @@ impl Desktop {
                                 peer_id.0,
                                 None,
                                 PageDirection::Older,
-                                HISTORY_PAGE_LIMIT as usize,
+                                initial_limit as usize,
                             )
                             .await
                             .ok()
@@ -415,6 +423,55 @@ impl Desktop {
         };
         self.status_error = None;
         self.dispatch_command(command)
+    }
+
+    pub(super) fn jump_to_live_bottom_non_blocking(&mut self) -> Task<Message> {
+        let limit = initial_window_limit(self.message_scroll.viewport_height());
+        let (peer_id, command, store, self_peer_id) = {
+            let Some(app) = self.app.as_mut() else {
+                return Task::none();
+            };
+            let Some((peer_id, command)) = app.main.chat_pane.reset_to_live_bottom(limit) else {
+                return Task::none();
+            };
+            let self_peer_id = app
+                .self_peer
+                .as_ref()
+                .map(|peer| peer.id)
+                .or(app.main.chat_pane.self_peer_id);
+            (peer_id, command, app.store.clone(), self_peer_id)
+        };
+        self.sync_message_scroll();
+        let mut tasks = vec![self.dispatch_command(command)];
+        if let Some(store) = store {
+            let cache_root = self.paths.cache_root.clone();
+            tasks.push(Task::perform(
+                async move {
+                    let messages = store
+                        .page_messages(peer_id.0, None, PageDirection::Older, limit as usize)
+                        .await
+                        .ok()
+                        .map(|records| {
+                            records
+                                .into_iter()
+                                .map(|r| message_from_record(r, self_peer_id))
+                                .collect::<Vec<CoreMessage>>()
+                        });
+                    let thumbs = match (&cache_root, &messages) {
+                        (Some(root), Some(msgs)) => scan_cached_thumbs(root, peer_id, msgs),
+                        _ => Vec::new(),
+                    };
+                    (peer_id, messages, thumbs)
+                },
+                |(peer_id, messages, cached_thumbs)| Message::ChatCacheHydrated {
+                    peer_id,
+                    messages,
+                    draft: None,
+                    cached_thumbs,
+                },
+            ));
+        }
+        Task::batch(tasks)
     }
 
     pub(super) fn load_older_non_blocking(&mut self) -> Task<Message> {

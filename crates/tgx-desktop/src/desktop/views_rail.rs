@@ -27,7 +27,7 @@ pub fn folder_rail<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Messa
     .style(move |_, status| style::rail_button(&palette, false, status));
 
     let mut folders = Column::new().spacing(2.0).width(Fill);
-    for tab in app.main.chat_list.folder_tabs() {
+    for tab in app.main.chat_list.folder_tabs_cached() {
         folders = folders.push(rail_folder_item(app, tab, palette));
     }
 
@@ -71,7 +71,7 @@ pub fn folder_rail<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Messa
 
 fn rail_folder_item<'a>(
     app: &'a App,
-    tab: FolderTab,
+    tab: &'a FolderTab,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let active = tab.active;
@@ -165,7 +165,7 @@ fn rail_folder_item<'a>(
 
 /// Compact horizontal folder strip shown above chat list in Medium / Narrow modes.
 pub fn compact_folder_strip<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> {
-    let tabs = app.main.chat_list.folder_tabs();
+    let tabs = app.main.chat_list.folder_tabs_cached();
     if tabs.len() <= 1 {
         return space().height(0.0).into();
     }

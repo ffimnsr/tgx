@@ -109,6 +109,7 @@ pub struct Desktop {
     last_peers_revision: u64,
     cached_message_count: usize,
     pub(crate) applied_scroll_offset: f32,
+    pub(crate) scroll_thumb_deadline: Option<Instant>,
     last_chat: Option<PeerId>,
     last_first_message: Option<MessageId>,
     last_screen: Option<Screen>,
@@ -156,6 +157,7 @@ impl Desktop {
             last_peers_revision: 0,
             cached_message_count: 0,
             applied_scroll_offset: 0.0,
+            scroll_thumb_deadline: None,
             last_chat: None,
             last_first_message: None,
             last_screen: None,
@@ -254,7 +256,7 @@ impl Desktop {
                 | tgx_desktop::media::PlaybackStatus::Ended
                 | tgx_desktop::media::PlaybackStatus::Error(_)
         );
-        if playback_active {
+        if playback_active || self.scroll_thumb_deadline.is_some() {
             return true;
         }
         let Some(app) = self.app.as_ref() else {
@@ -490,13 +492,22 @@ impl Desktop {
         if let Some(command) = qr_command {
             tasks.push(self.launch_auth_command(command));
         }
+        let thumb_scan_ready = self
+            .scroll_thumb_deadline
+            .is_some_and(|deadline| now >= deadline);
+        if thumb_scan_ready {
+            self.scroll_thumb_deadline = None;
+        }
+
         if screen_changed {
             tasks.push(self.after_app_change());
         } else {
             self.sync_message_scroll();
             tasks.push(self.message_scroll_task());
-            for command in self.visible_media_thumbnail_commands() {
-                tasks.push(self.dispatch_command(command));
+            if self.scroll_thumb_deadline.is_none() {
+                for command in self.visible_media_thumbnail_commands() {
+                    tasks.push(self.dispatch_command(command));
+                }
             }
         }
 
