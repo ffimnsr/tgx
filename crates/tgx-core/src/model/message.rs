@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use super::community::MessageReaction;
 use super::ids::{LocalMessageId, MessageId, PeerId};
 use super::media::Media;
 
@@ -10,6 +11,9 @@ pub struct MessageEntity {
     pub length: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// Custom emoji document id for `custom_emoji` entities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -47,6 +51,8 @@ pub struct Message {
     pub outbound: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
+    #[serde(default)]
+    pub reactions: Vec<MessageReaction>,
     #[serde(default)]
     pub send_state: SendState,
     #[serde(default, skip_serializing_if = "Option::is_none")]

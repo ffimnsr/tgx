@@ -3,12 +3,12 @@
 //! jump-to-bottom button, and docked borderless composer.
 
 use iced::widget::{
-    button, column, container, mouse_area, row, space, stack, text, text_input, Column, Row,
+    button, column, container, image, mouse_area, row, space, stack, text, text_input, Column, Row,
 };
 use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
 use tgx_core::api::ConnectionState;
-use tgx_core::model::{PeerKind, SendState};
+use tgx_core::model::{MediaKind, PeerKind, SendState};
 use tgx_desktop::composer::SendButtonState;
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::layout::LayoutMode;
@@ -21,6 +21,7 @@ use super::icons::{icon, Icon};
 use super::style;
 use super::view::error_text;
 use super::views_bots::{composer_bot_overlays, inline_keyboard_view};
+use super::views_community;
 use super::views_context_menu::selection_action_bar;
 use super::views_player::{album_row, bubble_media_card, mini_player_bar};
 use super::views_rich_text::rich_message_body;
@@ -489,14 +490,34 @@ fn bubble_row<'a>(
         col = col.push(quote);
     }
 
+    let is_sticker = bubble
+        .media
+        .as_ref()
+        .is_some_and(|media| media.kind == MediaKind::Sticker);
+    let mut sticker_image_rendered = false;
     if let Some(media) = &bubble.media {
-        col = col.push(bubble_media_card(
-            state,
-            bubble.message_id,
-            media,
-            app,
-            palette,
-        ));
+        if is_sticker {
+            if let Some(handle) = media.thumbnail_path().and_then(style::cached_image_handle) {
+                col = col.push(
+                    container(
+                        image(handle)
+                            .width(Length::Fixed(190.0))
+                            .height(Length::Fixed(190.0))
+                            .content_fit(iced::ContentFit::Contain),
+                    )
+                    .padding(Padding::from([2.0, 0.0])),
+                );
+                sticker_image_rendered = true;
+            }
+        } else {
+            col = col.push(bubble_media_card(
+                state,
+                bubble.message_id,
+                media,
+                app,
+                palette,
+            ));
+        }
     }
 
     let body: std::borrow::Cow<'_, str> = match bubble.rich_text.single_plain_text() {
@@ -504,6 +525,7 @@ fn bubble_row<'a>(
         None => std::borrow::Cow::Owned(bubble.rich_text.plain_text()),
     };
     let is_plain = bubble.rich_text.is_plain();
+    let body_empty = body.is_empty();
     let spoiler_revealed = app.main.revealed_spoilers.contains(&bubble.message_id);
     let inline_compact = !body.is_empty()
         && is_plain
@@ -522,8 +544,11 @@ fn bubble_row<'a>(
             .align_y(Alignment::End),
         );
     } else {
-        if !body.is_empty() {
-            if is_plain {
+        if !body.is_empty() && !(is_sticker && sticker_image_rendered) {
+            if is_sticker {
+                col =
+                    col.push(container(text(body).size(64.0)).padding(Padding::from([4.0, 10.0])));
+            } else if is_plain {
                 col = col.push(text(body).size(palette.font_body as f32));
             } else {
                 col = col.push(rich_message_body(
@@ -534,6 +559,9 @@ fn bubble_row<'a>(
                 ));
             }
         }
+        if is_sticker && !sticker_image_rendered && body_empty {
+            col = col.push(text("Sticker").size(13).color(secondary));
+        }
         if let Some(error) = &bubble.send_error {
             col = col.push(
                 text(error.clone())
@@ -543,6 +571,13 @@ fn bubble_row<'a>(
         }
         col = col.push(bubble_footer(bubble, app, palette));
     }
+
+    col = col.push(views_community::reaction_bar(
+        bubble.message_id,
+        &bubble.reactions,
+        app,
+        palette,
+    ));
 
     if let Some(entry) = app
         .main

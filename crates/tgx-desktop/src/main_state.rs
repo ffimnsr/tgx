@@ -10,6 +10,7 @@ use tgx_core::session::unix_timestamp;
 use crate::banner::ConnectionBanner;
 use crate::bots::BotUiState;
 use crate::chat_list::{ChatContextAction, ChatListState, ContextActionOutcome};
+use crate::community::CommunityState;
 use crate::composer::formatting::ScheduledState;
 use crate::composer::ComposerState;
 use crate::i18n::MessageKey;
@@ -28,6 +29,8 @@ use crate::tools::ToolsState;
 use crate::view_state::{MainPane, MainScreenStates, PaneStatus};
 
 pub const HISTORY_PAGE_LIMIT: u32 = 50;
+const HISTORY_CACHE_CHATS: usize = 8;
+const HISTORY_CACHE_MESSAGES: usize = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NarrowPane {
@@ -101,6 +104,8 @@ pub struct MainState {
     pub folder_id: Option<FolderId>,
     pub chat_list: ChatListState,
     pub chat_pane: ChatPaneState,
+    pub community: CommunityState,
+    pub history_cache: Vec<(PeerId, Vec<Message>)>,
     pub news: NewsState,
     pub tools: ToolsState,
     pub message_search: MessageSearchState,
@@ -135,6 +140,8 @@ impl MainState {
             folder_id: None,
             chat_list: ChatListState::new(),
             chat_pane: ChatPaneState::default(),
+            community: CommunityState::default(),
+            history_cache: Vec::new(),
             news: NewsState::default(),
             tools: ToolsState::default(),
             message_search: MessageSearchState::new(),
@@ -216,11 +223,26 @@ impl MainState {
     }
 
     pub fn open_chat(&mut self, peer_id: PeerId) {
+        if self
+            .chat_pane
+            .peer_id
+            .is_some_and(|current| current != peer_id)
+        {
+            self.cache_current_history();
+        }
         let peer = self.chat_list.peer(peer_id).cloned();
         let dialog = self.chat_list.dialog(peer_id).cloned();
         self.chat_pane.select(peer_id);
         if let Some(dialog) = &dialog {
             self.chat_pane.set_unread_count(dialog.unread_count);
+        }
+        if let Some(cached) = self
+            .history_cache
+            .iter()
+            .find(|(cached_peer, _)| *cached_peer == peer_id)
+            .map(|(_, messages)| messages.clone())
+        {
+            self.chat_pane.apply_cached(peer_id, cached);
         }
         self.header.load(peer_id, peer.as_ref(), dialog.as_ref());
         self.composer.select_peer(peer_id);
@@ -232,6 +254,25 @@ impl MainState {
             self.narrow_stack.push(NarrowPane::Chat);
         }
         self.refresh_screens();
+    }
+
+    pub fn cache_current_history(&mut self) {
+        let Some(peer_id) = self.chat_pane.peer_id else {
+            return;
+        };
+        if self.chat_pane.messages.is_empty() {
+            return;
+        }
+        let mut messages = self.chat_pane.messages.clone();
+        if messages.len() > HISTORY_CACHE_MESSAGES {
+            let keep_from = messages.len() - HISTORY_CACHE_MESSAGES;
+            messages.drain(..keep_from);
+        }
+        self.history_cache.retain(|(cached, _)| *cached != peer_id);
+        self.history_cache.push((peer_id, messages));
+        if self.history_cache.len() > HISTORY_CACHE_CHATS {
+            self.history_cache.remove(0);
+        }
     }
 
     pub fn mark_read_command(&self, peer_id: PeerId) -> Option<Command> {
@@ -434,6 +475,7 @@ impl MainState {
         self.composer.apply_upload_event(event);
         self.bots.apply_event(event);
         self.tools.apply_event(event);
+        self.community.apply_event(event);
         if matches!(
             event,
             Event::BotCommandsLoaded { .. } | Event::DialogsLoaded { .. }
@@ -517,6 +559,14 @@ impl MainState {
                     total_size: *total_size,
                     eof: *eof,
                 });
+            }
+            Event::ChatLeft { .. } => {
+                self.info_panel = None;
+                self.community.close_reaction_picker();
+                commands.push(Command::RefreshDialogs);
+            }
+            Event::ChatCreated { .. } | Event::InviteLinkJoined { .. } => {
+                commands.push(Command::RefreshDialogs);
             }
             _ => {}
         }
@@ -862,6 +912,35 @@ mod tests {
     }
 
     #[test]
+    fn switching_chats_restores_in_memory_history() {
+        let mut state = state_with_chats(1400);
+        state.open_chat(PeerId(10));
+        let cached = Message {
+            id: MessageId(1),
+            peer_id: PeerId(10),
+            sender_id: None,
+            date: 1,
+            edit_date: None,
+            text: "cached".into(),
+            entities: Vec::new(),
+            media: None,
+            reply_to_message_id: None,
+            grouped_id: None,
+            forward_from: None,
+            outbound: false,
+            service: None,
+            reactions: Vec::new(),
+            send_state: tgx_core::model::SendState::Sent,
+            local_id: None,
+        };
+        state.apply_cached_history(PeerId(10), vec![cached.clone()]);
+        state.open_chat(PeerId(11));
+        state.open_chat(PeerId(10));
+        assert!(state.chat_pane.cached_loaded);
+        assert_eq!(state.chat_pane.messages, vec![cached]);
+    }
+
+    #[test]
     fn selection_prepares_cached_and_live_history_and_mark_read() {
         let mut state = state_with_chats(1400);
         state.open_chat(PeerId(10));
@@ -895,6 +974,7 @@ mod tests {
             forward_from: None,
             outbound: false,
             service: None,
+            reactions: Vec::new(),
             send_state: tgx_core::model::SendState::Sent,
             local_id: None,
         };

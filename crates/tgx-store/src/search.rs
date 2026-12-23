@@ -311,6 +311,7 @@ mod tests {
             edited_at: None,
             text: text.to_string(),
             service: None,
+            grouped_id: None,
             entities_json: "[]".to_string(),
             media_json: None,
             reply_to_message_id: None,

@@ -1,7 +1,7 @@
 //! Top-level iced UI message enum for the desktop shell.
 
 use tgx_core::api::{ApiError, RequestId};
-use tgx_core::model::{AccountId, FolderId, MessageId, NewsFeedType, PeerId};
+use tgx_core::model::{AccountId, FolderId, MessageId, NewsFeedType, PeerId, ReactionKind};
 
 use tgx_desktop::composer::formatting::{FormatStyle, SchedulePreset};
 use tgx_desktop::i18n::MessageKey;
@@ -187,4 +187,45 @@ pub enum Message {
     DismissToast(u64),
     RecoverRetry,
     RecoverClearCache,
+
+    // Reactions (TD-404)
+    OpenReactionPicker(MessageId),
+    CloseReactionPicker,
+    PickReaction(MessageId, ReactionKind),
+    SendReaction(MessageId, ReactionKind),
+
+    // Contacts, invite links, groups (TD-416)
+    ContactsRefresh,
+    ContactsQuery(String),
+    ContactsSearchSubmit,
+    ContactsSearchClear,
+    ContactsAddUsername(String),
+    ContactsAddPhone(String),
+    ContactsAddFirstName(String),
+    ContactsAddLastName(String),
+    ContactsAddSubmit,
+    ContactDelete(PeerId),
+    ContactAdd(PeerId),
+    ContactBlock(PeerId),
+    ContactUnblock(PeerId),
+    BlockedRefresh,
+    GroupTitleInput(String),
+    GroupToggleMember(PeerId),
+    GroupCreate,
+    InviteLinkInput(String),
+    InviteLinkCheck,
+    InviteLinkJoin,
+
+    // Chat administration, statistics, moderation (TD-417)
+    AdminTitleInput(String),
+    AdminSaveTitle,
+    AdminPromote(PeerId),
+    AdminDemote(PeerId),
+    AdminBan(PeerId),
+    AdminUnban(PeerId),
+    AdminInvite(PeerId),
+    AdminLeave,
+    AdminRetry,
+    AdminExportInvite,
+    StatsRetry,
 }

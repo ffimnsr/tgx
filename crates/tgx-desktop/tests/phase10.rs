@@ -99,6 +99,7 @@ fn message(peer_id: i64, id: i32, text: &str) -> Message {
         forward_from: None,
         outbound: false,
         service: None,
+        reactions: Vec::new(),
         send_state: SendState::Sent,
         local_id: None,
     }
@@ -144,6 +145,7 @@ async fn seed_message(store: &StoreHandle, peer_id: i64, id: i64, text: &str) {
             edited_at: None,
             text: text.to_string(),
             service: None,
+            grouped_id: None,
             entities_json: "[]".into(),
             media_json: None,
             reply_to_message_id: None,

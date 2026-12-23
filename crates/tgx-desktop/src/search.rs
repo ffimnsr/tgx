@@ -423,6 +423,7 @@ mod tests {
             forward_from: None,
             outbound: false,
             service: None,
+            reactions: Vec::new(),
             send_state: SendState::Sent,
             local_id: None,
         }

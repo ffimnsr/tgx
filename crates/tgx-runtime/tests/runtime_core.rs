@@ -7,7 +7,9 @@ use tgx_core::api::{
     ApiError, Command, ConnectionState, Event, HistoryDirection, RequestId,
     COMMAND_CHANNEL_CAPACITY, EVENT_CHANNEL_CAPACITY,
 };
-use tgx_core::model::{AccountId, FolderId, MessageId, NewsPosition, PeerId, SendState};
+use tgx_core::model::{
+    AccountId, FolderId, MessageId, MessageReaction, NewsPosition, PeerId, ReactionKind, SendState,
+};
 use tgx_core::session::SessionOptions;
 use tgx_runtime::backend::{BackendUpdate, DialogPage, HistoryPage, UpdateCursor, UpdateEnvelope};
 use tgx_runtime::{spawn_runtime, FakeBackend, RuntimeConfig};
@@ -106,9 +108,16 @@ async fn update_stream_new_edit_delete_and_reaction_agnostic() {
     .unwrap();
     fake.send_update(UpdateEnvelope {
         cursor: None,
-        payload: BackendUpdate::ReactionsIgnored {
+        payload: BackendUpdate::MessageReactions {
             peer_id: PeerId(10),
             message_id: MessageId(1),
+            reactions: vec![MessageReaction {
+                reaction: ReactionKind::Emoji {
+                    emoticon: "👍".into(),
+                },
+                count: 2,
+                chosen: true,
+            }],
         },
     })
     .await
@@ -141,6 +150,7 @@ async fn update_stream_new_edit_delete_and_reaction_agnostic() {
     let mut upserted = 0;
     let mut edited_count = 0;
     let mut deleted = 0;
+    let mut reactions_updated = 0;
     loop {
         let event = handle.recv_event().await.unwrap();
         match event {
@@ -150,6 +160,10 @@ async fn update_stream_new_edit_delete_and_reaction_agnostic() {
                 edited_count += 1;
             }
             Event::MessageDeleted { .. } => deleted += 1,
+            Event::MessageReactionsUpdated { reactions, .. } => {
+                assert_eq!(reactions.len(), 1);
+                reactions_updated += 1;
+            }
             Event::ConnectionChanged {
                 state: ConnectionState::Connected,
             } => break,
@@ -159,6 +173,7 @@ async fn update_stream_new_edit_delete_and_reaction_agnostic() {
     assert_eq!(upserted, 1);
     assert_eq!(edited_count, 1);
     assert_eq!(deleted, 1);
+    assert_eq!(reactions_updated, 1);
     handle.shutdown().await.unwrap();
 }
 

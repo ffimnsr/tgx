@@ -137,9 +137,16 @@ impl GrammersBackend {
         if let tl::enums::messages::AllStickers::Stickers(all) = all {
             for raw in all.sets.into_iter().take(MAX_STICKER_SETS) {
                 let tl::enums::StickerSet::Set(meta) = raw;
-                if meta.archived || meta.masks || meta.emojis {
+                if meta.archived {
                     continue;
                 }
+                let kind = if meta.emojis {
+                    StickerSetKind::CustomEmoji
+                } else if meta.masks {
+                    StickerSetKind::Masks
+                } else {
+                    StickerSetKind::Regular
+                };
                 let request = tl::functions::messages::GetStickerSet {
                     stickerset: tl::enums::InputStickerSet::Id(tl::types::InputStickerSetId {
                         id: meta.id,
@@ -167,7 +174,7 @@ impl GrammersBackend {
                     access_hash: meta.access_hash,
                     title: meta.title,
                     short_name: meta.short_name,
-                    kind: StickerSetKind::Regular,
+                    kind,
                     count: meta.count.max(0) as u32,
                     stickers,
                 });
@@ -210,6 +217,9 @@ impl GrammersBackend {
                 tl::enums::DocumentAttribute::Sticker(sticker) if emoji.is_none() => {
                     emoji = Some(sticker.alt.clone());
                 }
+                tl::enums::DocumentAttribute::CustomEmoji(custom) if emoji.is_none() => {
+                    emoji = Some(custom.alt.clone());
+                }
                 tl::enums::DocumentAttribute::ImageSize(size) => {
                     width = Some(size.w.max(0) as u32);
                     height = Some(size.h.max(0) as u32);
@@ -221,13 +231,19 @@ impl GrammersBackend {
                 _ => {}
             }
         }
+        let mime_type = Some(doc.mime_type.clone()).filter(|value| !value.is_empty());
+        let animated = mime_type.as_deref().is_some_and(|mime| {
+            mime.eq_ignore_ascii_case("application/x-tgsticker")
+                || mime.eq_ignore_ascii_case("video/webm")
+        });
         let sticker = Sticker {
             id: doc.id,
             emoji,
-            mime_type: Some(doc.mime_type.clone()).filter(|value| !value.is_empty()),
+            mime_type,
             size: Some(doc.size.max(0) as u64),
             width,
             height,
+            animated,
         };
         if let Ok(mut cache) = self.inner.sticker_docs.lock() {
             cache.insert(doc.id, doc.clone());
@@ -382,6 +398,7 @@ fn sticker_message(
         forward_from: None,
         outbound: true,
         service: None,
+        reactions: Vec::new(),
         send_state: SendState::Sent,
         local_id: None,
     }

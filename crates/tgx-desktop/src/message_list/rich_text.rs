@@ -16,6 +16,7 @@ pub struct TextStyle {
     pub hashtag: bool,
     pub command: bool,
     pub link: bool,
+    pub custom_emoji: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -202,6 +203,7 @@ pub fn render(text: &str, entities: &[MessageEntity]) -> RichText {
                 style.command = true;
                 target = Some(LinkTarget::Command(slice.to_string()));
             }
+            "custom_emoji" => style.custom_emoji = true,
             "url" | "text_url" | "text_link" | "link" => {
                 style.link = true;
                 let url = entity
@@ -281,6 +283,7 @@ impl TextStyle {
         self.hashtag |= other.hashtag;
         self.command |= other.command;
         self.link |= other.link;
+        self.custom_emoji |= other.custom_emoji;
     }
 }
 
@@ -294,6 +297,7 @@ mod tests {
             offset,
             length,
             url: url.map(str::to_string),
+            document_id: None,
         }
     }
 
@@ -349,6 +353,16 @@ mod tests {
         assert!(rich.spans.iter().any(|span| span.style.mention));
         assert_eq!(rich.links.len(), 1);
         assert_eq!(rich.links[0].text, "@ada");
+    }
+
+    #[test]
+    fn custom_emoji_entities_mark_span_without_losing_text() {
+        let text = "hi 😀";
+        let mut entity = entity("custom_emoji", 3, 2, None);
+        entity.document_id = Some(777);
+        let rich = render(text, &[entity]);
+        assert_eq!(rich.plain_text(), text);
+        assert!(rich.spans.iter().any(|span| span.style.custom_emoji));
     }
 
     #[test]

@@ -21,6 +21,7 @@ async fn formatted_and_scheduled_messages_roundtrip_through_runtime() {
             offset: 0,
             length: 6,
             url: None,
+            document_id: None,
         }],
         media: None,
         reply_to_message_id: None,
@@ -28,6 +29,7 @@ async fn formatted_and_scheduled_messages_roundtrip_through_runtime() {
         forward_from: None,
         outbound: true,
         service: None,
+        reactions: Vec::new(),
         send_state: SendState::Pending,
         local_id: None,
     };
@@ -48,6 +50,7 @@ async fn formatted_and_scheduled_messages_roundtrip_through_runtime() {
                 offset: 0,
                 length: 5,
                 url: None,
+                document_id: None,
             }],
             reply_to: None,
             schedule_date: Some(1_800_003_600),

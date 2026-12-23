@@ -22,6 +22,7 @@ pub struct NewMessage {
     pub edited_at: Option<i64>,
     pub text: String,
     pub service: Option<String>,
+    pub grouped_id: Option<i64>,
     pub entities_json: String,
     pub media_json: Option<String>,
     pub reply_to_message_id: Option<i64>,
@@ -39,6 +40,7 @@ pub struct MessageRecord {
     pub edited_at: Option<i64>,
     pub text: String,
     pub service: Option<String>,
+    pub grouped_id: Option<i64>,
     pub entities_json: String,
     pub media_json: Option<String>,
     pub reply_to_message_id: Option<i64>,
@@ -63,8 +65,8 @@ pub fn upsert_message(conn: &Connection, message: &NewMessage) -> StoreResult<()
         "INSERT INTO messages
             (peer_id, message_id, sender_id, date, edited_at, text, search_text,
              entities_json, media_json, reply_to_message_id, forward_json,
-             dedupe_key, outbound, service, deleted, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 0, ?15)
+             dedupe_key, outbound, service, grouped_id, deleted, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 0, ?16)
          ON CONFLICT(peer_id, message_id) DO UPDATE SET
             sender_id = excluded.sender_id,
             date = excluded.date,
@@ -78,6 +80,7 @@ pub fn upsert_message(conn: &Connection, message: &NewMessage) -> StoreResult<()
             dedupe_key = excluded.dedupe_key,
             outbound = excluded.outbound,
             service = excluded.service,
+            grouped_id = excluded.grouped_id,
             deleted = 0,
             updated_at = excluded.updated_at",
         params![
@@ -95,6 +98,7 @@ pub fn upsert_message(conn: &Connection, message: &NewMessage) -> StoreResult<()
             message.dedupe_key,
             if message.outbound { 1i64 } else { 0i64 },
             message.service.as_deref(),
+            message.grouped_id,
             now
         ],
     )?;
@@ -162,7 +166,7 @@ pub fn get_message(
     conn.query_row(
         "SELECT peer_id, message_id, sender_id, date, edited_at, text, entities_json,
                 media_json, reply_to_message_id, forward_json, dedupe_key, outbound, deleted,
-                service
+                service, grouped_id
          FROM messages WHERE peer_id = ?1 AND message_id = ?2",
         params![peer_id, message_id],
         map_message,
@@ -188,7 +192,7 @@ pub fn page_messages(
             let mut stmt = conn.prepare(
                 "SELECT peer_id, message_id, sender_id, date, edited_at, text, entities_json,
                         media_json, reply_to_message_id, forward_json, dedupe_key, outbound, deleted,
-                        service
+                        service, grouped_id
                  FROM messages
                  WHERE peer_id = ?1 AND deleted = 0 AND message_id < ?2
                  ORDER BY message_id DESC LIMIT ?3",
@@ -200,7 +204,7 @@ pub fn page_messages(
             let mut stmt = conn.prepare(
                 "SELECT peer_id, message_id, sender_id, date, edited_at, text, entities_json,
                         media_json, reply_to_message_id, forward_json, dedupe_key, outbound, deleted,
-                        service
+                        service, grouped_id
                  FROM messages
                  WHERE peer_id = ?1 AND deleted = 0 AND message_id > ?2
                  ORDER BY message_id ASC LIMIT ?3",
@@ -238,6 +242,7 @@ fn map_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<MessageRecord> {
         outbound: row.get::<_, i64>(11)? != 0,
         deleted: row.get::<_, i64>(12)? != 0,
         service: row.get(13)?,
+        grouped_id: row.get(14)?,
     })
 }
 
@@ -255,6 +260,7 @@ mod tests {
             edited_at: None,
             text: text.into(),
             service: None,
+            grouped_id: None,
             entities_json: r#"[{"type":"bold"}]"#.into(),
             media_json: Some(r#"{"kind":"photo"}"#.into()),
             reply_to_message_id: None,
@@ -326,17 +332,20 @@ mod tests {
         let conn = store.connection();
         let mut service = msg(1, "");
         service.service = Some("Alice joined the group via invite link".into());
+        service.grouped_id = Some(77);
         upsert_message(conn, &service).unwrap();
         let record = get_message(conn, 10, 1).unwrap().unwrap();
         assert_eq!(
             record.service.as_deref(),
             Some("Alice joined the group via invite link")
         );
+        assert_eq!(record.grouped_id, Some(77));
         let page = page_messages(conn, 10, None, PageDirection::Older, 10).unwrap();
         assert_eq!(page.len(), 1);
         assert_eq!(
             page[0].service.as_deref(),
             Some("Alice joined the group via invite link")
         );
+        assert_eq!(page[0].grouped_id, Some(77));
     }
 }

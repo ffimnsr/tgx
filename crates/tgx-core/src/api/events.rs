@@ -1,7 +1,8 @@
 use crate::api::ApiError;
 use crate::model::{
-    AccountId, AccountInfo, BotCallbackAnswer, BotCommand, Dialog, Folder, InlineBotResults,
-    InstantViewPage, LocalMessageId, Message, MessageId, NewsFeedPage, NewsPosition, Peer, PeerId,
+    AccountId, AccountInfo, AvailableReaction, BotCallbackAnswer, BotCommand, ChatFullInfo,
+    ChatStatistics, Dialog, Folder, InlineBotResults, InstantViewPage, InviteInfo, InviteLink,
+    LocalMessageId, Message, MessageId, MessageReaction, NewsFeedPage, NewsPosition, Peer, PeerId,
     ReplyMarkup, RequestId, StickerCatalog, TranslatedMessage,
 };
 use serde::{Deserialize, Serialize};
@@ -243,6 +244,82 @@ pub enum Event {
     StickerCatalogFailed {
         request_id: RequestId,
         error: ApiError,
+    },
+
+    // Reactions (TD-404)
+    MessageReactionsUpdated {
+        peer_id: PeerId,
+        message_id: MessageId,
+        reactions: Vec<MessageReaction>,
+    },
+    AvailableReactionsLoaded {
+        request_id: RequestId,
+        reactions: Vec<AvailableReaction>,
+    },
+    AvailableReactionsFailed {
+        request_id: RequestId,
+        error: ApiError,
+    },
+
+    // Contacts, invite links, group creation (TD-416)
+    ContactsLoaded {
+        request_id: RequestId,
+        contacts: Vec<Peer>,
+    },
+    BlockedPeersLoaded {
+        request_id: RequestId,
+        peers: Vec<Peer>,
+    },
+    ContactsFailed {
+        request_id: RequestId,
+        error: ApiError,
+    },
+    ChatCreated {
+        request_id: RequestId,
+        peer: Peer,
+    },
+    InviteLinkExported {
+        request_id: RequestId,
+        peer_id: PeerId,
+        link: InviteLink,
+    },
+    InviteLinkChecked {
+        request_id: RequestId,
+        info: InviteInfo,
+    },
+    InviteLinkJoined {
+        request_id: RequestId,
+        info: InviteInfo,
+    },
+    InviteLinkFailed {
+        request_id: RequestId,
+        error: ApiError,
+    },
+
+    // Chat administration, statistics, moderation (TD-417)
+    ChatAdminLoaded {
+        request_id: RequestId,
+        info: ChatFullInfo,
+    },
+    ChatAdminUpdated {
+        request_id: RequestId,
+        info: ChatFullInfo,
+    },
+    ChatAdminFailed {
+        request_id: RequestId,
+        error: ApiError,
+    },
+    ChatStatisticsLoaded {
+        request_id: RequestId,
+        statistics: ChatStatistics,
+    },
+    ChatStatisticsFailed {
+        request_id: RequestId,
+        error: ApiError,
+    },
+    ChatLeft {
+        request_id: RequestId,
+        peer_id: PeerId,
     },
 
     // News

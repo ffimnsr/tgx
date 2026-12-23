@@ -13,8 +13,9 @@ use tgx_core::api::{
 };
 use tgx_core::client::CancellationToken;
 use tgx_core::model::{
-    AccountId, AccountInfo, BotCallbackAnswer, BotCommand, Dialog, Folder, InlineBotResults,
-    InstantViewPage, LocalMessageId, Message, MessageId, NewsFeedPage, NewsPosition, Peer, PeerId,
+    AccountId, AccountInfo, AvailableReaction, BotCallbackAnswer, BotCommand, ChatFullInfo,
+    ChatStatistics, Dialog, Folder, InlineBotResults, InstantViewPage, InviteInfo, InviteLink,
+    LocalMessageId, Message, MessageId, NewsFeedPage, NewsPosition, Peer, PeerId, ReactionKind,
     SendState, StickerCatalog, TranslatedMessage,
 };
 use tgx_core::retry::{flood_wait_seconds, is_invalid_session_error};
@@ -105,6 +106,27 @@ enum RequestKind {
     LoadInstantView,
     LoadStickerSets,
     SendSticker,
+    SendReaction,
+    LoadAvailableReactions,
+    LoadContacts,
+    SearchContacts,
+    AddContact,
+    DeleteContact,
+    LoadBlockedPeers,
+    BlockPeer,
+    UnblockPeer,
+    CreateGroup,
+    ExportInviteLink,
+    CheckInviteLink,
+    ImportInviteLink,
+    LoadChatAdmin,
+    EditAdmin,
+    BanMember,
+    UnbanMember,
+    InviteMembers,
+    LeaveChat,
+    EditChatTitle,
+    LoadChatStatistics,
     SendText,
     SendFormattedText,
     LoadScheduledMessages,
@@ -162,6 +184,27 @@ enum ActorReply {
     },
     InstantView(InstantViewPage),
     StickerCatalog(StickerCatalog),
+    ReactionSent {
+        peer_id: PeerId,
+        message_id: MessageId,
+        reaction: Option<ReactionKind>,
+    },
+    AvailableReactions(Vec<AvailableReaction>),
+    Contacts(Vec<Peer>),
+    BlockedPeers(Vec<Peer>),
+    GroupCreated(Peer),
+    InviteLinkExported {
+        peer_id: PeerId,
+        link: InviteLink,
+    },
+    InviteChecked(InviteInfo),
+    InviteJoined(InviteInfo),
+    ChatAdmin(ChatFullInfo),
+    ChatAdminUpdated(ChatFullInfo),
+    ChatStatistics(ChatStatistics),
+    ChatLeft {
+        peer_id: PeerId,
+    },
     Message(Option<Message>),
     Sent(Message),
     ScheduledSent {
@@ -423,6 +466,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
 }
 
 mod commands;
+mod community;
 mod events;
 mod persistence;
 mod support;

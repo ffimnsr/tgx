@@ -174,6 +174,29 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     Ok(ActorReply::Sent(sent))
                 });
             }
+            Command::SendReaction { .. }
+            | Command::LoadAvailableReactions
+            | Command::LoadContacts
+            | Command::SearchContacts { .. }
+            | Command::AddContact { .. }
+            | Command::DeleteContact { .. }
+            | Command::LoadBlockedPeers
+            | Command::BlockPeer { .. }
+            | Command::UnblockPeer { .. }
+            | Command::CreateGroup { .. }
+            | Command::ExportInviteLink { .. }
+            | Command::CheckInviteLink { .. }
+            | Command::ImportInviteLink { .. }
+            | Command::LoadChatAdmin { .. }
+            | Command::EditAdmin { .. }
+            | Command::BanMember { .. }
+            | Command::UnbanMember { .. }
+            | Command::InviteMembers { .. }
+            | Command::LeaveChat { .. }
+            | Command::EditChatTitle { .. }
+            | Command::LoadChatStatistics { .. } => {
+                self.handle_community_command(request_id, command);
+            }
             Command::RefreshDialogs => {
                 let folder_id = self.state.active_folder;
                 let backend = self.backend.clone();

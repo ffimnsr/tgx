@@ -39,6 +39,7 @@ impl OutboxEntry {
             forward_from: None,
             outbound: true,
             service: None,
+            reactions: Vec::new(),
             send_state: match self.status {
                 OutboxStatus::Pending => SendState::Pending,
                 OutboxStatus::Failed => SendState::Failed,
@@ -302,6 +303,7 @@ mod tests {
             forward_from: None,
             outbound: true,
             service: None,
+            reactions: Vec::new(),
             send_state: SendState::Pending,
             local_id: Some(LocalMessageId(local_id.into())),
         }

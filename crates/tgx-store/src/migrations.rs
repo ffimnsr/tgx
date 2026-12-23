@@ -179,6 +179,13 @@ UPDATE messages SET outbound = 1 WHERE sender_id = 0;
 ALTER TABLE messages ADD COLUMN service TEXT;
 "#,
     },
+    Migration {
+        version: 6,
+        name: "message_grouped_id",
+        sql: r#"
+ALTER TABLE messages ADD COLUMN grouped_id INTEGER;
+"#,
+    },
 ];
 
 pub fn latest_version() -> u32 {

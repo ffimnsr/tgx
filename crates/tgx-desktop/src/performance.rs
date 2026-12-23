@@ -91,6 +91,7 @@ pub fn generate_messages(peer_id: PeerId, count: usize) -> Vec<Message> {
             forward_from: None,
             outbound: false,
             service: None,
+            reactions: Vec::new(),
             send_state: SendState::Sent,
             local_id: None,
         });

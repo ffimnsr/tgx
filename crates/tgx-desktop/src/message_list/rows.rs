@@ -46,6 +46,7 @@ pub struct MessageBubble {
     pub forward: Option<ForwardHeader>,
     pub send_state: SendState,
     pub send_error: Option<String>,
+    pub reactions: Vec<tgx_core::model::MessageReaction>,
     pub album_id: Option<i64>,
     pub album_index: usize,
     pub album_len: usize,
@@ -257,6 +258,9 @@ fn estimated_bubble_height(bubble: &MessageBubble, show_sender: bool) -> f32 {
     if bubble.send_error.is_some() {
         height += 18.0;
     }
+    if bubble.message_id.0 > 0 {
+        height += 26.0;
+    }
     height.max(52.0)
 }
 
@@ -436,6 +440,7 @@ fn build_bubble(
         forward,
         send_state: message.send_state,
         send_error,
+        reactions: message.reactions.clone(),
         album_id: message.grouped_id,
         album_index,
         album_len,
@@ -563,6 +568,7 @@ mod tests {
             forward_from: None,
             outbound: false,
             service: None,
+            reactions: Vec::new(),
             send_state: SendState::Sent,
             local_id: None,
         }
@@ -581,6 +587,7 @@ mod tests {
             offset: 0,
             length: 5,
             url: None,
+            document_id: None,
         }];
         let mut outbound = message(3, 86_400 + 120, "mine");
         outbound.outbound = true;

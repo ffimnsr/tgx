@@ -78,6 +78,7 @@ fn message(peer_id: i64, id: i32, text: &str) -> Message {
         forward_from: None,
         outbound: false,
         service: None,
+        reactions: Vec::new(),
         send_state: SendState::Sent,
         local_id: None,
     }

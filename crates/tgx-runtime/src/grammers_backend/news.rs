@@ -254,6 +254,11 @@ fn convert_raw_message(message: &tl::types::Message) -> Option<Message> {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    let reactions = message
+        .reactions
+        .as_ref()
+        .map(tgx_core::api::raw_tl_reactions::convert_message_reactions)
+        .unwrap_or_default();
     Some(Message {
         id: MessageId(message.id),
         peer_id,
@@ -268,6 +273,7 @@ fn convert_raw_message(message: &tl::types::Message) -> Option<Message> {
         forward_from: None,
         outbound: message.out,
         service: None,
+        reactions,
         send_state: SendState::Sent,
         local_id: None,
     })

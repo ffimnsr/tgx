@@ -13,6 +13,7 @@ pub mod auth;
 pub mod banner;
 pub mod bots;
 pub mod chat_list;
+pub mod community;
 pub mod composer;
 pub mod crypto;
 pub mod deep_links;

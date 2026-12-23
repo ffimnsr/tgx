@@ -17,6 +17,7 @@ use tgx_desktop::App;
 use super::icons::{icon, Icon};
 use super::style;
 use super::view::error_text;
+use super::views_community;
 use super::{Desktop, Message};
 
 const ACCENT_PRESETS: [(&str, Option<u32>); 6] = [
@@ -173,10 +174,11 @@ fn settings_home_body<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
     let mut list = Column::new().spacing(2.0).width(Fill);
     list = list.push(profile_header).push(style::divider_h(palette));
 
-    let items: [(SettingsSection, Icon, Option<String>); 8] = [
+    let items: [(SettingsSection, Icon, Option<String>); 9] = [
         (SettingsSection::Account, Icon::User, None),
         (SettingsSection::Notifications, Icon::Bell, None),
         (SettingsSection::PrivacySecurity, Icon::Lock, None),
+        (SettingsSection::Contacts, Icon::User, None),
         (
             SettingsSection::Appearance,
             Icon::Palette,
@@ -425,6 +427,9 @@ fn settings_section_body<'a>(
                         .color(style::color(palette.colors.status_error)),
                 );
             }
+        }
+        SettingsSection::Contacts => {
+            return views_community::contacts_section(app, palette);
         }
         SettingsSection::DataStorage => {
             if let Some(root) = &app.cache_root {

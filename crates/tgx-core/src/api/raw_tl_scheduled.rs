@@ -96,6 +96,7 @@ fn from_tl_entity(entity: &tl::enums::MessageEntity) -> Option<MessageEntity> {
         offset: offset.max(0) as u32,
         length: length.max(0) as u32,
         url,
+        document_id: None,
     })
 }
 
@@ -153,6 +154,7 @@ pub async fn get_scheduled_history(
                 forward_from: None,
                 outbound: true,
                 service: None,
+                reactions: Vec::new(),
                 send_state: SendState::Pending,
                 local_id: None,
             });
@@ -216,54 +218,63 @@ mod tests {
                 offset: 0,
                 length: 4,
                 url: None,
+                document_id: None,
             },
             MessageEntity {
                 kind: "italic".into(),
                 offset: 5,
                 length: 6,
                 url: None,
+                document_id: None,
             },
             MessageEntity {
                 kind: "underline".into(),
                 offset: 12,
                 length: 3,
                 url: None,
+                document_id: None,
             },
             MessageEntity {
                 kind: "strike".into(),
                 offset: 16,
                 length: 4,
                 url: None,
+                document_id: None,
             },
             MessageEntity {
                 kind: "code".into(),
                 offset: 21,
                 length: 4,
                 url: None,
+                document_id: None,
             },
             MessageEntity {
                 kind: "pre".into(),
                 offset: 26,
                 length: 5,
                 url: Some("rust".into()),
+                document_id: None,
             },
             MessageEntity {
                 kind: "text_url".into(),
                 offset: 32,
                 length: 4,
                 url: Some("https://example.com".into()),
+                document_id: None,
             },
             MessageEntity {
                 kind: "spoiler".into(),
                 offset: 37,
                 length: 6,
                 url: None,
+                document_id: None,
             },
             MessageEntity {
                 kind: "blockquote".into(),
                 offset: 44,
                 length: 8,
                 url: None,
+                document_id: None,
             },
         ];
         let tl_entities = to_tl_entities(&input);

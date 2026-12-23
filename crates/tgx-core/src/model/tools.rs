@@ -127,6 +127,17 @@ pub struct Sticker {
     pub width: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+    /// True for Lottie (`.tgs`) and video (`.webm`) animated stickers.
+    #[serde(default)]
+    pub animated: bool,
+}
+
+impl Sticker {
+    pub fn is_lottie(&self) -> bool {
+        self.mime_type
+            .as_deref()
+            .is_some_and(|mime| mime.eq_ignore_ascii_case("application/x-tgsticker"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,6 +214,7 @@ mod tests {
                     size: Some(42),
                     width: Some(512),
                     height: Some(512),
+                    animated: false,
                 }],
             }],
             recent: Vec::new(),

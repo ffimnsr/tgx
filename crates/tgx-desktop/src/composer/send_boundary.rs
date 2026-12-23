@@ -142,6 +142,7 @@ fn push_entity(
             offset,
             length,
             url,
+            document_id: None,
         });
     }
 }
@@ -219,6 +220,7 @@ fn consider_token(token: &str, start: u32, entities: &mut Vec<MessageEntity>) {
             offset: start,
             length,
             url: None,
+            document_id: None,
         });
     }
 }

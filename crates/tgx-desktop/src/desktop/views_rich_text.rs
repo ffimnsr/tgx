@@ -60,7 +60,8 @@ pub fn rich_message_body<'a>(
         }
         if rich_span.style.spoiler && !spoiler_revealed {
             sp = sp.color(secondary);
-        } else if rich_span.style.link
+        } else if rich_span.style.custom_emoji
+            || rich_span.style.link
             || rich_span.style.mention
             || rich_span.style.hashtag
             || rich_span.style.command

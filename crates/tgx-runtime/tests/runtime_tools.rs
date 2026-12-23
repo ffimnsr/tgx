@@ -114,6 +114,7 @@ async fn tools_commands_emit_normalized_events_and_failures() {
                 size: Some(10),
                 width: Some(64),
                 height: Some(64),
+                animated: false,
             }],
         }],
         recent: Vec::new(),

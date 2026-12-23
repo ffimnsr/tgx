@@ -1,6 +1,7 @@
 //! Desktop shell state, runtime wiring, and async action bridge.
 
 mod actions;
+mod community_actions;
 mod icons;
 mod message;
 mod style;
@@ -10,6 +11,7 @@ mod views_auth;
 mod views_bots;
 mod views_chat;
 mod views_chat_list;
+mod views_community;
 mod views_context_menu;
 mod views_drawer;
 mod views_info;
@@ -62,6 +64,8 @@ pub enum InfoTab {
     Media,
     Files,
     Links,
+    Members,
+    Stats,
 }
 
 #[derive(Clone)]

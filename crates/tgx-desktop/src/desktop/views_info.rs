@@ -15,6 +15,7 @@ use tgx_desktop::App;
 
 use super::icons::{icon, Icon};
 use super::style;
+use super::views_community;
 use super::{Desktop, InfoTab, Message};
 
 pub fn info_panel<'a>(
@@ -128,15 +129,34 @@ pub fn info_panel<'a>(
             palette,
         ));
 
-        let active_tab = state.info_tab();
-        let tab_bar = row![
+        let is_group = peer.is_some_and(|p| {
+            matches!(
+                p.kind,
+                PeerKind::Group | PeerKind::Supergroup | PeerKind::Channel
+            )
+        });
+        let has_stats =
+            peer.is_some_and(|p| matches!(p.kind, PeerKind::Supergroup | PeerKind::Channel));
+        let requested_tab = state.info_tab();
+        let active_tab = match requested_tab {
+            InfoTab::Members if !is_group => InfoTab::Media,
+            InfoTab::Stats if !has_stats => InfoTab::Media,
+            other => other,
+        };
+        let mut tab_bar = row![
             tab_button("Media", InfoTab::Media, active_tab, palette),
             tab_button("Files", InfoTab::Files, active_tab, palette),
             tab_button("Links", InfoTab::Links, active_tab, palette),
-        ]
-        .width(Fill);
+        ];
+        if is_group {
+            tab_bar = tab_bar.push(tab_button("Members", InfoTab::Members, active_tab, palette));
+        }
+        if has_stats {
+            tab_bar = tab_bar.push(tab_button("Stats", InfoTab::Stats, active_tab, palette));
+        }
+        let tab_bar = tab_bar.width(Fill);
 
-        let tab_content = shared_tab_content(state, active_tab, palette);
+        let tab_content = shared_tab_content(state, app, peer_id, active_tab, palette);
 
         scrollable(
             column![
@@ -259,9 +279,20 @@ fn tab_button<'a>(
 
 fn shared_tab_content<'a>(
     state: &'a Desktop,
+    app: &'a App,
+    peer_id: tgx_core::model::PeerId,
     tab: InfoTab,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
+    match tab {
+        InfoTab::Members => {
+            return views_community::admin_members_tab(app, peer_id, palette);
+        }
+        InfoTab::Stats => {
+            return views_community::admin_stats_tab(app, peer_id, palette);
+        }
+        _ => {}
+    }
     let secondary = style::color(palette.colors.text_secondary);
     let accent = style::color(palette.colors.accent);
     let mut rows = Column::new()
@@ -363,6 +394,7 @@ fn shared_tab_content<'a>(
                         );
                     }
                 }
+                InfoTab::Members | InfoTab::Stats => {}
             }
             if count >= 24 {
                 break;
@@ -379,6 +411,8 @@ fn shared_tab_content<'a>(
                 InfoTab::Media => "No shared media loaded",
                 InfoTab::Files => "No shared files loaded",
                 InfoTab::Links => "No shared links loaded",
+                InfoTab::Members => "No members loaded",
+                InfoTab::Stats => "No statistics loaded",
             })
             .size(13)
             .color(secondary),

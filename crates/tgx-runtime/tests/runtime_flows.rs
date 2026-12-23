@@ -276,6 +276,7 @@ async fn account_manager_isolates_stores_events_locks_and_enforces_limit() {
             edited_at: None,
             text: "isolated".to_string(),
             service: None,
+            grouped_id: None,
             entities_json: "[]".to_string(),
             media_json: None,
             reply_to_message_id: None,

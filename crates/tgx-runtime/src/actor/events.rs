@@ -554,6 +554,109 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     let _ = store.remove_account(account_id).await;
                 }
             }
+            (
+                RequestKind::SendReaction,
+                ActorReply::ReactionSent {
+                    peer_id,
+                    message_id,
+                    reaction,
+                },
+            ) => {
+                let reactions =
+                    self.state
+                        .messages
+                        .get_mut(&(peer_id, message_id))
+                        .map(|message| {
+                            tgx_core::model::apply_reaction_choice(
+                                &mut message.reactions,
+                                reaction.as_ref(),
+                            );
+                            message.reactions.clone()
+                        });
+                if let Some(reactions) = reactions {
+                    self.emit(Event::MessageReactionsUpdated {
+                        peer_id,
+                        message_id,
+                        reactions,
+                    })
+                    .await;
+                }
+            }
+            (RequestKind::LoadAvailableReactions, ActorReply::AvailableReactions(reactions)) => {
+                self.emit(Event::AvailableReactionsLoaded {
+                    request_id,
+                    reactions,
+                })
+                .await;
+            }
+            (
+                RequestKind::LoadContacts
+                | RequestKind::SearchContacts
+                | RequestKind::AddContact
+                | RequestKind::DeleteContact,
+                ActorReply::Contacts(contacts),
+            ) => {
+                self.emit(Event::ContactsLoaded {
+                    request_id,
+                    contacts,
+                })
+                .await;
+            }
+            (
+                RequestKind::LoadBlockedPeers | RequestKind::BlockPeer | RequestKind::UnblockPeer,
+                ActorReply::BlockedPeers(peers),
+            ) => {
+                self.emit(Event::BlockedPeersLoaded { request_id, peers })
+                    .await;
+            }
+            (RequestKind::CreateGroup, ActorReply::GroupCreated(peer)) => {
+                self.state.peers.insert(peer.id, peer.clone());
+                self.emit(Event::ChatCreated { request_id, peer }).await;
+            }
+            (RequestKind::ExportInviteLink, ActorReply::InviteLinkExported { peer_id, link }) => {
+                self.emit(Event::InviteLinkExported {
+                    request_id,
+                    peer_id,
+                    link,
+                })
+                .await;
+            }
+            (RequestKind::CheckInviteLink, ActorReply::InviteChecked(info)) => {
+                self.emit(Event::InviteLinkChecked { request_id, info })
+                    .await;
+            }
+            (RequestKind::ImportInviteLink, ActorReply::InviteJoined(info)) => {
+                self.emit(Event::InviteLinkJoined { request_id, info })
+                    .await;
+            }
+            (RequestKind::LoadChatAdmin, ActorReply::ChatAdmin(info)) => {
+                self.emit(Event::ChatAdminLoaded { request_id, info }).await;
+            }
+            (
+                RequestKind::EditAdmin
+                | RequestKind::BanMember
+                | RequestKind::UnbanMember
+                | RequestKind::InviteMembers
+                | RequestKind::EditChatTitle,
+                ActorReply::ChatAdminUpdated(info),
+            ) => {
+                self.emit(Event::ChatAdminUpdated { request_id, info })
+                    .await;
+            }
+            (RequestKind::LoadChatStatistics, ActorReply::ChatStatistics(statistics)) => {
+                self.emit(Event::ChatStatisticsLoaded {
+                    request_id,
+                    statistics,
+                })
+                .await;
+            }
+            (RequestKind::LeaveChat, ActorReply::ChatLeft { peer_id }) => {
+                self.emit(Event::ChatLeft {
+                    request_id,
+                    peer_id,
+                })
+                .await;
+            }
             _ => {
                 self.emit_error(
                     Some(request_id),
@@ -739,6 +842,39 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             }
             RequestKind::LoadStickerSets => {
                 self.emit(Event::StickerCatalogFailed { request_id, error })
+                    .await;
+            }
+            RequestKind::LoadAvailableReactions => {
+                self.emit(Event::AvailableReactionsFailed { request_id, error })
+                    .await;
+            }
+            RequestKind::LoadContacts
+            | RequestKind::SearchContacts
+            | RequestKind::AddContact
+            | RequestKind::DeleteContact
+            | RequestKind::LoadBlockedPeers
+            | RequestKind::BlockPeer
+            | RequestKind::UnblockPeer
+            | RequestKind::CreateGroup => {
+                self.emit(Event::ContactsFailed { request_id, error }).await;
+            }
+            RequestKind::ExportInviteLink
+            | RequestKind::CheckInviteLink
+            | RequestKind::ImportInviteLink => {
+                self.emit(Event::InviteLinkFailed { request_id, error })
+                    .await;
+            }
+            RequestKind::LoadChatAdmin
+            | RequestKind::EditAdmin
+            | RequestKind::BanMember
+            | RequestKind::UnbanMember
+            | RequestKind::InviteMembers
+            | RequestKind::EditChatTitle => {
+                self.emit(Event::ChatAdminFailed { request_id, error })
+                    .await;
+            }
+            RequestKind::LoadChatStatistics => {
+                self.emit(Event::ChatStatisticsFailed { request_id, error })
                     .await;
             }
             // Thumbnails are best-effort decoration; failures must not surface as user errors.

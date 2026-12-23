@@ -1,7 +1,5 @@
 use super::*;
 
-const DIALOG_BATCH_SIZE: usize = 25;
-
 impl RuntimeBackend for GrammersBackend {
     fn subscribe_updates(&self) -> BoxFuture<Result<mpsc::Receiver<UpdateEnvelope>, ApiError>> {
         let backend = self.clone();
@@ -284,86 +282,12 @@ impl RuntimeBackend for GrammersBackend {
 
     fn load_dialogs(
         &self,
-        _folder_id: Option<FolderId>,
-        _cursor: Option<String>,
-        _limit: u32,
+        folder_id: Option<FolderId>,
+        cursor: Option<String>,
+        limit: u32,
     ) -> BoxFuture<Result<DialogPage, ApiError>> {
         let backend = self.clone();
-        Box::pin(async move {
-            let client = backend.client().await?;
-            let mut iter = client.iter_dialogs();
-            let mut dialogs = Vec::new();
-            let mut peers = Vec::new();
-            let mut avatar_jobs = Vec::new();
-            let mut batch_dialogs = Vec::new();
-            let mut batch_peers = Vec::new();
-            let mut batch_previews = Vec::new();
-            let avatar_dir = avatar_cache_dir();
-            let updates_tx = backend.inner.updates_tx.clone();
-            while let Some(dialog) = iter.next().await.map_err(invocation_error)? {
-                let mut model_peer = convert_peer(dialog.peer());
-                let peer_id = model_peer.id;
-                let peer_ref = dialog.peer_ref();
-                backend.cache_peer_ref(peer_id, peer_ref);
-
-                let photo_id = peer_photo_id(dialog.peer());
-                if let Some(cached) = cached_avatar_path(&avatar_dir, peer_id, photo_id) {
-                    model_peer.avatar_ref = Some(cached);
-                } else if let Some(pid) = photo_id {
-                    avatar_jobs.push(AvatarDownloadJob {
-                        peer: model_peer.clone(),
-                        photo: chat_photo_for_ref(peer_ref, pid, false),
-                        target: avatar_file_path(&avatar_dir, peer_id, pid),
-                    });
-                }
-
-                if let Some(preview) = dialog_preview(&dialog) {
-                    batch_previews.push((peer_id, preview));
-                }
-                let dialog_model = convert_dialog(&dialog);
-                peers.push(model_peer.clone());
-                dialogs.push(dialog_model.clone());
-                batch_peers.push(model_peer);
-                batch_dialogs.push(dialog_model);
-                if batch_dialogs.len() >= DIALOG_BATCH_SIZE {
-                    let payload = BackendUpdate::DialogsChunk {
-                        dialogs: std::mem::take(&mut batch_dialogs),
-                        peers: std::mem::take(&mut batch_peers),
-                        previews: std::mem::take(&mut batch_previews),
-                    };
-                    if updates_tx
-                        .send(UpdateEnvelope {
-                            cursor: None,
-                            payload,
-                        })
-                        .await
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            }
-            if !batch_dialogs.is_empty() {
-                let payload = BackendUpdate::DialogsChunk {
-                    dialogs: batch_dialogs,
-                    peers: batch_peers,
-                    previews: batch_previews,
-                };
-                let _ = updates_tx
-                    .send(UpdateEnvelope {
-                        cursor: None,
-                        payload,
-                    })
-                    .await;
-            }
-            spawn_avatar_downloads(client, backend.inner.updates_tx.clone(), avatar_jobs);
-            Ok(DialogPage {
-                dialogs,
-                peers,
-                next_cursor: None,
-                has_more: false,
-            })
-        })
+        Box::pin(async move { backend.load_dialogs_impl(folder_id, cursor, limit).await })
     }
 
     fn load_history(
@@ -371,41 +295,13 @@ impl RuntimeBackend for GrammersBackend {
         peer_id: PeerId,
         anchor: Option<MessageId>,
         limit: u32,
-        _direction: HistoryDirection,
+        direction: HistoryDirection,
     ) -> BoxFuture<Result<HistoryPage, ApiError>> {
         let backend = self.clone();
         Box::pin(async move {
-            let client = backend.client().await?;
-            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
-            let limit = limit.max(1) as usize;
-            let mut iter = client.iter_messages(peer_ref).limit(limit + 1);
-            if let Some(anchor) = anchor {
-                iter = iter.offset_id(anchor.0);
-            }
-            let mut messages = Vec::new();
-            while let Some(message) = iter.next().await.map_err(invocation_error)? {
-                let converted = convert_message(&message);
-                if let Some(raw_markup) = message.reply_markup() {
-                    let markup = tgx_core::api::raw_tl_bots::convert_reply_markup(&raw_markup);
-                    let _ = backend.inner.updates_tx.try_send(UpdateEnvelope {
-                        cursor: None,
-                        payload: BackendUpdate::MessageMarkup {
-                            peer_id: converted.peer_id,
-                            message_id: converted.id,
-                            markup,
-                        },
-                    });
-                }
-                messages.push(converted);
-                if messages.len() > limit {
-                    break;
-                }
-            }
-            let has_more = messages.len() > limit;
-            if has_more {
-                messages.truncate(limit);
-            }
-            Ok(HistoryPage { messages, has_more })
+            backend
+                .load_history_impl(peer_id, anchor, limit, direction)
+                .await
         })
     }
 
@@ -415,19 +311,7 @@ impl RuntimeBackend for GrammersBackend {
         message_id: MessageId,
     ) -> BoxFuture<Result<Option<Message>, ApiError>> {
         let backend = self.clone();
-        Box::pin(async move {
-            let client = backend.client().await?;
-            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
-            let messages = client
-                .get_messages_by_id(peer_ref, &[message_id.0])
-                .await
-                .map_err(invocation_error)?;
-            Ok(messages
-                .into_iter()
-                .flatten()
-                .next()
-                .map(|message| convert_message(&message)))
-        })
+        Box::pin(async move { backend.load_message_impl(peer_id, message_id).await })
     }
 
     fn mark_read(
@@ -580,32 +464,12 @@ impl RuntimeBackend for GrammersBackend {
         caption: Option<String>,
     ) -> BoxFuture<Result<Message, ApiError>> {
         let backend = self.clone();
-        Box::pin(async move {
-            let client = backend.client().await?;
-            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
-            let uploaded = client
-                .upload_file(&media_path)
-                .await
-                .map_err(|error| ApiError::Media(error.to_string()))?;
-            let mut media = InputMedia::new().document(uploaded);
-            if let Some(caption) = caption {
-                media = media.caption(caption);
-            }
-            let messages = client
-                .send_album(peer_ref, vec![media])
-                .await
-                .map_err(invocation_error)?;
-            messages
-                .into_iter()
-                .flatten()
-                .next()
-                .map(|message| convert_message(&message))
-                .ok_or_else(|| ApiError::Media("server returned no message".to_string()))
-        })
+        Box::pin(async move { backend.send_media_impl(peer_id, media_path, caption).await })
     }
 
     fn upload_file(&self, peer_id: PeerId, path: String) -> BoxFuture<Result<Message, ApiError>> {
-        self.send_media(peer_id, path, None)
+        let backend = self.clone();
+        Box::pin(async move { backend.upload_file_impl(peer_id, path).await })
     }
 
     fn download_media(
@@ -616,28 +480,9 @@ impl RuntimeBackend for GrammersBackend {
     ) -> BoxFuture<Result<Option<u64>, ApiError>> {
         let backend = self.clone();
         Box::pin(async move {
-            let client = backend.client().await?;
-            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
-            if let Some(parent) = std::path::Path::new(&target_path).parent() {
-                tokio::fs::create_dir_all(parent)
-                    .await
-                    .map_err(|error| ApiError::Media(error.to_string()))?;
-            }
-            let messages = client
-                .get_messages_by_id(peer_ref, &[message_id.0])
+            backend
+                .download_media_impl(peer_id, message_id, target_path)
                 .await
-                .map_err(invocation_error)?;
-            let message = messages
-                .into_iter()
-                .flatten()
-                .next()
-                .ok_or_else(|| ApiError::NotFound("message not found".to_string()))?;
-            message
-                .download_media(&target_path)
-                .await
-                .map_err(|error| ApiError::Media(error.to_string()))?;
-            let size = std::fs::metadata(&target_path).ok().map(|meta| meta.len());
-            Ok(size)
         })
     }
 
@@ -650,7 +495,7 @@ impl RuntimeBackend for GrammersBackend {
         let backend = self.clone();
         Box::pin(async move {
             backend
-                .fetch_media_thumbnail(peer_id, message_id, &target_path)
+                .download_media_thumbnail_impl(peer_id, message_id, target_path)
                 .await
         })
     }
@@ -661,27 +506,7 @@ impl RuntimeBackend for GrammersBackend {
         media_paths: Vec<String>,
     ) -> BoxFuture<Result<Vec<Message>, ApiError>> {
         let backend = self.clone();
-        Box::pin(async move {
-            let client = backend.client().await?;
-            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
-            let mut medias = Vec::new();
-            for path in media_paths {
-                let uploaded = client
-                    .upload_file(&path)
-                    .await
-                    .map_err(|error| ApiError::Media(error.to_string()))?;
-                medias.push(InputMedia::new().document(uploaded));
-            }
-            let messages = client
-                .send_album(peer_ref, medias)
-                .await
-                .map_err(invocation_error)?;
-            Ok(messages
-                .into_iter()
-                .flatten()
-                .map(|message| convert_message(&message))
-                .collect())
-        })
+        Box::pin(async move { backend.send_album_impl(peer_id, media_paths).await })
     }
 
     fn edit_message(
@@ -691,24 +516,7 @@ impl RuntimeBackend for GrammersBackend {
         text: String,
     ) -> BoxFuture<Result<Message, ApiError>> {
         let backend = self.clone();
-        Box::pin(async move {
-            let client = backend.client().await?;
-            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
-            client
-                .edit_message(peer_ref, message_id.0, InputMessage::new().text(text))
-                .await
-                .map_err(invocation_error)?;
-            let messages = client
-                .get_messages_by_id(peer_ref, &[message_id.0])
-                .await
-                .map_err(invocation_error)?;
-            messages
-                .into_iter()
-                .flatten()
-                .next()
-                .map(|message| convert_message(&message))
-                .ok_or_else(|| ApiError::NotFound("message not found".to_string()))
-        })
+        Box::pin(async move { backend.edit_message_impl(peer_id, message_id, text).await })
     }
 
     fn delete_messages(
@@ -717,16 +525,7 @@ impl RuntimeBackend for GrammersBackend {
         message_ids: Vec<MessageId>,
     ) -> BoxFuture<Result<(), ApiError>> {
         let backend = self.clone();
-        Box::pin(async move {
-            let client = backend.client().await?;
-            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
-            let ids: Vec<i32> = message_ids.into_iter().map(|id| id.0).collect();
-            client
-                .delete_messages(peer_ref, &ids)
-                .await
-                .map_err(invocation_error)?;
-            Ok(())
-        })
+        Box::pin(async move { backend.delete_messages_impl(peer_id, message_ids).await })
     }
 
     fn forward_messages(
@@ -737,19 +536,9 @@ impl RuntimeBackend for GrammersBackend {
     ) -> BoxFuture<Result<Vec<Message>, ApiError>> {
         let backend = self.clone();
         Box::pin(async move {
-            let client = backend.client().await?;
-            let from_ref = backend.resolve_peer_ref(from_peer).await?;
-            let to_ref = backend.resolve_peer_ref(to_peer).await?;
-            let ids: Vec<i32> = message_ids.into_iter().map(|id| id.0).collect();
-            let messages = client
-                .forward_messages(to_ref, &ids, from_ref)
+            backend
+                .forward_messages_impl(from_peer, to_peer, message_ids)
                 .await
-                .map_err(invocation_error)?;
-            Ok(messages
-                .into_iter()
-                .flatten()
-                .map(|message| convert_message(&message))
-                .collect())
         })
     }
 
@@ -944,5 +733,156 @@ impl RuntimeBackend for GrammersBackend {
                 .send_sticker_message(peer_id, sticker_id, reply_to)
                 .await
         })
+    }
+    fn send_reaction(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        reaction: Option<tgx_core::model::ReactionKind>,
+        big: bool,
+    ) -> BoxFuture<Result<(), ApiError>> {
+        self.send_reaction_impl(peer_id, message_id, reaction, big)
+    }
+
+    fn load_available_reactions(
+        &self,
+    ) -> BoxFuture<Result<Vec<tgx_core::model::AvailableReaction>, ApiError>> {
+        self.load_available_reactions_impl()
+    }
+
+    fn load_contacts(&self) -> BoxFuture<Result<Vec<tgx_core::model::Peer>, ApiError>> {
+        self.load_contacts_impl()
+    }
+
+    fn search_contacts(
+        &self,
+        query: String,
+    ) -> BoxFuture<Result<Vec<tgx_core::model::Peer>, ApiError>> {
+        self.search_contacts_impl(query)
+    }
+
+    fn add_contact(
+        &self,
+        peer_id: Option<PeerId>,
+        username: Option<String>,
+        phone: Option<String>,
+        first_name: String,
+        last_name: String,
+    ) -> BoxFuture<Result<Vec<tgx_core::model::Peer>, ApiError>> {
+        self.add_contact_impl(peer_id, username, phone, first_name, last_name)
+    }
+
+    fn delete_contact(
+        &self,
+        peer_id: PeerId,
+    ) -> BoxFuture<Result<Vec<tgx_core::model::Peer>, ApiError>> {
+        self.delete_contact_impl(peer_id)
+    }
+
+    fn load_blocked_peers(&self) -> BoxFuture<Result<Vec<tgx_core::model::Peer>, ApiError>> {
+        self.load_blocked_peers_impl()
+    }
+
+    fn block_peer(
+        &self,
+        peer_id: PeerId,
+    ) -> BoxFuture<Result<Vec<tgx_core::model::Peer>, ApiError>> {
+        self.block_peer_impl(peer_id)
+    }
+
+    fn unblock_peer(
+        &self,
+        peer_id: PeerId,
+    ) -> BoxFuture<Result<Vec<tgx_core::model::Peer>, ApiError>> {
+        self.unblock_peer_impl(peer_id)
+    }
+
+    fn create_group(
+        &self,
+        title: String,
+        member_ids: Vec<PeerId>,
+    ) -> BoxFuture<Result<tgx_core::model::Peer, ApiError>> {
+        self.create_group_impl(title, member_ids)
+    }
+
+    fn export_invite_link(
+        &self,
+        peer_id: PeerId,
+        request_needed: bool,
+    ) -> BoxFuture<Result<tgx_core::model::InviteLink, ApiError>> {
+        self.export_invite_link_impl(peer_id, request_needed)
+    }
+
+    fn check_invite_link(
+        &self,
+        link: String,
+    ) -> BoxFuture<Result<tgx_core::model::InviteInfo, ApiError>> {
+        self.check_invite_link_impl(link)
+    }
+
+    fn import_invite_link(
+        &self,
+        link: String,
+    ) -> BoxFuture<Result<tgx_core::model::InviteInfo, ApiError>> {
+        self.import_invite_link_impl(link)
+    }
+
+    fn load_chat_admin(
+        &self,
+        peer_id: PeerId,
+    ) -> BoxFuture<Result<tgx_core::model::ChatFullInfo, ApiError>> {
+        self.load_chat_admin_impl(peer_id)
+    }
+
+    fn edit_admin(
+        &self,
+        peer_id: PeerId,
+        member_id: PeerId,
+        rights: tgx_core::model::ChatAdminRights,
+    ) -> BoxFuture<Result<tgx_core::model::ChatFullInfo, ApiError>> {
+        self.edit_admin_impl(peer_id, member_id, rights)
+    }
+
+    fn ban_member(
+        &self,
+        peer_id: PeerId,
+        member_id: PeerId,
+    ) -> BoxFuture<Result<tgx_core::model::ChatFullInfo, ApiError>> {
+        self.ban_member_impl(peer_id, member_id)
+    }
+
+    fn unban_member(
+        &self,
+        peer_id: PeerId,
+        member_id: PeerId,
+    ) -> BoxFuture<Result<tgx_core::model::ChatFullInfo, ApiError>> {
+        self.unban_member_impl(peer_id, member_id)
+    }
+
+    fn invite_members(
+        &self,
+        peer_id: PeerId,
+        member_ids: Vec<PeerId>,
+    ) -> BoxFuture<Result<tgx_core::model::ChatFullInfo, ApiError>> {
+        self.invite_members_impl(peer_id, member_ids)
+    }
+
+    fn leave_chat(&self, peer_id: PeerId) -> BoxFuture<Result<(), ApiError>> {
+        self.leave_chat_impl(peer_id)
+    }
+
+    fn edit_chat_title(
+        &self,
+        peer_id: PeerId,
+        title: String,
+    ) -> BoxFuture<Result<tgx_core::model::ChatFullInfo, ApiError>> {
+        self.edit_chat_title_impl(peer_id, title)
+    }
+
+    fn load_chat_statistics(
+        &self,
+        peer_id: PeerId,
+    ) -> BoxFuture<Result<tgx_core::model::ChatStatistics, ApiError>> {
+        self.load_chat_statistics_impl(peer_id)
     }
 }

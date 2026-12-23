@@ -1,5 +1,6 @@
 use crate::model::{
-    AccountId, FolderId, MessageEntity, MessageId, NewsFeedType, NewsPosition, PeerId, RequestId,
+    AccountId, ChatAdminRights, FolderId, MessageEntity, MessageId, NewsFeedType, NewsPosition,
+    PeerId, ReactionKind, RequestId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -197,6 +198,85 @@ pub enum Command {
         reply_to: Option<MessageId>,
     },
 
+    // Reactions and custom emoji (TD-404)
+    SendReaction {
+        peer_id: PeerId,
+        message_id: MessageId,
+        /// `None` removes the account's reaction; `Some` sets it.
+        reaction: Option<ReactionKind>,
+        big: bool,
+    },
+    LoadAvailableReactions,
+
+    // Contacts, invite links, and group creation (TD-416)
+    LoadContacts,
+    SearchContacts {
+        query: String,
+    },
+    AddContact {
+        peer_id: Option<PeerId>,
+        username: Option<String>,
+        phone: Option<String>,
+        first_name: String,
+        last_name: String,
+    },
+    DeleteContact {
+        peer_id: PeerId,
+    },
+    LoadBlockedPeers,
+    BlockPeer {
+        peer_id: PeerId,
+    },
+    UnblockPeer {
+        peer_id: PeerId,
+    },
+    CreateGroup {
+        title: String,
+        member_ids: Vec<PeerId>,
+    },
+    ExportInviteLink {
+        peer_id: PeerId,
+        request_needed: bool,
+    },
+    CheckInviteLink {
+        link: String,
+    },
+    ImportInviteLink {
+        link: String,
+    },
+
+    // Chat administration, statistics, and moderation (TD-417)
+    LoadChatAdmin {
+        peer_id: PeerId,
+    },
+    EditAdmin {
+        peer_id: PeerId,
+        member_id: PeerId,
+        rights: ChatAdminRights,
+    },
+    BanMember {
+        peer_id: PeerId,
+        member_id: PeerId,
+    },
+    UnbanMember {
+        peer_id: PeerId,
+        member_id: PeerId,
+    },
+    InviteMembers {
+        peer_id: PeerId,
+        member_ids: Vec<PeerId>,
+    },
+    LeaveChat {
+        peer_id: PeerId,
+    },
+    EditChatTitle {
+        peer_id: PeerId,
+        title: String,
+    },
+    LoadChatStatistics {
+        peer_id: PeerId,
+    },
+
     // News
     LoadNewsFeed {
         feed_type: NewsFeedType,
@@ -290,6 +370,27 @@ impl Command {
             Self::LoadInstantView { .. } => "LoadInstantView",
             Self::LoadStickerSets => "LoadStickerSets",
             Self::SendSticker { .. } => "SendSticker",
+            Self::SendReaction { .. } => "SendReaction",
+            Self::LoadAvailableReactions => "LoadAvailableReactions",
+            Self::LoadContacts => "LoadContacts",
+            Self::SearchContacts { .. } => "SearchContacts",
+            Self::AddContact { .. } => "AddContact",
+            Self::DeleteContact { .. } => "DeleteContact",
+            Self::LoadBlockedPeers => "LoadBlockedPeers",
+            Self::BlockPeer { .. } => "BlockPeer",
+            Self::UnblockPeer { .. } => "UnblockPeer",
+            Self::CreateGroup { .. } => "CreateGroup",
+            Self::ExportInviteLink { .. } => "ExportInviteLink",
+            Self::CheckInviteLink { .. } => "CheckInviteLink",
+            Self::ImportInviteLink { .. } => "ImportInviteLink",
+            Self::LoadChatAdmin { .. } => "LoadChatAdmin",
+            Self::EditAdmin { .. } => "EditAdmin",
+            Self::BanMember { .. } => "BanMember",
+            Self::UnbanMember { .. } => "UnbanMember",
+            Self::InviteMembers { .. } => "InviteMembers",
+            Self::LeaveChat { .. } => "LeaveChat",
+            Self::EditChatTitle { .. } => "EditChatTitle",
+            Self::LoadChatStatistics { .. } => "LoadChatStatistics",
             Self::LoadNewsFeed { .. } => "LoadNewsFeed",
             Self::ReadNewsFeed { .. } => "ReadNewsFeed",
             Self::SearchLocal { .. } => "SearchLocal",

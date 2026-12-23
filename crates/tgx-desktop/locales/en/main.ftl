@@ -31,6 +31,7 @@ settings-account = Account
 settings-appearance = Appearance
 settings-notifications = Notifications
 settings-privacy = Privacy and security
+settings-contacts = Contacts
 settings-data-storage = Data and storage
 settings-language = Language
 settings-network = Network

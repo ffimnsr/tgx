@@ -25,6 +25,15 @@ pub const DEFAULT_CAPACITY: usize = 64;
 
 type Reply<T> = oneshot::Sender<StoreResult<T>>;
 
+/// Coalesced background cache writes executed in one transaction.
+#[derive(Debug, Clone, Default)]
+pub struct PersistBatch {
+    pub peers: Vec<PeerRecord>,
+    pub dialogs: Vec<DialogRecord>,
+    pub messages: Vec<NewMessage>,
+    pub deleted_messages: Vec<(i64, i64)>,
+}
+
 enum ActorOp {
     UpsertMessage {
         message: NewMessage,
@@ -178,6 +187,10 @@ enum ActorOp {
     },
     MediaCacheUsage {
         reply: Reply<(u64, u64)>,
+    },
+    PersistBatch {
+        batch: PersistBatch,
+        reply: Reply<()>,
     },
     Shutdown {
         reply: Reply<()>,
@@ -396,6 +409,24 @@ fn handle_op(store: &Store, op: ActorOp) -> bool {
         }
         ActorOp::MediaCacheUsage { reply } => {
             let _ = reply.send(cache::media_cache_usage(conn));
+        }
+        ActorOp::PersistBatch { batch, reply } => {
+            let result = in_tx(conn, |tx| {
+                for peer in &batch.peers {
+                    chats::upsert_peer(tx, peer)?;
+                }
+                for dialog in &batch.dialogs {
+                    chats::upsert_dialog(tx, dialog)?;
+                }
+                for message in &batch.messages {
+                    messages::upsert_message(tx, message)?;
+                }
+                for (peer_id, message_id) in &batch.deleted_messages {
+                    messages::delete_message(tx, *peer_id, *message_id)?;
+                }
+                Ok(())
+            });
+            let _ = reply.send(result);
         }
         ActorOp::Shutdown { reply } => {
             let _ = reply.send(Ok(()));
@@ -706,6 +737,12 @@ impl StoreHandle {
             .await
     }
 
+    /// Apply coalesced background cache writes in one transaction.
+    pub async fn persist_batch(&self, batch: PersistBatch) -> StoreResult<()> {
+        self.request(|reply| ActorOp::PersistBatch { batch, reply })
+            .await
+    }
+
     /// Flush and stop the actor thread.
     pub async fn shutdown(&self) -> StoreResult<()> {
         self.request(|reply| ActorOp::Shutdown { reply }).await
@@ -727,6 +764,7 @@ mod tests {
             edited_at: None,
             text: format!("msg {id}"),
             service: None,
+            grouped_id: None,
             entities_json: "[]".into(),
             media_json: None,
             reply_to_message_id: None,

@@ -185,6 +185,7 @@ fn message_context_menu_select_text_and_multi_selection_work() {
         forward_from: None,
         outbound: true,
         service: None,
+        reactions: Vec::new(),
         send_state: tgx_core::model::SendState::Sent,
         local_id: None,
     });
@@ -282,6 +283,7 @@ fn visible_media_queues_thumbnail_once() {
         forward_from: None,
         outbound: false,
         service: None,
+        reactions: Vec::new(),
         send_state: tgx_core::model::SendState::Sent,
         local_id: None,
     });

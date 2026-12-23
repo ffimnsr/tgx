@@ -31,13 +31,14 @@ pub(super) fn message_from_record(record: tgx_store::messages::MessageRecord) ->
         entities,
         media,
         reply_to_message_id: record.reply_to_message_id.map(|id| MessageId(id as i32)),
-        grouped_id: None,
+        grouped_id: record.grouped_id,
         forward_from: record
             .forward_json
             .as_deref()
             .and_then(|raw| serde_json::from_str(raw).ok()),
         outbound: record.outbound,
         service: record.service,
+        reactions: Vec::new(),
         send_state: SendState::Sent,
         local_id: None,
     }

@@ -27,6 +27,7 @@ async fn history_loads_cached_then_live_updates_header_and_media_events() {
             edited_at: None,
             text: "cached".into(),
             service: None,
+            grouped_id: None,
             entities_json: "[]".into(),
             media_json: None,
             reply_to_message_id: None,

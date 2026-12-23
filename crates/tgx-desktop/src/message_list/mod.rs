@@ -501,6 +501,26 @@ impl MessageListState {
                     self.upsert_message(message.clone());
                 }
             }
+            Event::MessageReactionsUpdated {
+                peer_id,
+                message_id,
+                reactions,
+            } => {
+                if self.peer_id == Some(*peer_id) {
+                    let changed = self.message_mut(*message_id).is_some_and(|message| {
+                        if message.reactions == *reactions {
+                            false
+                        } else {
+                            message.reactions = reactions.clone();
+                            true
+                        }
+                    });
+                    if changed {
+                        self.incremental_updates = self.incremental_updates.saturating_add(1);
+                        self.touch_structural();
+                    }
+                }
+            }
             Event::UploadFinished {
                 message: Some(message),
                 ..

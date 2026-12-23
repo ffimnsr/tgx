@@ -18,6 +18,7 @@ fn message(id: i32, date: i64, text: &str) -> Message {
         forward_from: None,
         outbound: false,
         service: None,
+        reactions: Vec::new(),
         send_state: SendState::Sent,
         local_id: None,
     }
@@ -38,6 +39,7 @@ fn local_pending(local_id: &str, text: &str) -> Message {
         forward_from: None,
         outbound: true,
         service: None,
+        reactions: Vec::new(),
         send_state: SendState::Pending,
         local_id: Some(LocalMessageId(local_id.into())),
     }
@@ -552,4 +554,26 @@ fn connection_event_is_ignored_without_panicking() {
         state: ConnectionState::Connected,
     });
     assert!(commands.is_empty());
+}
+
+#[test]
+fn reaction_update_patches_cached_message_and_invalidates_layout() {
+    let mut state = MessageListState::new();
+    state.select(PeerId(10));
+    state.apply_history_page(PeerId(10), vec![message(1, 100, "hello")]);
+    let before = state.non_append_revision();
+    let reactions = vec![tgx_core::model::MessageReaction {
+        reaction: tgx_core::model::ReactionKind::Emoji {
+            emoticon: "👍".into(),
+        },
+        count: 3,
+        chosen: true,
+    }];
+    state.apply_event(&Event::MessageReactionsUpdated {
+        peer_id: PeerId(10),
+        message_id: MessageId(1),
+        reactions: reactions.clone(),
+    });
+    assert!(state.non_append_revision() > before);
+    assert_eq!(state.message(MessageId(1)).unwrap().reactions, reactions);
 }

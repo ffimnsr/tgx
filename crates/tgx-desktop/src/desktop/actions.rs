@@ -10,12 +10,20 @@ use tgx_desktop::menu::SettingsSection;
 use tgx_desktop::search::SearchScope;
 use tgx_desktop::theme::{ResolvedTheme, ThemeMode};
 
-use super::{next_language, next_theme, Desktop, Message};
+use super::{next_language, next_theme, Desktop, InfoTab, Message};
 
 const HISTORY_PRELOAD_SCREENS: f32 = 3.0;
 
 impl Desktop {
     pub(crate) fn handle_sync_message(&mut self, message: Message) -> Task<Message> {
+        if super::community_actions::is_community_sync_message(&message) {
+            let commands = self.prepare_community_message(message);
+            let tasks: Vec<Task<Message>> = commands
+                .into_iter()
+                .map(|command| self.dispatch_command(command))
+                .collect();
+            return Task::batch(tasks);
+        }
         let Some(app) = self.app.as_mut() else {
             return Task::none();
         };
@@ -137,6 +145,19 @@ impl Desktop {
             }
             Message::SelectInfoTab(tab) => {
                 self.info_tab = tab;
+                let peer_id = app.main.chat_pane.peer_id;
+                if let Some(peer_id) = peer_id {
+                    let command = match tab {
+                        InfoTab::Members => {
+                            Some(app.main.community.load_chat_admin_command(peer_id))
+                        }
+                        InfoTab::Stats => Some(app.main.community.load_chat_stats_command(peer_id)),
+                        _ => None,
+                    };
+                    if let Some(command) = command {
+                        return self.dispatch_command(command);
+                    }
+                }
             }
             Message::OpenNews => {
                 app.main.close_menu();
@@ -523,6 +544,14 @@ impl Desktop {
                 app.main.close_menu();
                 app.open_settings(section);
                 self.settings_home = false;
+                if section == SettingsSection::Contacts {
+                    let commands = app.main.community.load_contacts_commands();
+                    let tasks: Vec<Task<Message>> = commands
+                        .into_iter()
+                        .map(|command| self.dispatch_command(command))
+                        .collect();
+                    return Task::batch(tasks);
+                }
             }
             Message::SettingsBack => {
                 if !self.settings_home {
@@ -844,6 +873,8 @@ impl Desktop {
                     app.main.close_instant_view();
                 } else if app.main.tools.picker.open {
                     app.main.close_picker();
+                } else if app.main.community.reaction_picker.is_some() {
+                    app.main.community.close_reaction_picker();
                 } else if self.select_text_editor.is_some() {
                     self.select_text_editor = None;
                 } else if self.forward_message_ids.is_some() {

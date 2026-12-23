@@ -146,6 +146,7 @@ impl SettingsState {
             SettingsSection::Appearance => MessageKey::SettingsAppearance,
             SettingsSection::Notifications => MessageKey::SettingsNotifications,
             SettingsSection::PrivacySecurity => MessageKey::SettingsPrivacy,
+            SettingsSection::Contacts => MessageKey::SettingsContacts,
             SettingsSection::DataStorage => MessageKey::SettingsDataStorage,
             SettingsSection::Language => MessageKey::SettingsLanguage,
             SettingsSection::Network => MessageKey::SettingsNetwork,
@@ -288,7 +289,7 @@ mod tests {
 
     #[test]
     fn settings_registry_search_and_navigation_history() {
-        assert_eq!(SettingsState::sections().len(), 8);
+        assert_eq!(SettingsState::sections().len(), 9);
         assert_eq!(
             SettingsState::rows_for(SettingsSection::Appearance).len(),
             4

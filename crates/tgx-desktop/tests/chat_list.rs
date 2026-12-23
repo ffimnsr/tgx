@@ -110,6 +110,7 @@ fn message(peer_id: i64, id: i32, text: &str) -> Message {
         forward_from: None,
         outbound: false,
         service: None,
+        reactions: Vec::new(),
         send_state: SendState::Sent,
         local_id: None,
     }
@@ -400,6 +401,7 @@ async fn selection_loads_cached_history_marks_read_focuses_composer_and_refreshe
             edited_at: None,
             text: "cached hello".into(),
             service: None,
+            grouped_id: None,
             entities_json: "[]".into(),
             media_json: None,
             reply_to_message_id: None,

@@ -2,6 +2,7 @@ use super::support::dialog_record;
 use super::*;
 
 const PERSIST_QUEUE_CAPACITY: usize = 1024;
+const PERSIST_BATCH_LIMIT: usize = 512;
 
 enum PersistJob {
     Message(NewMessage),
@@ -30,21 +31,31 @@ impl PersistQueue {
         };
         let (tx, mut rx) = mpsc::channel::<PersistJob>(PERSIST_QUEUE_CAPACITY);
         let join = tokio::spawn(async move {
-            while let Some(job) = rx.recv().await {
-                let result = match job {
-                    PersistJob::Message(message) => store.upsert_message(message).await,
-                    PersistJob::DeleteMessage {
-                        peer_id,
-                        message_id,
-                    } => store
-                        .delete_message(peer_id.0, message_id.0 as i64)
-                        .await
-                        .map(|_| ()),
-                    PersistJob::Peer(peer) => store.upsert_peer(peer).await,
-                    PersistJob::Dialog(dialog) => store.upsert_dialog(dialog).await,
-                };
-                if let Err(error) = result {
-                    tracing::warn!(error = %error, "background persistence write failed");
+            while let Some(first) = rx.recv().await {
+                let mut jobs = Vec::with_capacity(32);
+                jobs.push(first);
+                while jobs.len() < PERSIST_BATCH_LIMIT {
+                    match rx.try_recv() {
+                        Ok(job) => jobs.push(job),
+                        Err(_) => break,
+                    }
+                }
+                let mut batch = tgx_store::actor::PersistBatch::default();
+                for job in jobs {
+                    match job {
+                        PersistJob::Message(message) => batch.messages.push(message),
+                        PersistJob::DeleteMessage {
+                            peer_id,
+                            message_id,
+                        } => batch
+                            .deleted_messages
+                            .push((peer_id.0, message_id.0 as i64)),
+                        PersistJob::Peer(peer) => batch.peers.push(peer),
+                        PersistJob::Dialog(dialog) => batch.dialogs.push(dialog),
+                    }
+                }
+                if let Err(error) = store.persist_batch(batch).await {
+                    tracing::warn!(error = %error, "background persistence batch failed");
                 }
             }
         });
@@ -128,6 +139,7 @@ fn message_record(message: &Message) -> Option<NewMessage> {
         edited_at: message.edit_date,
         text: message.text.clone(),
         service: message.service.clone(),
+        grouped_id: message.grouped_id,
         entities_json,
         media_json,
         reply_to_message_id: message.reply_to_message_id.map(|id| id.0 as i64),
@@ -439,7 +451,32 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 })
                 .await;
             }
-            BackendUpdate::ReactionsIgnored { .. } => {}
+            BackendUpdate::MessageReactions {
+                peer_id,
+                message_id,
+                reactions,
+            } => {
+                let changed = self
+                    .state
+                    .messages
+                    .get_mut(&(peer_id, message_id))
+                    .is_some_and(|message| {
+                        if message.reactions == reactions {
+                            false
+                        } else {
+                            message.reactions = reactions.clone();
+                            true
+                        }
+                    });
+                if changed {
+                    self.emit(Event::MessageReactionsUpdated {
+                        peer_id,
+                        message_id,
+                        reactions,
+                    })
+                    .await;
+                }
+            }
         }
     }
 

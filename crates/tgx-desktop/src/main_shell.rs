@@ -245,21 +245,23 @@ impl App {
                     .map(PeerId)
             });
         self.main.open_chat(peer_id);
-        if let Some(store) = self.store.clone() {
-            if let Ok(records) = store
-                .page_messages(
-                    peer_id.0,
-                    None,
-                    PageDirection::Older,
-                    HISTORY_PAGE_LIMIT as usize,
-                )
-                .await
-            {
-                let messages: Vec<Message> = records
-                    .into_iter()
-                    .map(|record| message_from_record(record, self_peer_id))
-                    .collect();
-                self.main.apply_cached_history(peer_id, messages);
+        if !self.main.chat_pane.cached_loaded {
+            if let Some(store) = self.store.clone() {
+                if let Ok(records) = store
+                    .page_messages(
+                        peer_id.0,
+                        None,
+                        PageDirection::Older,
+                        HISTORY_PAGE_LIMIT as usize,
+                    )
+                    .await
+                {
+                    let messages: Vec<Message> = records
+                        .into_iter()
+                        .map(|record| message_from_record(record, self_peer_id))
+                        .collect();
+                    self.main.apply_cached_history(peer_id, messages);
+                }
             }
         }
         self.load_draft_for_peer(peer_id)
@@ -869,6 +871,7 @@ fn message_from_record(record: MessageRecord, self_peer_id: Option<PeerId>) -> M
             .and_then(|raw| serde_json::from_str(raw).ok()),
         outbound,
         service: None,
+        reactions: Vec::new(),
         send_state: SendState::Sent,
         local_id: None,
     }
@@ -926,6 +929,7 @@ mod tests {
                 edited_at: None,
                 text: "hello".into(),
                 service: None,
+                grouped_id: None,
                 entities_json: "[]".into(),
                 media_json: None,
                 reply_to_message_id: None,
@@ -948,6 +952,7 @@ mod tests {
                 edited_at: None,
                 text: "my reply".into(),
                 service: None,
+                grouped_id: None,
                 entities_json: "[]".into(),
                 media_json: None,
                 reply_to_message_id: None,

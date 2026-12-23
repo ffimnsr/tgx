@@ -158,6 +158,14 @@ pub(crate) fn convert_message(message: &grammers_client::message::Message) -> Me
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    let reactions = match &message.raw {
+        grammers_client::tl::enums::Message::Message(raw) => raw
+            .reactions
+            .as_ref()
+            .map(tgx_core::api::raw_tl_reactions::convert_message_reactions)
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
     Message {
         id: MessageId(message.id()),
         peer_id,
@@ -174,6 +182,7 @@ pub(crate) fn convert_message(message: &grammers_client::message::Message) -> Me
         service: message
             .action()
             .map(|action| crate::service_text::render_service_action(message, action)),
+        reactions,
         send_state: tgx_core::model::SendState::Sent,
         local_id: None,
     }
@@ -183,25 +192,33 @@ pub(crate) fn convert_entity(
     entity: &grammers_client::tl::enums::MessageEntity,
 ) -> Option<MessageEntity> {
     use grammers_client::tl::enums::MessageEntity as Entity;
-    let (kind, offset, length, url) = match entity {
-        Entity::Bold(value) => ("bold", value.offset, value.length, None),
-        Entity::Italic(value) => ("italic", value.offset, value.length, None),
-        Entity::Underline(value) => ("underline", value.offset, value.length, None),
-        Entity::Strike(value) => ("strike", value.offset, value.length, None),
-        Entity::Code(value) => ("code", value.offset, value.length, None),
-        Entity::Pre(value) => ("pre", value.offset, value.length, None),
+    let (kind, offset, length, url, document_id) = match entity {
+        Entity::Bold(value) => ("bold", value.offset, value.length, None, None),
+        Entity::Italic(value) => ("italic", value.offset, value.length, None, None),
+        Entity::Underline(value) => ("underline", value.offset, value.length, None, None),
+        Entity::Strike(value) => ("strike", value.offset, value.length, None, None),
+        Entity::Code(value) => ("code", value.offset, value.length, None, None),
+        Entity::Pre(value) => ("pre", value.offset, value.length, None, None),
         Entity::TextUrl(value) => (
             "text_url",
             value.offset,
             value.length,
             Some(value.url.clone()),
+            None,
         ),
-        Entity::Url(value) => ("url", value.offset, value.length, None),
-        Entity::Mention(value) => ("mention", value.offset, value.length, None),
-        Entity::Hashtag(value) => ("hashtag", value.offset, value.length, None),
-        Entity::BotCommand(value) => ("bot_command", value.offset, value.length, None),
-        Entity::Spoiler(value) => ("spoiler", value.offset, value.length, None),
-        Entity::Blockquote(value) => ("blockquote", value.offset, value.length, None),
+        Entity::Url(value) => ("url", value.offset, value.length, None, None),
+        Entity::Mention(value) => ("mention", value.offset, value.length, None, None),
+        Entity::Hashtag(value) => ("hashtag", value.offset, value.length, None, None),
+        Entity::BotCommand(value) => ("bot_command", value.offset, value.length, None, None),
+        Entity::Spoiler(value) => ("spoiler", value.offset, value.length, None, None),
+        Entity::Blockquote(value) => ("blockquote", value.offset, value.length, None, None),
+        Entity::CustomEmoji(value) => (
+            "custom_emoji",
+            value.offset,
+            value.length,
+            None,
+            Some(value.document_id),
+        ),
         _ => return None,
     };
     Some(MessageEntity {
@@ -209,6 +226,7 @@ pub(crate) fn convert_entity(
         offset: offset.max(0) as u32,
         length: length.max(0) as u32,
         url,
+        document_id,
     })
 }
 
@@ -321,20 +339,35 @@ pub(crate) fn convert_media(media: &GrammersMedia) -> Option<Media> {
     }
 }
 
+pub(crate) fn message_peers(message: &grammers_client::message::Message) -> Vec<Peer> {
+    let mut peers = Vec::new();
+    if let Some(peer) = message.peer() {
+        let peer = convert_peer(peer);
+        peers.push(peer);
+    }
+    if let Some(sender) = message.sender() {
+        let sender = convert_peer(sender);
+        if !peers.iter().any(|peer| peer.id == sender.id) {
+            peers.push(sender);
+        }
+    }
+    peers
+}
+
 pub(crate) fn convert_update(update: GrammersUpdate) -> Vec<BackendUpdate> {
     match update {
         GrammersUpdate::NewMessage(message) => {
-            let mut updates = Vec::with_capacity(2);
-            if let Some(peer) = message.peer() {
-                updates.push(BackendUpdate::PeerUpdated(convert_peer(peer)));
+            let mut updates = Vec::new();
+            for peer in message_peers(&message) {
+                updates.push(BackendUpdate::PeerUpdated(peer));
             }
             updates.push(BackendUpdate::MessageUpsert(convert_message(&message)));
             updates
         }
         GrammersUpdate::MessageEdited(message) => {
-            let mut updates = Vec::with_capacity(2);
-            if let Some(peer) = message.peer() {
-                updates.push(BackendUpdate::PeerUpdated(convert_peer(peer)));
+            let mut updates = Vec::new();
+            for peer in message_peers(&message) {
+                updates.push(BackendUpdate::PeerUpdated(peer));
             }
             updates.push(BackendUpdate::MessageEdited(convert_message(&message)));
             updates
@@ -375,9 +408,12 @@ pub(crate) fn convert_update(update: GrammersUpdate) -> Vec<BackendUpdate> {
                 vec![typing_update(PeerId(update.channel_id), update.action)]
             }
             grammers_client::tl::enums::Update::MessageReactions(update) => {
-                vec![BackendUpdate::ReactionsIgnored {
+                vec![BackendUpdate::MessageReactions {
                     peer_id: PeerId(session_peer_bare(SessionPeerId::from(update.peer))),
                     message_id: MessageId(update.msg_id),
+                    reactions: tgx_core::api::raw_tl_reactions::convert_message_reactions(
+                        &update.reactions,
+                    ),
                 }]
             }
             _ => Vec::new(),
@@ -466,6 +502,61 @@ mod tests {
             vec![BackendUpdate::Typing {
                 peer_id: PeerId(77),
                 typing: false,
+            }]
+        );
+    }
+
+    #[test]
+    fn custom_emoji_entity_preserves_document_id() {
+        let entity = tl::enums::MessageEntity::CustomEmoji(tl::types::MessageEntityCustomEmoji {
+            offset: 2,
+            length: 2,
+            document_id: 12345,
+        });
+        let converted = convert_entity(&entity).expect("custom emoji entity");
+        assert_eq!(converted.kind, "custom_emoji");
+        assert_eq!(converted.offset, 2);
+        assert_eq!(converted.length, 2);
+        assert_eq!(converted.document_id, Some(12345));
+        assert_eq!(converted.url, None);
+    }
+
+    #[test]
+    fn message_reactions_update_converts_results() {
+        let update = convert_update(raw(tl::enums::Update::MessageReactions(
+            tl::types::UpdateMessageReactions {
+                peer: tl::enums::Peer::User(tl::types::PeerUser { user_id: 42 }),
+                msg_id: 7,
+                top_msg_id: None,
+                saved_peer_id: None,
+                reactions: tl::enums::MessageReactions::Reactions(tl::types::MessageReactions {
+                    min: false,
+                    can_see_list: false,
+                    reactions_as_tags: false,
+                    results: vec![tl::enums::ReactionCount::Count(tl::types::ReactionCount {
+                        chosen_order: Some(1),
+                        reaction: tl::enums::Reaction::Emoji(tl::types::ReactionEmoji {
+                            emoticon: "👍".into(),
+                        }),
+                        count: 2,
+                    })],
+                    recent_reactions: None,
+                    top_reactors: None,
+                }),
+            },
+        )));
+        assert_eq!(
+            update,
+            vec![BackendUpdate::MessageReactions {
+                peer_id: PeerId(42),
+                message_id: MessageId(7),
+                reactions: vec![tgx_core::model::MessageReaction {
+                    reaction: tgx_core::model::ReactionKind::Emoji {
+                        emoticon: "👍".into(),
+                    },
+                    count: 2,
+                    chosen: true,
+                }],
             }]
         );
     }

@@ -666,6 +666,7 @@ mod tests {
             forward_from: None,
             outbound: false,
             service: None,
+            reactions: Vec::new(),
             send_state: tgx_core::model::SendState::Sent,
             local_id: None,
         }

@@ -1,4 +1,6 @@
+mod community;
 mod impl_backend;
+mod methods;
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -8,9 +10,10 @@ use tokio::sync::mpsc;
 
 use tgx_core::api::{ApiError, HistoryDirection};
 use tgx_core::model::{
-    AccountId, BotCallbackAnswer, BotCommand, Folder, FolderId, InlineBotResults, InstantViewPage,
+    AccountId, AvailableReaction, BotCallbackAnswer, BotCommand, ChatAdminRights, ChatFullInfo,
+    ChatStatistics, Folder, FolderId, InlineBotResults, InstantViewPage, InviteInfo, InviteLink,
     Message, MessageEntity, MessageId, NewsFeedPage, NewsFeedType, NewsPosition, Peer, PeerId,
-    StickerCatalog, TranslatedMessage,
+    ReactionKind, StickerCatalog, TranslatedMessage,
 };
 use tgx_core::session::{SessionLock, SessionOptions};
 
@@ -177,6 +180,78 @@ pub enum FakeCall {
     Shutdown,
     Reconnect,
     Logout,
+    SendReaction {
+        peer_id: PeerId,
+        message_id: MessageId,
+        reaction: Option<ReactionKind>,
+        big: bool,
+    },
+    LoadAvailableReactions,
+    LoadContacts,
+    SearchContacts {
+        query: String,
+    },
+    AddContact {
+        peer_id: Option<PeerId>,
+        username: Option<String>,
+        phone: Option<String>,
+        first_name: String,
+        last_name: String,
+    },
+    DeleteContact {
+        peer_id: PeerId,
+    },
+    LoadBlockedPeers,
+    BlockPeer {
+        peer_id: PeerId,
+    },
+    UnblockPeer {
+        peer_id: PeerId,
+    },
+    CreateGroup {
+        title: String,
+        member_ids: Vec<PeerId>,
+    },
+    ExportInviteLink {
+        peer_id: PeerId,
+        request_needed: bool,
+    },
+    CheckInviteLink {
+        link: String,
+    },
+    ImportInviteLink {
+        link: String,
+    },
+    LoadChatAdmin {
+        peer_id: PeerId,
+    },
+    EditAdmin {
+        peer_id: PeerId,
+        member_id: PeerId,
+        rights: ChatAdminRights,
+    },
+    BanMember {
+        peer_id: PeerId,
+        member_id: PeerId,
+    },
+    UnbanMember {
+        peer_id: PeerId,
+        member_id: PeerId,
+    },
+    InviteMembers {
+        peer_id: PeerId,
+        member_ids: Vec<PeerId>,
+    },
+    LeaveChat {
+        peer_id: PeerId,
+    },
+    EditChatTitle {
+        peer_id: PeerId,
+        title: String,
+    },
+    LoadChatStatistics {
+        peer_id: PeerId,
+    },
 }
 
 struct FakeState {
@@ -229,6 +304,17 @@ struct FakeState {
     stop_results: VecDeque<Result<(), ApiError>>,
     logout_results: VecDeque<Result<(), ApiError>>,
     reconnect_results: VecDeque<Result<(), ApiError>>,
+    send_reaction_results: VecDeque<Result<(), ApiError>>,
+    available_reactions_results: VecDeque<Result<Vec<AvailableReaction>, ApiError>>,
+    contacts_results: VecDeque<Result<Vec<Peer>, ApiError>>,
+    blocked_results: VecDeque<Result<Vec<Peer>, ApiError>>,
+    create_group_results: VecDeque<Result<Peer, ApiError>>,
+    invite_export_results: VecDeque<Result<InviteLink, ApiError>>,
+    invite_check_results: VecDeque<Result<InviteInfo, ApiError>>,
+    invite_join_results: VecDeque<Result<InviteInfo, ApiError>>,
+    chat_admin_results: VecDeque<Result<ChatFullInfo, ApiError>>,
+    chat_stats_results: VecDeque<Result<ChatStatistics, ApiError>>,
+    leave_chat_results: VecDeque<Result<(), ApiError>>,
     calls: Vec<FakeCall>,
     session_lock: Option<SessionLock>,
     shutdown_called: bool,
@@ -296,6 +382,17 @@ impl FakeBackend {
             stop_results: VecDeque::new(),
             logout_results: VecDeque::new(),
             reconnect_results: VecDeque::new(),
+            send_reaction_results: VecDeque::new(),
+            available_reactions_results: VecDeque::new(),
+            contacts_results: VecDeque::new(),
+            blocked_results: VecDeque::new(),
+            create_group_results: VecDeque::new(),
+            invite_export_results: VecDeque::new(),
+            invite_check_results: VecDeque::new(),
+            invite_join_results: VecDeque::new(),
+            chat_admin_results: VecDeque::new(),
+            chat_stats_results: VecDeque::new(),
+            leave_chat_results: VecDeque::new(),
             calls: Vec::new(),
             session_lock: None,
             shutdown_called: false,
@@ -613,6 +710,70 @@ impl FakeBackend {
     pub fn push_reconnect(&self, result: Result<(), ApiError>) {
         lock_push(&self.state, |state| {
             state.reconnect_results.push_back(result)
+        });
+    }
+
+    pub fn push_send_reaction(&self, result: Result<(), ApiError>) {
+        lock_push(&self.state, |state| {
+            state.send_reaction_results.push_back(result)
+        });
+    }
+
+    pub fn push_available_reactions(&self, result: Result<Vec<AvailableReaction>, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.available_reactions_results.push_back(result)
+        });
+    }
+
+    pub fn push_contacts(&self, result: Result<Vec<Peer>, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.contacts_results.push_back(result)
+        });
+    }
+
+    pub fn push_blocked(&self, result: Result<Vec<Peer>, ApiError>) {
+        lock_push(&self.state, |state| state.blocked_results.push_back(result));
+    }
+
+    pub fn push_create_group(&self, result: Result<Peer, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.create_group_results.push_back(result)
+        });
+    }
+
+    pub fn push_invite_export(&self, result: Result<InviteLink, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.invite_export_results.push_back(result)
+        });
+    }
+
+    pub fn push_invite_check(&self, result: Result<InviteInfo, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.invite_check_results.push_back(result)
+        });
+    }
+
+    pub fn push_invite_join(&self, result: Result<InviteInfo, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.invite_join_results.push_back(result)
+        });
+    }
+
+    pub fn push_chat_admin(&self, result: Result<ChatFullInfo, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.chat_admin_results.push_back(result)
+        });
+    }
+
+    pub fn push_chat_stats(&self, result: Result<ChatStatistics, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.chat_stats_results.push_back(result)
+        });
+    }
+
+    pub fn push_leave_chat(&self, result: Result<(), ApiError>) {
+        lock_push(&self.state, |state| {
+            state.leave_chat_results.push_back(result)
         });
     }
 }

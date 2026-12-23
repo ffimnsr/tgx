@@ -7,7 +7,7 @@ use std::time::Instant;
 use tgx_core::api::{Command, Event};
 use tgx_core::model::{
     BotCommand, InstantViewPage, Message, MessageEntity, MessageId, Peer, PeerId, Sticker,
-    StickerCatalog, StickerSet, TranslatedMessage,
+    StickerCatalog, StickerSet, StickerSetKind, TranslatedMessage,
 };
 
 use crate::chat_list::ChatListState;
@@ -49,6 +49,7 @@ pub enum PickerTab {
     #[default]
     Emoji,
     Stickers,
+    CustomEmoji,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -368,7 +369,38 @@ impl ToolsState {
 
     pub fn select_picker_tab(&mut self, tab: PickerTab) -> Option<Command> {
         self.picker.tab = tab;
-        if tab == PickerTab::Stickers
+        if tab != PickerTab::Emoji {
+            let desired = match tab {
+                PickerTab::CustomEmoji => StickerSetKind::CustomEmoji,
+                _ => StickerSetKind::Regular,
+            };
+            let selected_matches = self
+                .picker
+                .selected_set
+                .and_then(|id| self.sticker_catalog.sets.iter().find(|set| set.id == id))
+                .is_some_and(|set| {
+                    if desired == StickerSetKind::Regular {
+                        set.kind != StickerSetKind::CustomEmoji
+                    } else {
+                        set.kind == StickerSetKind::CustomEmoji
+                    }
+                });
+            if !selected_matches {
+                self.picker.selected_set = self
+                    .sticker_catalog
+                    .sets
+                    .iter()
+                    .find(|set| {
+                        if desired == StickerSetKind::Regular {
+                            set.kind != StickerSetKind::CustomEmoji
+                        } else {
+                            set.kind == StickerSetKind::CustomEmoji
+                        }
+                    })
+                    .map(|set| set.id);
+            }
+        }
+        if tab != PickerTab::Emoji
             && self.sticker_catalog.sets.is_empty()
             && !self.picker.stickers_loading
         {
@@ -396,9 +428,27 @@ impl ToolsState {
             .selected_set
             .is_some_and(|id| catalog.sets.iter().any(|set| set.id == id));
         if !selected_valid {
-            self.picker.selected_set = catalog.sets.first().map(|set| set.id);
+            self.picker.selected_set = self.first_set_for_tab(&catalog).map(|set| set.id);
         }
         self.sticker_catalog = catalog;
+    }
+
+    fn first_set_for_tab<'a>(&self, catalog: &'a StickerCatalog) -> Option<&'a StickerSet> {
+        let custom = self.picker.tab == PickerTab::CustomEmoji;
+        catalog
+            .sets
+            .iter()
+            .find(|set| (set.kind == StickerSetKind::CustomEmoji) == custom)
+            .or_else(|| catalog.sets.first())
+    }
+
+    pub fn active_sets(&self) -> Vec<&StickerSet> {
+        let custom = self.picker.tab == PickerTab::CustomEmoji;
+        self.sticker_catalog
+            .sets
+            .iter()
+            .filter(|set| (set.kind == StickerSetKind::CustomEmoji) == custom)
+            .collect()
     }
 
     pub fn fail_sticker_catalog(&mut self) {
@@ -408,10 +458,18 @@ impl ToolsState {
 
     pub fn active_sticker_set(&self) -> Option<&StickerSet> {
         let selected = self.picker.selected_set?;
+        let custom = self.picker.tab == PickerTab::CustomEmoji;
         self.sticker_catalog
             .sets
             .iter()
             .find(|set| set.id == selected)
+            .filter(|set| (set.kind == StickerSetKind::CustomEmoji) == custom)
+            .or_else(|| {
+                self.sticker_catalog
+                    .sets
+                    .iter()
+                    .find(|set| (set.kind == StickerSetKind::CustomEmoji) == custom)
+            })
     }
 
     pub fn active_stickers(&self) -> &[Sticker] {
@@ -646,6 +704,7 @@ mod tests {
             forward_from: None,
             outbound: false,
             service: None,
+            reactions: Vec::new(),
             send_state: SendState::Sent,
             local_id: None,
         }
@@ -752,6 +811,7 @@ mod tests {
                     size: None,
                     width: None,
                     height: None,
+                    animated: false,
                 }],
             }],
             recent: Vec::new(),
@@ -814,6 +874,7 @@ mod tests {
                     size: None,
                     width: None,
                     height: None,
+                    animated: false,
                 }],
             }],
             recent: Vec::new(),
@@ -853,6 +914,7 @@ mod tests {
                 offset: 0,
                 length: 4,
                 url: Some("http://example.org/page".into()),
+                document_id: None,
             }],
         );
         assert_eq!(

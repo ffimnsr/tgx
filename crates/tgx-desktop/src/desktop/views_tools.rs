@@ -77,6 +77,7 @@ pub fn picker_panel<'a>(app: &'a App, palette: ThemePalette) -> Option<Element<'
 
     let emoji_selected = picker.tab == PickerTab::Emoji;
     let sticker_selected = picker.tab == PickerTab::Stickers;
+    let custom_selected = picker.tab == PickerTab::CustomEmoji;
     let header =
         row![
             button(
@@ -97,6 +98,15 @@ pub fn picker_panel<'a>(app: &'a App, palette: ThemePalette) -> Option<Element<'
             .on_press(Message::PickerTab(PickerTab::Stickers))
             .padding(Padding::from([5.0, 10.0]))
             .style(move |_, status| style::list_item_button(&palette, sticker_selected, status)),
+            button(
+                text("Custom Emoji")
+                    .size(12)
+                    .font(style::font_semibold())
+                    .color(if custom_selected { accent } else { secondary })
+            )
+            .on_press(Message::PickerTab(PickerTab::CustomEmoji))
+            .padding(Padding::from([5.0, 10.0]))
+            .style(move |_, status| style::list_item_button(&palette, custom_selected, status)),
             text_input("Search", &picker.query)
                 .on_input(Message::PickerQuery)
                 .padding(Padding::from([4.0, 8.0]))
@@ -235,7 +245,13 @@ fn sticker_tab<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> 
         return content
             .push(
                 row![
-                    text("No installed sticker sets.").size(12).color(secondary),
+                    text(if picker.tab == PickerTab::CustomEmoji {
+                        "No custom emoji sets."
+                    } else {
+                        "No installed sticker sets."
+                    })
+                    .size(12)
+                    .color(secondary),
                     space().width(Fill),
                     button(text("Refresh").size(12).color(accent))
                         .on_press(Message::PickerLoadStickers)
@@ -248,8 +264,24 @@ fn sticker_tab<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> 
             .into();
     }
 
+    let custom_tab = picker.tab == PickerTab::CustomEmoji;
+    let active_sets = tools.active_sets();
+    if active_sets.is_empty() {
+        return content
+            .push(
+                text(if custom_tab {
+                    "No custom emoji sets."
+                } else {
+                    "No sticker sets in this tab."
+                })
+                .size(12)
+                .color(secondary),
+            )
+            .into();
+    }
+
     let mut set_tabs = Row::new().spacing(2.0).width(Fill);
-    for set in &tools.sticker_catalog.sets {
+    for set in &active_sets {
         let selected = picker.selected_set == Some(set.id);
         let tint = if selected { accent } else { secondary };
         let label = style::truncate_line(&set.title, 14);
@@ -274,31 +306,31 @@ fn sticker_tab<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> 
                 )
                 .into();
         }
-        return scrollable(sticker_grid(filtered.into_iter(), palette))
+        return scrollable(sticker_grid(filtered.into_iter(), custom_tab, palette))
             .height(Length::Shrink)
             .width(Fill)
             .into();
     }
 
-    if !tools.sticker_catalog.recent.is_empty() {
+    if !tools.sticker_catalog.recent.is_empty() && !custom_tab {
         content = content.push(
             text("Recent")
                 .size(10)
                 .font(style::font_semibold())
                 .color(secondary),
         );
-        content = content.push(sticker_grid(tools.sticker_catalog.recent.iter(), palette));
+        content = content.push(sticker_grid(
+            tools.sticker_catalog.recent.iter(),
+            false,
+            palette,
+        ));
         content = content.push(style::divider_h(palette));
     }
     let active = tools.active_stickers();
     if active.is_empty() {
-        content = content.push(
-            text("This sticker set has no stickers.")
-                .size(12)
-                .color(secondary),
-        );
+        content = content.push(text("This set has no stickers.").size(12).color(secondary));
     } else {
-        content = content.push(sticker_grid(active.iter(), palette));
+        content = content.push(sticker_grid(active.iter(), custom_tab, palette));
     }
     scrollable(content)
         .height(Length::Shrink)
@@ -308,6 +340,7 @@ fn sticker_tab<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> 
 
 fn sticker_grid<'a>(
     stickers: impl Iterator<Item = &'a Sticker>,
+    insert_emoji: bool,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let mut grid = Column::new().spacing(2.0).width(Fill);
@@ -316,9 +349,15 @@ fn sticker_grid<'a>(
     for sticker in stickers {
         let label = sticker.emoji.clone().unwrap_or_else(|| "★".to_string());
         let sticker_id = sticker.id;
+        let action = if insert_emoji {
+            let glyph = sticker.emoji.clone().unwrap_or_default();
+            Message::InsertEmoji(glyph)
+        } else {
+            Message::SendSticker(sticker_id)
+        };
         current = current.push(
             button(text(label).size(24))
-                .on_press(Message::SendSticker(sticker_id))
+                .on_press(action)
                 .padding(Padding::from([4.0, 6.0]))
                 .style(move |_, status| style::list_item_button(&palette, false, status)),
         );

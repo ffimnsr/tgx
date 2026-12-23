@@ -1,5 +1,6 @@
 pub mod account;
 pub mod bots;
+pub mod community;
 pub mod dialog;
 pub mod folder;
 pub mod ids;
@@ -12,6 +13,11 @@ pub mod tools;
 pub use account::AccountInfo;
 pub use bots::{
     BotCallbackAnswer, BotCommand, InlineBotResult, InlineBotResults, KeyboardButton, ReplyMarkup,
+};
+pub use community::{
+    apply_reaction_choice, AvailableReaction, ChatAdminRights, ChatFullInfo, ChatMember,
+    ChatMemberRole, ChatStatistics, InviteInfo, InviteLink, MessageReaction, ReactionKind,
+    StatEntry, StatMetric,
 };
 pub use dialog::Dialog;
 pub use folder::{dialog_matches_folder, Folder, FolderRule};
@@ -77,6 +83,7 @@ mod tests {
                 offset: 0,
                 length: 5,
                 url: None,
+                document_id: None,
             }],
             media: Some(Media {
                 id: MediaId("m-1".to_string()),
@@ -94,6 +101,7 @@ mod tests {
             forward_from: Some("Channel".to_string()),
             outbound: true,
             service: None,
+            reactions: Vec::new(),
             send_state: SendState::Pending,
             local_id: Some(LocalMessageId("local-1".to_string())),
         };

@@ -19,17 +19,14 @@ use tgx_core::error::CoreError;
 use tgx_core::model::{AccountId, Folder, FolderId, Message, MessageId, Peer, PeerId};
 
 use crate::avatars::{
-    avatar_cache_dir, avatar_file_path, cached_avatar_path, chat_photo_for_ref, peer_photo_id,
-    spawn_avatar_downloads, user_photo_id, AvatarDownloadJob,
+    avatar_cache_dir, avatar_file_path, cached_avatar_path, spawn_avatar_downloads, user_photo_id,
+    AvatarDownloadJob,
 };
 use crate::backend::{
     BackendUpdate, BoxFuture, DialogPage, EmailCodeInfo, HistoryPage, PasswordOutcome,
     QrLoginOutcome, RuntimeBackend, SessionInfo, SignInOutcome, UpdateEnvelope,
 };
-use crate::convert::{
-    account_id_from_user, convert_dialog, convert_message, convert_peer, convert_update,
-    convert_user, dialog_preview,
-};
+use crate::convert::{account_id_from_user, convert_message, convert_update, convert_user};
 
 const REQUEST_TIMEOUT: Option<Duration> = Some(Duration::from_secs(30));
 
@@ -245,7 +242,10 @@ impl GrammersBackend {
 }
 
 mod account_ops;
+mod community;
+mod history;
 mod impl_backend;
+mod media;
 mod news;
 mod thumbnails;
 mod tools;

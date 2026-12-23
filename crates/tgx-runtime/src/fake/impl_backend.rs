@@ -444,6 +444,7 @@ impl RuntimeBackend for FakeBackend {
                 forward_from: None,
                 outbound: true,
                 service: None,
+                reactions: Vec::new(),
                 send_state: if schedule_date.is_some() {
                     tgx_core::model::SendState::Pending
                 } else {
@@ -513,30 +514,13 @@ impl RuntimeBackend for FakeBackend {
         &self,
         peer_id: PeerId,
         media_path: String,
-        _caption: Option<String>,
+        caption: Option<String>,
     ) -> BoxFuture<Result<Message, ApiError>> {
-        let state = Arc::clone(&self.state);
-        Box::pin(async move {
-            let mut guard = state
-                .lock()
-                .map_err(|_| ApiError::Internal("fake lock".into()))?;
-            guard.calls.push(FakeCall::SendMedia {
-                peer_id,
-                path: media_path,
-            });
-            pop(&mut guard.media_results, "SendMedia")
-        })
+        self.send_media_impl(peer_id, media_path, caption)
     }
 
     fn upload_file(&self, peer_id: PeerId, path: String) -> BoxFuture<Result<Message, ApiError>> {
-        let state = Arc::clone(&self.state);
-        Box::pin(async move {
-            let mut guard = state
-                .lock()
-                .map_err(|_| ApiError::Internal("fake lock".into()))?;
-            guard.calls.push(FakeCall::UploadFile { peer_id, path });
-            pop(&mut guard.upload_results, "UploadFile")
-        })
+        self.upload_file_impl(peer_id, path)
     }
 
     fn download_media(
@@ -545,26 +529,7 @@ impl RuntimeBackend for FakeBackend {
         message_id: MessageId,
         target_path: String,
     ) -> BoxFuture<Result<Option<u64>, ApiError>> {
-        let state = Arc::clone(&self.state);
-        Box::pin(async move {
-            let mut guard = state
-                .lock()
-                .map_err(|_| ApiError::Internal("fake lock".into()))?;
-            guard.calls.push(FakeCall::DownloadMedia {
-                peer_id,
-                message_id,
-                path: target_path.clone(),
-            });
-            let result = pop(&mut guard.download_results, "DownloadMedia");
-            drop(guard);
-            if let Ok(size) = &result {
-                if let Some(parent) = Path::new(&target_path).parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let _ = std::fs::write(&target_path, vec![0u8; size.unwrap_or(0) as usize]);
-            }
-            result
-        })
+        self.download_media_impl(peer_id, message_id, target_path)
     }
 
     fn download_media_thumbnail(
@@ -573,31 +538,7 @@ impl RuntimeBackend for FakeBackend {
         message_id: MessageId,
         target_path: String,
     ) -> BoxFuture<Result<Option<u64>, ApiError>> {
-        let state = Arc::clone(&self.state);
-        Box::pin(async move {
-            let mut guard = state
-                .lock()
-                .map_err(|_| ApiError::Internal("fake lock".into()))?;
-            guard.calls.push(FakeCall::DownloadThumbnail {
-                peer_id,
-                message_id,
-                path: target_path.clone(),
-            });
-            let result = pop(&mut guard.thumbnail_results, "DownloadThumbnail");
-            drop(guard);
-            if let Ok(Some(size)) = &result {
-                if let Some(parent) = Path::new(&target_path).parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let bytes = if *size == 0 {
-                    Vec::new()
-                } else {
-                    vec![0u8; *size as usize]
-                };
-                let _ = std::fs::write(&target_path, bytes);
-            }
-            result
-        })
+        self.download_media_thumbnail_impl(peer_id, message_id, target_path)
     }
 
     fn send_album(
@@ -605,17 +546,7 @@ impl RuntimeBackend for FakeBackend {
         peer_id: PeerId,
         media_paths: Vec<String>,
     ) -> BoxFuture<Result<Vec<Message>, ApiError>> {
-        let state = Arc::clone(&self.state);
-        Box::pin(async move {
-            let mut guard = state
-                .lock()
-                .map_err(|_| ApiError::Internal("fake lock".into()))?;
-            guard.calls.push(FakeCall::SendAlbum {
-                peer_id,
-                paths: media_paths,
-            });
-            pop(&mut guard.album_results, "SendAlbum")
-        })
+        self.send_album_impl(peer_id, media_paths)
     }
 
     fn edit_message(
@@ -624,18 +555,7 @@ impl RuntimeBackend for FakeBackend {
         message_id: MessageId,
         text: String,
     ) -> BoxFuture<Result<Message, ApiError>> {
-        let state = Arc::clone(&self.state);
-        Box::pin(async move {
-            let mut guard = state
-                .lock()
-                .map_err(|_| ApiError::Internal("fake lock".into()))?;
-            guard.calls.push(FakeCall::EditMessage {
-                peer_id,
-                message_id,
-                text,
-            });
-            pop(&mut guard.edit_results, "EditMessage")
-        })
+        self.edit_message_impl(peer_id, message_id, text)
     }
 
     fn delete_messages(
@@ -643,17 +563,7 @@ impl RuntimeBackend for FakeBackend {
         peer_id: PeerId,
         message_ids: Vec<MessageId>,
     ) -> BoxFuture<Result<(), ApiError>> {
-        let state = Arc::clone(&self.state);
-        Box::pin(async move {
-            let mut guard = state
-                .lock()
-                .map_err(|_| ApiError::Internal("fake lock".into()))?;
-            guard.calls.push(FakeCall::DeleteMessages {
-                peer_id,
-                message_ids,
-            });
-            pop(&mut guard.delete_results, "DeleteMessages")
-        })
+        self.delete_messages_impl(peer_id, message_ids)
     }
 
     fn forward_messages(
@@ -662,18 +572,7 @@ impl RuntimeBackend for FakeBackend {
         to_peer: PeerId,
         message_ids: Vec<MessageId>,
     ) -> BoxFuture<Result<Vec<Message>, ApiError>> {
-        let state = Arc::clone(&self.state);
-        Box::pin(async move {
-            let mut guard = state
-                .lock()
-                .map_err(|_| ApiError::Internal("fake lock".into()))?;
-            guard.calls.push(FakeCall::ForwardMessages {
-                from_peer,
-                to_peer,
-                message_ids,
-            });
-            pop(&mut guard.forward_results, "ForwardMessages")
-        })
+        self.forward_messages_impl(from_peer, to_peer, message_ids)
     }
 
     fn send_typing(&self, peer_id: PeerId) -> BoxFuture<Result<(), ApiError>> {
@@ -853,17 +752,7 @@ impl RuntimeBackend for FakeBackend {
     }
 
     fn load_bot_commands(&self, peer_id: PeerId) -> BoxFuture<Result<Vec<BotCommand>, ApiError>> {
-        let state = Arc::clone(&self.state);
-        Box::pin(async move {
-            let mut guard = state
-                .lock()
-                .map_err(|_| ApiError::Internal("fake lock".into()))?;
-            guard.calls.push(FakeCall::LoadBotCommands { peer_id });
-            if guard.bot_commands_results.is_empty() {
-                return Ok(Vec::new());
-            }
-            pop(&mut guard.bot_commands_results, "LoadBotCommands")
-        })
+        self.load_bot_commands_impl(peer_id)
     }
 
     fn query_inline_bot(
@@ -871,30 +760,9 @@ impl RuntimeBackend for FakeBackend {
         peer_id: PeerId,
         bot_username: String,
         query: String,
-        _offset: String,
+        offset: String,
     ) -> BoxFuture<Result<InlineBotResults, ApiError>> {
-        let state = Arc::clone(&self.state);
-        Box::pin(async move {
-            let mut guard = state
-                .lock()
-                .map_err(|_| ApiError::Internal("fake lock".into()))?;
-            guard.calls.push(FakeCall::QueryInlineBot {
-                peer_id,
-                bot_username: bot_username.clone(),
-                query: query.clone(),
-            });
-            if guard.inline_bot_results.is_empty() {
-                return Ok(InlineBotResults {
-                    query_id: 1,
-                    bot_username,
-                    query,
-                    results: Vec::new(),
-                    next_offset: None,
-                    switch_pm_text: None,
-                });
-            }
-            pop(&mut guard.inline_bot_results, "QueryInlineBot")
-        })
+        self.query_inline_bot_impl(peer_id, bot_username, query, offset)
     }
 
     fn send_inline_bot_result(
@@ -902,20 +770,9 @@ impl RuntimeBackend for FakeBackend {
         peer_id: PeerId,
         query_id: i64,
         result_id: String,
-        _reply_to: Option<MessageId>,
+        reply_to: Option<MessageId>,
     ) -> BoxFuture<Result<(), ApiError>> {
-        let state = Arc::clone(&self.state);
-        Box::pin(async move {
-            let mut guard = state
-                .lock()
-                .map_err(|_| ApiError::Internal("fake lock".into()))?;
-            guard.calls.push(FakeCall::SendInlineBotResult {
-                peer_id,
-                query_id,
-                result_id,
-            });
-            pop_or_ok(&mut guard.inline_send_results)
-        })
+        self.send_inline_bot_result_impl(peer_id, query_id, result_id, reply_to)
     }
 
     fn press_bot_callback(
@@ -924,25 +781,7 @@ impl RuntimeBackend for FakeBackend {
         message_id: MessageId,
         data: Vec<u8>,
     ) -> BoxFuture<Result<BotCallbackAnswer, ApiError>> {
-        let state = Arc::clone(&self.state);
-        Box::pin(async move {
-            let mut guard = state
-                .lock()
-                .map_err(|_| ApiError::Internal("fake lock".into()))?;
-            guard.calls.push(FakeCall::PressBotCallback {
-                peer_id,
-                message_id,
-                data,
-            });
-            if guard.bot_callback_results.is_empty() {
-                return Ok(BotCallbackAnswer {
-                    message: None,
-                    alert: false,
-                    url: None,
-                });
-            }
-            pop(&mut guard.bot_callback_results, "PressBotCallback")
-        })
+        self.press_bot_callback_impl(peer_id, message_id, data)
     }
 
     fn stream_media_chunk(
@@ -973,5 +812,130 @@ impl RuntimeBackend for FakeBackend {
             }
             pop(&mut guard.stream_chunk_results, "StreamMediaChunk")
         })
+    }
+    fn send_reaction(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        reaction: Option<ReactionKind>,
+        big: bool,
+    ) -> BoxFuture<Result<(), ApiError>> {
+        self.send_reaction_impl(peer_id, message_id, reaction, big)
+    }
+
+    fn load_available_reactions(&self) -> BoxFuture<Result<Vec<AvailableReaction>, ApiError>> {
+        self.load_available_reactions_impl()
+    }
+
+    fn load_contacts(&self) -> BoxFuture<Result<Vec<Peer>, ApiError>> {
+        self.load_contacts_impl()
+    }
+
+    fn search_contacts(&self, query: String) -> BoxFuture<Result<Vec<Peer>, ApiError>> {
+        self.search_contacts_impl(query)
+    }
+
+    fn add_contact(
+        &self,
+        peer_id: Option<PeerId>,
+        username: Option<String>,
+        phone: Option<String>,
+        first_name: String,
+        last_name: String,
+    ) -> BoxFuture<Result<Vec<Peer>, ApiError>> {
+        self.add_contact_impl(peer_id, username, phone, first_name, last_name)
+    }
+
+    fn delete_contact(&self, peer_id: PeerId) -> BoxFuture<Result<Vec<Peer>, ApiError>> {
+        self.delete_contact_impl(peer_id)
+    }
+
+    fn load_blocked_peers(&self) -> BoxFuture<Result<Vec<Peer>, ApiError>> {
+        self.load_blocked_peers_impl()
+    }
+
+    fn block_peer(&self, peer_id: PeerId) -> BoxFuture<Result<Vec<Peer>, ApiError>> {
+        self.block_peer_impl(peer_id)
+    }
+
+    fn unblock_peer(&self, peer_id: PeerId) -> BoxFuture<Result<Vec<Peer>, ApiError>> {
+        self.unblock_peer_impl(peer_id)
+    }
+
+    fn create_group(
+        &self,
+        title: String,
+        member_ids: Vec<PeerId>,
+    ) -> BoxFuture<Result<Peer, ApiError>> {
+        self.create_group_impl(title, member_ids)
+    }
+
+    fn export_invite_link(
+        &self,
+        peer_id: PeerId,
+        request_needed: bool,
+    ) -> BoxFuture<Result<InviteLink, ApiError>> {
+        self.export_invite_link_impl(peer_id, request_needed)
+    }
+
+    fn check_invite_link(&self, link: String) -> BoxFuture<Result<InviteInfo, ApiError>> {
+        self.check_invite_link_impl(link)
+    }
+
+    fn import_invite_link(&self, link: String) -> BoxFuture<Result<InviteInfo, ApiError>> {
+        self.import_invite_link_impl(link)
+    }
+
+    fn load_chat_admin(&self, peer_id: PeerId) -> BoxFuture<Result<ChatFullInfo, ApiError>> {
+        self.load_chat_admin_impl(peer_id)
+    }
+
+    fn edit_admin(
+        &self,
+        peer_id: PeerId,
+        member_id: PeerId,
+        rights: ChatAdminRights,
+    ) -> BoxFuture<Result<ChatFullInfo, ApiError>> {
+        self.edit_admin_impl(peer_id, member_id, rights)
+    }
+
+    fn ban_member(
+        &self,
+        peer_id: PeerId,
+        member_id: PeerId,
+    ) -> BoxFuture<Result<ChatFullInfo, ApiError>> {
+        self.ban_member_impl(peer_id, member_id)
+    }
+
+    fn unban_member(
+        &self,
+        peer_id: PeerId,
+        member_id: PeerId,
+    ) -> BoxFuture<Result<ChatFullInfo, ApiError>> {
+        self.unban_member_impl(peer_id, member_id)
+    }
+
+    fn invite_members(
+        &self,
+        peer_id: PeerId,
+        member_ids: Vec<PeerId>,
+    ) -> BoxFuture<Result<ChatFullInfo, ApiError>> {
+        self.invite_members_impl(peer_id, member_ids)
+    }
+
+    fn leave_chat(&self, peer_id: PeerId) -> BoxFuture<Result<(), ApiError>> {
+        self.leave_chat_impl(peer_id)
+    }
+
+    fn edit_chat_title(
+        &self,
+        peer_id: PeerId,
+        title: String,
+    ) -> BoxFuture<Result<ChatFullInfo, ApiError>> {
+        self.edit_chat_title_impl(peer_id, title)
+    }
+
+    fn load_chat_statistics(&self, peer_id: PeerId) -> BoxFuture<Result<ChatStatistics, ApiError>> {
+        self.load_chat_statistics_impl(peer_id)
     }
 }
