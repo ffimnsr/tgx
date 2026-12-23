@@ -87,6 +87,16 @@ fn ui_overlays_and_escape_stack_unwinds_in_tdesktop_order() {
 }
 
 #[test]
+fn splash_screen_uses_rose_red_background() {
+    let splash = style::splash_screen();
+    assert_eq!(
+        splash.background,
+        Some(Background::Color(style::color(style::SPLASH_BACKGROUND)))
+    );
+    assert_eq!(style::SPLASH_BACKGROUND, 0xE11D48);
+}
+
+#[test]
 fn truncate_line_clamps_multiline_previews() {
     assert_eq!(style::truncate_line("hello\nsecond line", 10), "hello");
     assert_eq!(style::truncate_line("abcdefghij", 6), "abcde…");

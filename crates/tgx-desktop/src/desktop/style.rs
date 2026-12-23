@@ -19,6 +19,7 @@ pub const HEADER_HEIGHT: f32 = 52.0;
 pub const DRAWER_WIDTH: f32 = 280.0;
 pub const SETTINGS_MODAL_WIDTH: f32 = 420.0;
 pub const MAX_BUBBLE_WIDTH: f32 = 460.0;
+pub const SPLASH_BACKGROUND: u32 = 0xE11D48;
 
 pub fn color(hex: u32) -> Color {
     Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -85,6 +86,12 @@ pub fn root(palette: &ThemePalette) -> container::Style {
     container::Style::default()
         .background(color(palette.colors.background))
         .color(color(palette.colors.text_primary))
+}
+
+pub fn splash_screen() -> container::Style {
+    container::Style::default()
+        .background(color(SPLASH_BACKGROUND))
+        .color(Color::WHITE)
 }
 
 pub fn surface(palette: &ThemePalette) -> container::Style {

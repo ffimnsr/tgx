@@ -1,7 +1,7 @@
 //! Root view dispatch and shared text helpers.
 
 use iced::widget::{column, container, text};
-use iced::{Alignment, Color, Element, Fill, Length};
+use iced::{Alignment, Color, Element, Fill};
 
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::{App, Screen};
@@ -34,37 +34,32 @@ pub fn view(state: &Desktop) -> Element<'_, Message> {
 }
 
 fn loading_view() -> Element<'static, Message> {
-    let palette =
-        tgx_desktop::theme::ThemePalette::for_theme(tgx_desktop::theme::ResolvedTheme::Light);
-    let badge = container(icon(Icon::PaperPlane, 36.0, Color::WHITE))
-        .center_x(Length::Fixed(76.0))
-        .center_y(Length::Fixed(76.0))
-        .style(move |_| style::avatar_circle(palette.colors.accent, 76.0));
     container(
-        column![badge, text("tgx").size(22).font(style::font_bold())]
-            .spacing(12.0)
-            .align_x(Alignment::Center),
+        column![
+            icon(Icon::Flame, 84.0, Color::WHITE),
+            text("tgx")
+                .size(24)
+                .font(style::font_bold())
+                .color(Color::WHITE),
+        ]
+        .spacing(12.0)
+        .align_x(Alignment::Center),
     )
     .width(Fill)
     .height(Fill)
     .center_x(Fill)
     .center_y(Fill)
-    .style(move |_| style::surface(&palette))
+    .style(|_| style::splash_screen())
     .into()
 }
 
 fn loading_card(app: &App) -> Element<'_, Message> {
-    let palette = app.theme.palette();
-    let badge = container(icon(Icon::PaperPlane, 36.0, Color::WHITE))
-        .center_x(Length::Fixed(76.0))
-        .center_y(Length::Fixed(76.0))
-        .style(move |_| style::avatar_circle(palette.colors.accent, 76.0));
     container(
         column![
-            badge,
+            icon(Icon::Flame, 84.0, Color::WHITE),
             text(app.label(MessageKey::BootLoading))
                 .size(14)
-                .color(style::color(palette.colors.text_secondary)),
+                .color(Color::from_rgba(1.0, 1.0, 1.0, 0.88)),
         ]
         .spacing(14.0)
         .align_x(Alignment::Center),
@@ -73,7 +68,7 @@ fn loading_card(app: &App) -> Element<'_, Message> {
     .height(Fill)
     .center_x(Fill)
     .center_y(Fill)
-    .style(move |_| style::surface(&palette))
+    .style(|_| style::splash_screen())
     .into()
 }
 
