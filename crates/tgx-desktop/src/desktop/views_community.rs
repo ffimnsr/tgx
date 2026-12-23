@@ -15,7 +15,7 @@ use tgx_desktop::App;
 use super::style;
 use super::Message;
 
-pub fn reaction_bar<'a>(
+pub fn reaction_chips<'a>(
     message_id: MessageId,
     reactions: &'a [MessageReaction],
     app: &'a App,
@@ -26,7 +26,6 @@ pub fn reaction_bar<'a>(
     }
     let community = &app.main.community;
     let open = community.is_reaction_picker_open(message_id);
-    let primary = style::color(palette.colors.text_primary);
     let secondary = style::color(palette.colors.text_secondary);
     let accent = style::color(palette.colors.accent);
 
@@ -52,29 +51,39 @@ pub fn reaction_bar<'a>(
             .padding(Padding::from([2.0, 7.0]))
             .style(move |_, status| style::bubble_chip_button(&palette, open, status)),
     );
+    chips.into()
+}
 
-    let mut col = Column::new().spacing(4.0).push(chips);
-    if open {
-        let mut choices = Row::new().spacing(2.0).align_y(Alignment::Center);
-        for reaction in community.reaction_choices().into_iter().take(12) {
-            let label = reaction.label();
-            choices = choices.push(
-                button(text(label).size(15).color(primary))
-                    .on_press(Message::PickReaction(message_id, reaction))
-                    .padding(Padding::from([2.0, 6.0]))
-                    .style(move |_, status| style::bubble_chip_button(&palette, false, status)),
-            );
-        }
-        col = col.push(choices);
-        if community.reactions_error {
-            col = col.push(
-                text("Could not load available reactions; showing defaults")
-                    .size(10)
-                    .color(secondary),
-            );
-        }
+pub fn reaction_picker<'a>(
+    message_id: MessageId,
+    app: &'a App,
+    palette: ThemePalette,
+) -> Option<Element<'a, Message>> {
+    if message_id.0 <= 0 || !app.main.community.is_reaction_picker_open(message_id) {
+        return None;
     }
-    col.into()
+    let community = &app.main.community;
+    let primary = style::color(palette.colors.text_primary);
+    let secondary = style::color(palette.colors.text_secondary);
+    let mut choices = Row::new().spacing(2.0).align_y(Alignment::Center);
+    for reaction in community.reaction_choices().into_iter().take(12) {
+        let label = reaction.label();
+        choices = choices.push(
+            button(text(label).size(15).color(primary))
+                .on_press(Message::PickReaction(message_id, reaction))
+                .padding(Padding::from([2.0, 6.0]))
+                .style(move |_, status| style::bubble_chip_button(&palette, false, status)),
+        );
+    }
+    let mut col = Column::new().spacing(4.0).push(choices);
+    if community.reactions_error {
+        col = col.push(
+            text("Could not load available reactions; showing defaults")
+                .size(10)
+                .color(secondary),
+        );
+    }
+    Some(col.into())
 }
 
 pub fn contacts_section<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> {

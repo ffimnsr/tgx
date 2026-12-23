@@ -6,6 +6,7 @@ use iced::widget::{button, column, container, image, mouse_area, row, space, sta
 use iced::{Alignment, Border, Color, ContentFit, Element, Fill, Length, Padding};
 
 use tgx_core::model::{MediaKind, MessageId};
+use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::media::format_size;
 use tgx_desktop::media::player::{format_media_time, PlaybackSnapshot, PlaybackStatus};
 use tgx_desktop::message_list::{MediaPhase, MediaViewState, MessageBubble};
@@ -237,6 +238,20 @@ fn is_video_kind(kind: MediaKind) -> bool {
     )
 }
 
+fn media_kind_label(kind: MediaKind) -> &'static str {
+    match kind {
+        MediaKind::Photo => "Photo",
+        MediaKind::Video => "Video",
+        MediaKind::Audio => "Audio",
+        MediaKind::Document => "Document",
+        MediaKind::Sticker => "Sticker",
+        MediaKind::Animation => "Animation",
+        MediaKind::Voice => "Voice message",
+        MediaKind::VideoNote => "Video note",
+        MediaKind::Unknown => "Media",
+    }
+}
+
 fn with_video_overlay<'a>(visual: Element<'a, Message>, height: f32) -> Element<'a, Message> {
     let play = container(
         text("▶")
@@ -312,13 +327,14 @@ pub fn bubble_media_card<'a>(
         .style(|_, _| button::Style::default());
 
         let title = media.file_name.clone().unwrap_or_else(|| {
-            if media.kind == MediaKind::Voice {
-                "Voice message".to_string()
+            let kind = if media.kind == MediaKind::Voice {
+                "Voice message"
             } else if is_video {
-                "Video".to_string()
+                "Video"
             } else {
-                "Audio".to_string()
-            }
+                "Audio"
+            };
+            format!("{kind} #{}", message_id.0)
         });
 
         let sub = if active {
@@ -434,13 +450,21 @@ pub fn bubble_media_card<'a>(
     let title = media
         .file_name
         .clone()
-        .unwrap_or_else(|| app.label(media.status_key()));
+        .unwrap_or_else(|| format!("{} #{}", media_kind_label(media.kind), message_id.0));
 
     let mut sub = format_size(media.size);
     if let Some(progress) = media.progress() {
         sub.push_str(&format!(" · {:.0}%", progress * 100.0));
     } else {
-        sub.push_str(&format!(" · {}", app.label(media.status_key())));
+        let phase_label = match &media.phase {
+            MediaPhase::Downloading { .. } => Some(MessageKey::MainMediaDownloading),
+            MediaPhase::Downloaded { .. } => Some(MessageKey::MainMediaDownloaded),
+            MediaPhase::Failed { .. } => Some(MessageKey::MainMediaFailed),
+            MediaPhase::Placeholder | MediaPhase::ThumbnailReady { .. } => None,
+        };
+        if let Some(key) = phase_label {
+            sub.push_str(&format!(" · {}", app.label(key)));
+        }
     }
 
     let mut card = column![].spacing(6.0).width(Fill);
