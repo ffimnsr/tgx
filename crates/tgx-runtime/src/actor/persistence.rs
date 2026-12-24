@@ -1,4 +1,4 @@
-use super::support::dialog_record;
+use super::support::{dialog_record, message_from_record};
 use super::*;
 
 const PERSIST_QUEUE_CAPACITY: usize = 4096;
@@ -6,10 +6,6 @@ const PERSIST_BATCH_LIMIT: usize = 512;
 
 enum PersistJob {
     Message(NewMessage),
-    DeleteMessage {
-        peer_id: PeerId,
-        message_id: MessageId,
-    },
     Peer(PeerRecord),
     Dialog(DialogRecord),
 }
@@ -44,12 +40,6 @@ impl PersistQueue {
                 for job in jobs {
                     match job {
                         PersistJob::Message(message) => batch.messages.push(message),
-                        PersistJob::DeleteMessage {
-                            peer_id,
-                            message_id,
-                        } => batch
-                            .deleted_messages
-                            .push((peer_id.0, message_id.0 as i64)),
                         PersistJob::Peer(peer) => batch.peers.push(peer),
                         PersistJob::Dialog(dialog) => batch.dialogs.push(dialog),
                     }
@@ -78,13 +68,6 @@ impl PersistQueue {
         if let Some(record) = message_record(message) {
             self.send(PersistJob::Message(record));
         }
-    }
-
-    pub(super) fn enqueue_delete(&self, peer_id: PeerId, message_id: MessageId) {
-        self.send(PersistJob::DeleteMessage {
-            peer_id,
-            message_id,
-        });
     }
 
     pub(super) fn enqueue_peer(&self, peer: &Peer) {
@@ -155,6 +138,100 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             .get(&dialog.peer_id)
             .map(String::as_str);
         self.persist.enqueue_dialog(dialog, preview);
+    }
+
+    /// Resolve the next newest known message after deleting `deleted_id`.
+    async fn previous_message_after_delete(
+        &self,
+        peer: PeerId,
+        deleted_id: MessageId,
+    ) -> Option<Message> {
+        if let Some(message) = self
+            .state
+            .messages
+            .values()
+            .filter(|message| message.peer_id == peer && message.id < deleted_id)
+            .max_by_key(|message| message.id)
+            .cloned()
+        {
+            return Some(message);
+        }
+        let store = self.store.as_ref()?;
+        let records = store
+            .page_messages(
+                peer.0,
+                Some(deleted_id.0 as i64),
+                tgx_store::messages::PageDirection::Older,
+                1,
+            )
+            .await
+            .ok()?;
+        records.into_iter().next().map(message_from_record)
+    }
+
+    /// After deleting a dialog's top message, fall back to the previous
+    /// non-deleted message and persist the refreshed preview. Returns the
+    /// fallback dialog/preview pair for event emission.
+    pub(super) async fn update_dialog_after_message_deleted(
+        &mut self,
+        peer: PeerId,
+        message_id: MessageId,
+    ) -> Option<(Dialog, Option<String>)> {
+        if self
+            .state
+            .dialogs
+            .get(&peer)
+            .and_then(|dialog| dialog.last_message_id)
+            != Some(message_id)
+        {
+            return None;
+        }
+        let fallback = self.previous_message_after_delete(peer, message_id).await;
+        if let Some(message) = fallback {
+            let preview = message.preview_line();
+            let dialog = self.state.dialogs.get_mut(&peer)?;
+            dialog.last_message_id = Some(message.id);
+            dialog.last_message_date = Some(message.date);
+            dialog.sort_key = message.date;
+            let dialog = dialog.clone();
+            self.state.set_dialog_preview(peer, preview.clone());
+            self.persist_dialog(&dialog);
+            return Some((dialog, preview));
+        }
+        let dialog = self.state.dialogs.get_mut(&peer)?;
+        dialog.last_message_id = None;
+        let dialog = dialog.clone();
+        self.state.set_dialog_preview(peer, None);
+        self.persist_dialog(&dialog);
+        None
+    }
+
+    /// Emit a message deletion and refresh chat-list preview/dialog state when
+    /// the deleted message was the dialog's latest message.
+    pub(super) async fn emit_deleted_message(&mut self, peer: PeerId, message_id: MessageId) {
+        let fallback = self
+            .update_dialog_after_message_deleted(peer, message_id)
+            .await;
+        self.emit(Event::MessageDeleted {
+            peer_id: peer,
+            message_id,
+        })
+        .await;
+        if let Some((dialog, preview)) = fallback {
+            if let Some(preview) = preview {
+                self.emit(Event::DialogPreviewUpdated {
+                    peer_id: peer,
+                    preview,
+                })
+                .await;
+            }
+            self.emit(Event::DialogsLoaded {
+                request_id: RequestId(0),
+                dialogs: vec![dialog],
+                peers: Vec::new(),
+            })
+            .await;
+        }
     }
 
     fn dialog_from_message(&self, message: &Message) -> Option<(Dialog, Peer)> {
@@ -319,24 +396,10 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     if !self.state.delete_message(peer, message_id) {
                         continue;
                     }
-                    self.persist.enqueue_delete(peer, message_id);
-                    let dialog_update = self.state.dialogs.get_mut(&peer).and_then(|dialog| {
-                        if dialog.last_message_id == Some(message_id) {
-                            dialog.last_message_id = None;
-                            Some(dialog.clone())
-                        } else {
-                            None
-                        }
-                    });
-                    if let Some(dialog) = dialog_update {
-                        self.state.set_dialog_preview(peer, None);
-                        self.persist_dialog(&dialog);
+                    if let Some(store) = &self.store {
+                        let _ = store.delete_message(peer.0, message_id.0 as i64).await;
                     }
-                    self.emit(Event::MessageDeleted {
-                        peer_id: peer,
-                        message_id,
-                    })
-                    .await;
+                    self.emit_deleted_message(peer, message_id).await;
                 }
             }
             BackendUpdate::ReadInbox {

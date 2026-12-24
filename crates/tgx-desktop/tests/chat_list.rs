@@ -205,6 +205,57 @@ async fn seed_cached_store(store: &StoreHandle) {
 }
 
 #[tokio::test]
+async fn offline_cached_chat_list_derives_missing_preview_from_cached_message() {
+    let dir = TempDir::new().unwrap();
+    let config_path = dir.path().join("config.toml");
+    write_config_file(&config_path);
+    let store = store_with_account(&dir, account(1, true)).await;
+    seed_cached_store(&store).await;
+    store
+        .upsert_dialog(DialogRecord {
+            peer_id: 10,
+            folder_id: 0,
+            pinned: true,
+            order_key: 100,
+            unread_count: 2,
+            unread_mention_count: 0,
+            unread_reactions_count: 0,
+            last_message_id: Some(5),
+            last_message_preview: None,
+        })
+        .await
+        .unwrap();
+    store
+        .upsert_message(NewMessage {
+            peer_id: 10,
+            message_id: 5,
+            sender_id: Some(10),
+            date: 100,
+            edited_at: None,
+            text: "recovered preview\nsecond line".into(),
+            service: None,
+            grouped_id: None,
+            entities_json: "[]".into(),
+            media_json: None,
+            reply_to_message_id: None,
+            forward_json: None,
+            dedupe_key: None,
+            outbound: false,
+        })
+        .await
+        .unwrap();
+
+    let mut app = App::boot(config_path, vec![account(1, true)], true);
+    app.attach_store(store.clone());
+    app.load_cached_chat_list().await.unwrap();
+    assert_eq!(
+        app.main.chat_list.row(PeerId(10)).unwrap().last_message,
+        "recovered preview"
+    );
+    store.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn offline_cached_chat_list_shows_rows_banner_refresh_and_folder_persistence() {
     let dir = TempDir::new().unwrap();
     let config_path = dir.path().join("config.toml");

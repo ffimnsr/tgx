@@ -411,6 +411,73 @@ async fn live_media_preview_persists_across_dialog_updates() {
 }
 
 #[tokio::test]
+async fn deleting_ephemeral_latest_message_restores_previous_preview() {
+    let fake = FakeBackend::new("1");
+    let handle = spawn_runtime(fake.clone(), None, config("1"));
+    handle.barrier().await.unwrap();
+
+    fake.send_update(UpdateEnvelope {
+        cursor: None,
+        payload: BackendUpdate::PeerUpdated(peer(10, "A")),
+    })
+    .await
+    .unwrap();
+    fake.send_update(UpdateEnvelope {
+        cursor: None,
+        payload: BackendUpdate::MessageUpsert(message(10, 1, "old")),
+    })
+    .await
+    .unwrap();
+    recv_matching(&handle, |event| {
+        matches!(event, Event::MessageUpserted { .. })
+    })
+    .await;
+    fake.send_update(UpdateEnvelope {
+        cursor: None,
+        payload: BackendUpdate::MessageUpsert(message(10, 2, "ephemeral")),
+    })
+    .await
+    .unwrap();
+    recv_matching(&handle, |event| {
+        matches!(event, Event::MessageUpserted { .. })
+    })
+    .await;
+
+    fake.send_update(UpdateEnvelope {
+        cursor: None,
+        payload: BackendUpdate::MessageDeleted {
+            peer_id: PeerId(10),
+            message_id: MessageId(2),
+        },
+    })
+    .await
+    .unwrap();
+    let deleted = handle.recv_event().await.unwrap();
+    assert!(matches!(
+        deleted,
+        Event::MessageDeleted {
+            peer_id: PeerId(10),
+            message_id: MessageId(2),
+        }
+    ));
+    let preview = handle.recv_event().await.unwrap();
+    assert!(matches!(
+        preview,
+        Event::DialogPreviewUpdated { peer_id: PeerId(10), preview } if preview == "old"
+    ));
+    let loaded = handle.recv_event().await.unwrap();
+    match loaded {
+        Event::DialogsLoaded { dialogs, .. } => {
+            assert_eq!(dialogs.len(), 1);
+            assert_eq!(dialogs[0].last_message_id, Some(MessageId(1)));
+            assert_eq!(dialogs[0].last_message_date, Some(1));
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+    handle.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn dialog_loading_pagination_and_folder_filtering() {
     let dir = tempfile::tempdir().unwrap();
     let store = temp_store(dir.path(), "runtime");

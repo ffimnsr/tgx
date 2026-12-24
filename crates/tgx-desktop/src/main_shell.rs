@@ -1,6 +1,7 @@
 //! Main-shell wiring for [`App`]: cached chat list hydration, chat selection,
 //! folder persistence, shortcuts, menu routing, window state, and recovery.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -71,11 +72,41 @@ impl App {
             .flatten()
             .map(FolderId);
 
+        let missing_preview_peers: Vec<i64> = dialogs
+            .iter()
+            .filter(|record| {
+                record
+                    .last_message_preview
+                    .as_deref()
+                    .is_none_or(|preview| preview.trim().is_empty())
+            })
+            .map(|record| record.peer_id)
+            .collect();
+        let fallback_previews: HashMap<i64, String> = if missing_preview_peers.is_empty() {
+            HashMap::new()
+        } else {
+            store
+                .page_messages_batch(missing_preview_peers, 1)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(peer_id, records)| {
+                    let message = message_from_record(records.into_iter().next()?, None);
+                    message.preview_line().map(|preview| (peer_id, preview))
+                })
+                .collect()
+        };
         let mut previews = Vec::new();
         let mut converted_dialogs = Vec::with_capacity(dialogs.len());
         for record in dialogs {
-            if let Some(preview) = &record.last_message_preview {
-                previews.push((PeerId(record.peer_id), preview.clone()));
+            if let Some(preview) = record
+                .last_message_preview
+                .as_ref()
+                .filter(|preview| !preview.trim().is_empty())
+                .cloned()
+                .or_else(|| fallback_previews.get(&record.peer_id).cloned())
+            {
+                previews.push((PeerId(record.peer_id), preview));
             }
             converted_dialogs.push(dialog_from_record(record));
         }

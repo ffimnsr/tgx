@@ -161,6 +161,34 @@ fn media_and_service_messages_keep_chat_preview_text() {
 }
 
 #[test]
+fn deleting_last_message_restores_fallback_preview() {
+    let mut list = ChatListState::new();
+    let mut latest = dialog(10, 0, 2);
+    latest.last_message_id = Some(MessageId(2));
+    list.apply_dialogs_with_previews(
+        vec![latest],
+        vec![peer(10, "A")],
+        vec![(PeerId(10), "ephemeral".to_string())],
+    );
+    assert!(list.apply_event(&Event::MessageDeleted {
+        peer_id: PeerId(10),
+        message_id: MessageId(2),
+    }));
+    assert_eq!(list.row(PeerId(10)).unwrap().last_message, "");
+
+    assert!(list.apply_event(&Event::DialogPreviewUpdated {
+        peer_id: PeerId(10),
+        preview: "old".to_string(),
+    }));
+    let mut older = dialog(10, 0, 1);
+    older.last_message_id = Some(MessageId(1));
+    list.apply_dialogs(vec![older], vec![peer(10, "A")]);
+    let row = list.row(PeerId(10)).unwrap();
+    assert_eq!(row.last_message, "old");
+    assert_eq!(row.last_message_time, Some(format_time(1)));
+}
+
+#[test]
 fn folders_filter_rows_and_report_counts() {
     let mut list = ChatListState::new();
     list.apply_dialogs(

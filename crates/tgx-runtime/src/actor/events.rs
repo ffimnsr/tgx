@@ -550,11 +550,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     if let Some(store) = &self.store {
                         let _ = store.delete_message(peer_id.0, message_id.0 as i64).await;
                     }
-                    self.emit(Event::MessageDeleted {
-                        peer_id,
-                        message_id,
-                    })
-                    .await;
+                    self.emit_deleted_message(peer_id, message_id).await;
                 }
             }
             (RequestKind::SendTyping, ActorReply::Typing { peer_id }) => {
