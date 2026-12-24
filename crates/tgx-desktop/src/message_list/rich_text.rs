@@ -68,6 +68,45 @@ impl RichText {
         self.hit_test(utf16_offset).map(|link| &link.target)
     }
 
+    /// Shared-link rows as `(display_text, url)` pairs, including plain-text
+    /// URLs that may not have entity metadata.
+    pub fn url_links(&self) -> Vec<(String, String)> {
+        let mut links: Vec<(String, String)> = Vec::new();
+        let mut push = |text: &str, url: &str| {
+            let url = url.trim();
+            if url.is_empty() {
+                return;
+            }
+            if links.iter().any(|(_, existing)| existing == url) {
+                return;
+            }
+            let text = text.trim();
+            let display = if text.is_empty() { url } else { text };
+            links.push((display.to_string(), url.to_string()));
+        };
+        for link in &self.links {
+            if let LinkTarget::Url(url) = &link.target {
+                push(&link.text, url);
+            }
+        }
+        for token in self.plain_text().split_whitespace() {
+            let trimmed = token.trim_matches(|ch: char| {
+                matches!(
+                    ch,
+                    '(' | ')' | '[' | ']' | '<' | '>' | '"' | '\'' | ',' | ';' | '!'
+                )
+            });
+            let trimmed = trimmed.trim_end_matches('.');
+            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                push(trimmed, trimmed);
+            } else if trimmed.starts_with("t.me/") || trimmed.starts_with("www.") {
+                let url = format!("https://{trimmed}");
+                push(trimmed, &url);
+            }
+        }
+        links
+    }
+
     pub fn is_empty(&self) -> bool {
         self.spans.is_empty()
     }
@@ -341,6 +380,46 @@ mod tests {
         assert_eq!(rich.link_at(31), None);
         assert_eq!(rich.links.len(), 1);
         assert_eq!(rich.links[0].text, "[docs](https://example.com)");
+    }
+
+    #[test]
+    fn shared_url_links_use_entity_target_and_plain_fallback() {
+        let text = "click here or visit https://example.com/docs.";
+        let entities = vec![entity(
+            "text_url",
+            0,
+            10,
+            Some("https://example.com/target"),
+        )];
+        let rich = render(text, &entities);
+        assert_eq!(
+            rich.url_links(),
+            vec![
+                (
+                    "click here".to_string(),
+                    "https://example.com/target".to_string()
+                ),
+                (
+                    "https://example.com/docs".to_string(),
+                    "https://example.com/docs".to_string()
+                ),
+            ]
+        );
+
+        let plain = render("join t.me/example and www.example.com", &[]);
+        assert_eq!(
+            plain.url_links(),
+            vec![
+                (
+                    "t.me/example".to_string(),
+                    "https://t.me/example".to_string()
+                ),
+                (
+                    "www.example.com".to_string(),
+                    "https://www.example.com".to_string()
+                ),
+            ]
+        );
     }
 
     #[test]

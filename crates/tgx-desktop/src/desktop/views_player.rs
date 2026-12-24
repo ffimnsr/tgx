@@ -2,7 +2,7 @@
 //! mini-player bar, and full-screen Media Viewer with RGBA video rendering and
 //! progressive streaming playback controls (TD-402 / TD-415).
 
-use iced::widget::{button, column, container, image, mouse_area, row, space, stack, text, Row};
+use iced::widget::{button, column, container, image, row, space, stack, text, Row};
 use iced::{Alignment, Border, Color, ContentFit, Element, Fill, Length, Padding};
 
 use tgx_core::model::{MediaKind, MessageId};
@@ -806,17 +806,15 @@ pub fn media_viewer_overlay<'a>(
     .center_x(Fill)
     .width(Fill);
 
-    let backdrop =
-        mouse_area(
-            container(space())
-                .width(Fill)
-                .height(Fill)
-                .style(|_| container::Style {
-                    background: Some(iced::Background::Color(Color::from_rgb(0.04, 0.05, 0.08))),
-                    ..Default::default()
-                }),
-        )
-        .on_press(Message::PlayerCloseViewer);
+    // Only the explicit close button dismisses the viewer; empty backdrop
+    // clicks must not dismiss it accidentally.
+    let backdrop = container(space())
+        .width(Fill)
+        .height(Fill)
+        .style(|_| container::Style {
+            background: Some(iced::Background::Color(Color::from_rgb(0.04, 0.05, 0.08))),
+            ..Default::default()
+        });
 
     let fg = column![top_bar, viewport, controls]
         .width(Fill)

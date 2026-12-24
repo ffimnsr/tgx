@@ -9,7 +9,7 @@ use tgx_desktop::chat_list::{avatar_color, avatar_initials};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::layout::InfoPanelPlacement;
 use tgx_desktop::media::format_size;
-use tgx_desktop::message_list::{ChatStatus, MessageListItem};
+use tgx_desktop::message_list::{ChatStatus, LinkTarget, MessageListItem};
 use tgx_desktop::theme::ThemePalette;
 use tgx_desktop::App;
 
@@ -374,24 +374,32 @@ fn shared_tab_content<'a>(
                     }
                 }
                 InfoTab::Links => {
-                    let plain = bubble.rich_text.plain_text();
-                    if plain.contains("http://")
-                        || plain.contains("https://")
-                        || plain.contains("t.me/")
-                    {
+                    for (label, url) in bubble.rich_text.url_links() {
                         count += 1;
+                        let mut info = column![text(style::truncate_line(&label, 34))
+                            .size(13)
+                            .color(accent)];
+                        if label != url {
+                            info = info.push(
+                                text(style::truncate_line(&url, 40))
+                                    .size(10)
+                                    .color(secondary),
+                            );
+                        }
+                        info =
+                            info.push(text(bubble.header.time.clone()).size(11).color(secondary));
                         rows = rows.push(
-                            container(
-                                column![
-                                    text(style::truncate_line(&plain, 34))
-                                        .size(13)
-                                        .color(accent),
-                                    text(bubble.header.time.clone()).size(11).color(secondary),
-                                ]
-                                .spacing(2.0),
-                            )
-                            .padding(Padding::from([6.0, 8.0])),
+                            button(info.spacing(2.0))
+                                .on_press(Message::OpenLinkTarget(LinkTarget::Url(url)))
+                                .padding(Padding::from([6.0, 8.0]))
+                                .width(Fill)
+                                .style(move |_, status| {
+                                    style::list_item_button(&palette, false, status)
+                                }),
                         );
+                        if count >= 24 {
+                            break;
+                        }
                     }
                 }
                 InfoTab::Members | InfoTab::Stats => {}
