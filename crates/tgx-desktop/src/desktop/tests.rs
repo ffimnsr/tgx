@@ -23,6 +23,81 @@ fn theme_cycle_matches_persisted_values() {
 }
 
 #[test]
+fn info_tab_load_command_respects_peer_kind_and_tab() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut app = App::new_booting(dir.path().join("missing-config.toml"));
+    let channel = PeerId(10);
+    let user = PeerId(20);
+    app.main.chat_list.apply_dialogs(
+        vec![
+            tgx_core::model::Dialog {
+                peer_id: channel,
+                folder_id: None,
+                pinned: false,
+                unread_count: 0,
+                read_inbox_max_id: 0,
+                read_outbox_max_id: 0,
+                last_message_id: None,
+                last_message_date: None,
+                mute_until: None,
+                sort_key: 1,
+            },
+            tgx_core::model::Dialog {
+                peer_id: user,
+                folder_id: None,
+                pinned: false,
+                unread_count: 0,
+                read_inbox_max_id: 0,
+                read_outbox_max_id: 0,
+                last_message_id: None,
+                last_message_date: None,
+                mute_until: None,
+                sort_key: 2,
+            },
+        ],
+        vec![
+            tgx_core::model::Peer {
+                id: channel,
+                kind: tgx_core::model::PeerKind::Supergroup,
+                username: None,
+                display_name: "Team".into(),
+                phone: None,
+                avatar_ref: None,
+                send_permissions: None,
+            },
+            tgx_core::model::Peer {
+                id: user,
+                kind: tgx_core::model::PeerKind::User,
+                username: None,
+                display_name: "Alice".into(),
+                phone: None,
+                avatar_ref: None,
+                send_permissions: None,
+            },
+        ],
+    );
+
+    assert_eq!(
+        super::community_actions::load_info_tab_command(&mut app, channel, InfoTab::Stats),
+        Some(tgx_core::api::Command::LoadChatStatistics { peer_id: channel })
+    );
+    assert!(app.main.community.stats_loading);
+    assert_eq!(
+        super::community_actions::load_info_tab_command(&mut app, user, InfoTab::Stats),
+        None
+    );
+    assert_eq!(
+        super::community_actions::load_info_tab_command(&mut app, channel, InfoTab::Members),
+        Some(tgx_core::api::Command::LoadChatAdmin { peer_id: channel })
+    );
+    assert!(app.main.community.admin_loading);
+    assert_eq!(
+        super::community_actions::load_info_tab_command(&mut app, channel, InfoTab::Media),
+        None
+    );
+}
+
+#[test]
 fn ui_overlays_and_escape_stack_unwinds_in_tdesktop_order() {
     let dir = tempfile::TempDir::new().unwrap();
     let app = App::new_booting(dir.path().join("config.toml"));

@@ -172,6 +172,7 @@ impl Desktop {
         let cached_ram = self.history_cache.get(peer_id);
         let mut tasks = Vec::new();
         let initial_limit = initial_window_limit(self.message_scroll.viewport_height());
+        let info_tab = self.info_tab;
         let (store, self_peer_id, needs_store_history, prev_draft, outbox_cmds) = {
             let Some(app) = self.app.as_mut() else {
                 return Task::none();
@@ -217,6 +218,13 @@ impl Desktop {
                         peer_id,
                         message_id,
                     });
+                }
+            }
+            if app.main.info_panel.is_some() {
+                if let Some(command) =
+                    super::community_actions::load_info_tab_command(app, peer_id, info_tab)
+                {
+                    commands.push(command);
                 }
             }
             (

@@ -610,24 +610,11 @@ pub fn admin_members_tab<'a>(
     }
 
     col = col.push(
-        row![
-            button(text("Export Invite Link").size(11).color(accent))
-                .on_press(Message::AdminExportInvite)
-                .padding(Padding::from([4.0, 8.0]))
-                .style(move |_, status| style::secondary_button(&palette, status)),
-            space().width(Fill),
-            button(
-                text("Leave Chat")
-                    .size(11)
-                    .color(style::color(palette.colors.status_error))
-            )
-            .on_press(Message::AdminLeave)
-            .padding(Padding::from([4.0, 8.0]))
-            .style(move |_, status| style::danger_button(&palette, status)),
-        ]
-        .spacing(6.0)
-        .align_y(Alignment::Center)
-        .width(Fill),
+        button(text("Export Invite Link").size(11))
+            .on_press(Message::AdminExportInvite)
+            .padding(Padding::from([6.0, 10.0]))
+            .width(Fill)
+            .style(move |_, status| style::outline_button(&palette, status)),
     );
     if community.exported_loading {
         col = col.push(text("Exporting link…").size(11).color(secondary));
@@ -642,6 +629,13 @@ pub fn admin_members_tab<'a>(
             );
         }
     }
+    col = col.push(
+        button(text("Leave Chat").size(11))
+            .on_press(Message::AdminLeave)
+            .padding(Padding::from([6.0, 10.0]))
+            .width(Fill)
+            .style(move |_, status| style::danger_button(&palette, status)),
+    );
 
     // Members list
     col = col.push(style::divider_h(palette));
@@ -724,14 +718,10 @@ fn member_row<'a>(member: &'a ChatMember, palette: ThemePalette) -> Element<'a, 
                         .style(move |_, status| style::secondary_button(&palette, status)),
                 )
                 .push(
-                    button(
-                        text("Ban")
-                            .size(10)
-                            .color(style::color(palette.colors.status_error)),
-                    )
-                    .on_press(Message::AdminBan(member_id))
-                    .padding(Padding::from([3.0, 6.0]))
-                    .style(move |_, status| style::danger_button(&palette, status)),
+                    button(text("Ban").size(10))
+                        .on_press(Message::AdminBan(member_id))
+                        .padding(Padding::from([3.0, 6.0]))
+                        .style(move |_, status| style::danger_button(&palette, status)),
                 );
         }
         ChatMemberRole::Administrator => {
@@ -743,14 +733,10 @@ fn member_row<'a>(member: &'a ChatMember, palette: ThemePalette) -> Element<'a, 
                         .style(move |_, status| style::secondary_button(&palette, status)),
                 )
                 .push(
-                    button(
-                        text("Ban")
-                            .size(10)
-                            .color(style::color(palette.colors.status_error)),
-                    )
-                    .on_press(Message::AdminBan(member_id))
-                    .padding(Padding::from([3.0, 6.0]))
-                    .style(move |_, status| style::danger_button(&palette, status)),
+                    button(text("Ban").size(10))
+                        .on_press(Message::AdminBan(member_id))
+                        .padding(Padding::from([3.0, 6.0]))
+                        .style(move |_, status| style::danger_button(&palette, status)),
                 );
         }
         ChatMemberRole::Banned => {
@@ -806,26 +792,28 @@ pub fn admin_stats_tab<'a>(
         .spacing(8.0)
         .padding(Padding::from([12.0, 14.0]))
         .width(Fill);
-    if community.stats_loading && community.stats_peer != Some(peer_id) {
+    if community.stats_loading {
         return col
             .push(text("Loading statistics…").size(12).color(secondary))
             .into();
     }
     if community.stats_error {
-        col = col.push(
-            row![
-                text("Could not load statistics.")
-                    .size(12)
-                    .color(style::color(palette.colors.status_error)),
-                space().width(Fill),
-                button(text("Retry").size(12).color(accent))
-                    .on_press(Message::StatsRetry)
-                    .padding(Padding::from([4.0, 8.0]))
-                    .style(move |_, status| style::secondary_button(&palette, status)),
-            ]
-            .align_y(Alignment::Center)
-            .width(Fill),
-        );
+        return col
+            .push(
+                row![
+                    text("Could not load statistics.")
+                        .size(12)
+                        .color(style::color(palette.colors.status_error)),
+                    space().width(Fill),
+                    button(text("Retry").size(12).color(accent))
+                        .on_press(Message::StatsRetry)
+                        .padding(Padding::from([4.0, 8.0]))
+                        .style(move |_, status| style::secondary_button(&palette, status)),
+                ]
+                .align_y(Alignment::Center)
+                .width(Fill),
+            )
+            .into();
     }
     let Some(stats) = community
         .stats

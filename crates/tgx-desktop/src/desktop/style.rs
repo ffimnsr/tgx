@@ -356,6 +356,35 @@ pub fn primary_button(palette: &ThemePalette, status: button::Status) -> button:
     }
 }
 
+pub fn outline_button(palette: &ThemePalette, status: button::Status) -> button::Style {
+    let disabled = matches!(status, button::Status::Disabled);
+    let background = match status {
+        button::Status::Hovered => color(palette.colors.surface_hover),
+        button::Status::Pressed => color(palette.colors.surface_alt),
+        _ => Color::TRANSPARENT,
+    };
+    let border_color = if disabled {
+        color(palette.colors.border)
+    } else {
+        color(palette.colors.accent)
+    };
+    button::Style {
+        background: Some(Background::Color(background)),
+        text_color: if disabled {
+            color(palette.colors.text_secondary)
+        } else {
+            color(palette.colors.accent)
+        },
+        border: Border {
+            color: border_color,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        shadow: Shadow::default(),
+        snap: true,
+    }
+}
+
 pub fn secondary_button(palette: &ThemePalette, status: button::Status) -> button::Style {
     let background = match status {
         button::Status::Hovered => color(palette.colors.surface_hover),
@@ -377,7 +406,14 @@ pub fn secondary_button(palette: &ThemePalette, status: button::Status) -> butto
 }
 
 pub fn danger_button(palette: &ThemePalette, status: button::Status) -> button::Style {
-    let base = color(palette.colors.status_error);
+    let raw = palette.colors.status_error;
+    // Dark-theme error colors are light red; darken them so white labels keep
+    // WCAG-readable contrast instead of washing out.
+    let base = if tgx_desktop::theme::contrast_ratio(raw, 0xFFFFFF) < 4.5 {
+        color(raw).scale_rgb(0.55)
+    } else {
+        color(raw)
+    };
     let background = match status {
         button::Status::Hovered => base.scale_rgb(0.90),
         button::Status::Pressed => base.scale_rgb(0.80),
@@ -760,5 +796,30 @@ mod tests {
         assert!(ascii.chars().count() > cjk.chars().count());
         assert!(ascii.ends_with('…'));
         assert!(cjk.ends_with('…'));
+    }
+
+    fn color_hex(value: Color) -> u32 {
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u32;
+        (channel(value.r) << 16) | (channel(value.g) << 8) | channel(value.b)
+    }
+
+    #[test]
+    fn danger_and_outline_buttons_keep_visible_contrast() {
+        for resolved in [ResolvedTheme::Light, ResolvedTheme::Dark] {
+            let palette = ThemePalette::for_theme(resolved);
+            let danger = danger_button(&palette, button::Status::Active);
+            let Some(Background::Color(background)) = danger.background else {
+                panic!("danger button needs a solid background");
+            };
+            assert!(
+                tgx_desktop::theme::contrast_ratio(color_hex(background), 0xFFFFFF) >= 4.5,
+                "danger button label must stay readable"
+            );
+            assert_eq!(danger.text_color, Color::WHITE);
+
+            let outline = outline_button(&palette, button::Status::Active);
+            assert!(outline.border.width >= 1.0);
+            assert_eq!(outline.border.color, color(palette.colors.accent));
+        }
     }
 }

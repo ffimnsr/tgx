@@ -10,7 +10,7 @@ use tgx_desktop::menu::SettingsSection;
 use tgx_desktop::search::SearchScope;
 use tgx_desktop::theme::{ResolvedTheme, ThemeMode};
 
-use super::{next_language, next_theme, views_chat, views_chat_list, Desktop, InfoTab, Message};
+use super::{next_language, next_theme, views_chat, views_chat_list, Desktop, Message};
 
 impl Desktop {
     pub(crate) fn handle_sync_message(&mut self, message: Message) -> Task<Message> {
@@ -155,6 +155,15 @@ impl Desktop {
                     app.main.info_panel = None;
                 } else {
                     app.main.open_info(InfoPanel::ChatInfo);
+                    if let Some(peer_id) = app.main.chat_pane.peer_id {
+                        if let Some(command) = super::community_actions::load_info_tab_command(
+                            app,
+                            peer_id,
+                            self.info_tab,
+                        ) {
+                            return self.dispatch_command(command);
+                        }
+                    }
                 }
             }
             Message::CloseInfoPanel => {
@@ -162,16 +171,10 @@ impl Desktop {
             }
             Message::SelectInfoTab(tab) => {
                 self.info_tab = tab;
-                let peer_id = app.main.chat_pane.peer_id;
-                if let Some(peer_id) = peer_id {
-                    let command = match tab {
-                        InfoTab::Members => {
-                            Some(app.main.community.load_chat_admin_command(peer_id))
-                        }
-                        InfoTab::Stats => Some(app.main.community.load_chat_stats_command(peer_id)),
-                        _ => None,
-                    };
-                    if let Some(command) = command {
+                if let Some(peer_id) = app.main.chat_pane.peer_id {
+                    if let Some(command) =
+                        super::community_actions::load_info_tab_command(app, peer_id, tab)
+                    {
                         return self.dispatch_command(command);
                     }
                 }

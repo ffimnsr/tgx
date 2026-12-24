@@ -560,6 +560,43 @@ mod tests {
     }
 
     #[test]
+    fn stats_command_tracks_loading_loaded_and_failed() {
+        let mut state = CommunityState::default();
+        assert_eq!(
+            state.load_chat_stats_command(PeerId(10)),
+            Command::LoadChatStatistics {
+                peer_id: PeerId(10)
+            }
+        );
+        assert!(state.stats_loading);
+        assert_eq!(state.stats_peer, Some(PeerId(10)));
+
+        let statistics = ChatStatistics {
+            peer_id: PeerId(10),
+            is_channel: false,
+            period: Some("7 days".into()),
+            metrics: Vec::new(),
+            top_entries: Vec::new(),
+        };
+        state.apply_event(&Event::ChatStatisticsLoaded {
+            request_id: tgx_core::model::RequestId(7),
+            statistics: statistics.clone(),
+        });
+        assert!(!state.stats_loading);
+        assert!(!state.stats_error);
+        assert_eq!(state.stats, Some(statistics));
+
+        state.load_chat_stats_command(PeerId(20));
+        assert!(state.stats.is_none());
+        state.apply_event(&Event::ChatStatisticsFailed {
+            request_id: tgx_core::model::RequestId(8),
+            error: tgx_core::api::ApiError::Network("offline".into()),
+        });
+        assert!(!state.stats_loading);
+        assert!(state.stats_error);
+    }
+
+    #[test]
     fn reaction_picker_loads_catalog_and_toggles() {
         let mut state = CommunityState::default();
         assert_eq!(

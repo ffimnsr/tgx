@@ -2,11 +2,11 @@
 //! administration, and statistics (TD-404, TD-416, TD-417).
 
 use tgx_core::api::Command;
-use tgx_core::model::{ChatAdminRights, ReactionKind};
+use tgx_core::model::{ChatAdminRights, PeerId, PeerKind, ReactionKind};
 
 use tgx_desktop::community::toggle_reaction_command;
 
-use super::{Desktop, Message};
+use super::{Desktop, InfoTab, Message};
 
 pub(super) fn is_community_sync_message(message: &Message) -> bool {
     matches!(
@@ -57,6 +57,29 @@ fn reaction_command_for(
     let peer_id = app.main.chat_pane.peer_id?;
     let message = app.main.chat_pane.message(message_id)?;
     Some(toggle_reaction_command(peer_id, message, reaction))
+}
+
+/// Build the load command for the info panel tab currently visible for `peer_id`.
+pub(super) fn load_info_tab_command(
+    app: &mut tgx_desktop::App,
+    peer_id: PeerId,
+    tab: InfoTab,
+) -> Option<Command> {
+    let kind = app.main.chat_list.peer(peer_id)?.kind;
+    match tab {
+        InfoTab::Members
+            if matches!(
+                kind,
+                PeerKind::Group | PeerKind::Supergroup | PeerKind::Channel
+            ) =>
+        {
+            Some(app.main.community.load_chat_admin_command(peer_id))
+        }
+        InfoTab::Stats if matches!(kind, PeerKind::Supergroup | PeerKind::Channel) => {
+            Some(app.main.community.load_chat_stats_command(peer_id))
+        }
+        _ => None,
+    }
 }
 
 impl Desktop {
