@@ -50,6 +50,9 @@ mod tests {
 
     #[test]
     fn embedded_app_icon_decodes_to_window_icon() {
+        let decoded = image::load_from_memory(APP_ICON_BYTES).unwrap().to_rgba8();
+        assert_eq!(decoded.dimensions(), (256, 256));
+        assert_eq!(decoded.get_pixel(128, 16).0, [0xE1, 0x1D, 0x48, 0xFF]);
         assert!(app_icon().is_some());
     }
 }

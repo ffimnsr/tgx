@@ -49,7 +49,6 @@ pub enum Icon {
     PaperPlane,
     ZoomIn,
     ZoomOut,
-    Flame,
     Comment,
     Play,
     Pause,
@@ -59,7 +58,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Icon; 48] = [
+    const ALL: [Icon; 47] = [
         Self::Menu,
         Self::Back,
         Self::Close,
@@ -101,7 +100,6 @@ impl Icon {
         Self::PaperPlane,
         Self::ZoomIn,
         Self::ZoomOut,
-        Self::Flame,
         Self::Comment,
         Self::Play,
         Self::Pause,
@@ -249,9 +247,7 @@ impl Icon {
             Self::ZoomOut => {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/><line x1="8" y1="11" x2="14" y2="11"/></svg>"#
             }
-            Self::Flame => {
-                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67zM11.71 19c-1.78 0-3.22-1.4-3.22-3.14 0-1.62 1.05-2.76 2.81-3.12 1.77-.36 3.6-1.21 4.62-2.58.39 1.29.59 2.65.59 4.04 0 2.65-2.15 4.8-4.8 4.8z"/></svg>"#
-            }
+
             Self::Comment => {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>"#
             }
@@ -282,6 +278,19 @@ pub fn icon<'a>(kind: Icon, size: f32, tint: Color) -> svg::Svg<'a> {
         .style(move |_, _| svg::Style { color: Some(tint) })
 }
 
+const APP_ICON_SVG: &[u8] = include_bytes!("../../../../packaging/linux/tgx.svg");
+
+/// Full-color tgx application mark shared by the splash screen and window icon.
+pub fn app_icon<'a>(size: f32) -> svg::Svg<'a> {
+    static HANDLE: OnceLock<svg::Handle> = OnceLock::new();
+    let handle = HANDLE
+        .get_or_init(|| svg::Handle::from_memory(APP_ICON_SVG))
+        .clone();
+    svg::Svg::new(handle)
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,5 +301,12 @@ mod tests {
             assert_eq!(*icon as usize, index);
             assert_eq!(icon.svg_handle(), icon.svg_handle());
         }
+    }
+
+    #[test]
+    fn app_icon_uses_rose_red_background() {
+        let svg = std::str::from_utf8(APP_ICON_SVG).unwrap();
+        assert!(svg.contains("#E11D48"));
+        assert!(!svg.contains("#2563eb"));
     }
 }
