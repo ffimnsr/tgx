@@ -156,6 +156,40 @@ pub fn open_external_url(url: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Open a local directory in the OS file manager without invoking a shell.
+pub fn open_local_path(path: &std::path::Path) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err("Only absolute local paths may be opened.".to_string());
+    }
+    if path.to_string_lossy().chars().any(char::is_control) {
+        return Err("Path contains invalid control characters.".to_string());
+    }
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(path);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(path);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("explorer");
+        c.arg(path);
+        c
+    };
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 /// Strictly validate that an external URL uses `http://` or `https://` and has
 /// no whitespace or control characters.
 pub fn validate_external_url(url: &str) -> Result<(), String> {

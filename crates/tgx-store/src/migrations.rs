@@ -186,6 +186,15 @@ ALTER TABLE messages ADD COLUMN service TEXT;
 ALTER TABLE messages ADD COLUMN grouped_id INTEGER;
 "#,
     },
+    Migration {
+        version: 7,
+        name: "download_priority",
+        sql: r#"
+ALTER TABLE downloads ADD COLUMN priority INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_downloads_priority
+    ON downloads(priority, id);
+"#,
+    },
 ];
 
 pub fn latest_version() -> u32 {

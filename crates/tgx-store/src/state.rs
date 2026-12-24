@@ -77,20 +77,48 @@ pub struct DownloadRecord {
     pub downloaded_bytes: i64,
     pub status: String,
     pub error: Option<String>,
+    pub priority: i64,
 }
 
 pub fn upsert_download(conn: &Connection, record: &DownloadRecord) -> StoreResult<i64> {
+    let now = now_unix();
+    if let Some(id) = record.id {
+        let updated = conn.execute(
+            "UPDATE downloads SET
+                peer_id = ?1, message_id = ?2, file_name = ?3, target_path = ?4,
+                total_bytes = ?5, downloaded_bytes = ?6, status = ?7, error = ?8,
+                priority = ?9, updated_at = ?10
+             WHERE id = ?11",
+            params![
+                record.peer_id,
+                record.message_id,
+                record.file_name,
+                record.target_path,
+                record.total_bytes,
+                record.downloaded_bytes,
+                record.status,
+                record.error,
+                record.priority,
+                now,
+                id
+            ],
+        )?;
+        if updated > 0 {
+            return Ok(id);
+        }
+    }
     conn.execute(
         "INSERT INTO downloads
             (peer_id, message_id, file_name, target_path, total_bytes, downloaded_bytes,
-             status, error, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             status, error, priority, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT(peer_id, message_id, target_path) DO UPDATE SET
             file_name = excluded.file_name,
             total_bytes = excluded.total_bytes,
             downloaded_bytes = excluded.downloaded_bytes,
             status = excluded.status,
             error = excluded.error,
+            priority = excluded.priority,
             updated_at = excluded.updated_at",
         params![
             record.peer_id,
@@ -101,7 +129,8 @@ pub fn upsert_download(conn: &Connection, record: &DownloadRecord) -> StoreResul
             record.downloaded_bytes,
             record.status,
             record.error,
-            now_unix()
+            record.priority,
+            now
         ],
     )?;
     let id: i64 = conn.query_row(
@@ -115,7 +144,7 @@ pub fn upsert_download(conn: &Connection, record: &DownloadRecord) -> StoreResul
 pub fn get_download(conn: &Connection, id: i64) -> StoreResult<Option<DownloadRecord>> {
     conn.query_row(
         "SELECT id, peer_id, message_id, file_name, target_path, total_bytes,
-                downloaded_bytes, status, error
+                downloaded_bytes, status, error, priority
          FROM downloads WHERE id = ?1",
         params![id],
         |row| {
@@ -129,6 +158,7 @@ pub fn get_download(conn: &Connection, id: i64) -> StoreResult<Option<DownloadRe
                 downloaded_bytes: row.get(6)?,
                 status: row.get(7)?,
                 error: row.get(8)?,
+                priority: row.get(9)?,
             })
         },
     )
@@ -139,10 +169,10 @@ pub fn get_download(conn: &Connection, id: i64) -> StoreResult<Option<DownloadRe
 pub fn list_downloads(conn: &Connection, status: Option<&str>) -> StoreResult<Vec<DownloadRecord>> {
     let mut stmt = conn.prepare(
         "SELECT id, peer_id, message_id, file_name, target_path, total_bytes,
-                downloaded_bytes, status, error
+                downloaded_bytes, status, error, priority
          FROM downloads
          WHERE (?1 IS NULL OR status = ?1)
-         ORDER BY updated_at DESC, id DESC",
+         ORDER BY priority ASC, updated_at DESC, id ASC",
     )?;
     let rows = stmt.query_map(params![status], |row| {
         Ok(DownloadRecord {
@@ -155,6 +185,7 @@ pub fn list_downloads(conn: &Connection, status: Option<&str>) -> StoreResult<Ve
             downloaded_bytes: row.get(6)?,
             status: row.get(7)?,
             error: row.get(8)?,
+            priority: row.get(9)?,
         })
     })?;
     let mut records = Vec::new();
@@ -277,6 +308,7 @@ mod tests {
             downloaded_bytes: 10,
             status: "paused".into(),
             error: None,
+            priority: 0,
         };
         let id = upsert_download(conn, &record).unwrap();
         let mut updated = record.clone();

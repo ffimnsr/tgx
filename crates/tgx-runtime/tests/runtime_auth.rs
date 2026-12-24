@@ -57,6 +57,92 @@ async fn media_download_completes_and_folder_edit_reports_unsupported() {
 }
 
 #[tokio::test]
+async fn managed_media_download_reports_progress_and_target_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("attachments").join("report.pdf");
+    let fake = FakeBackend::new("1");
+    let handle = spawn_runtime(fake.clone(), None, config("1"));
+    fake.push_download(Ok(Some(12)));
+    let request_id = handle
+        .send(Command::DownloadMediaFile {
+            peer_id: PeerId(10),
+            message_id: MessageId(4),
+            target_path: target.to_string_lossy().into_owned(),
+        })
+        .await
+        .unwrap();
+    let progress = recv_matching(&handle, |event| {
+        matches!(
+            event,
+            Event::DownloadProgress {
+                request_id: id,
+                downloaded: 12,
+                total: Some(12),
+                ..
+            } if *id == request_id
+        )
+    })
+    .await;
+    assert!(matches!(progress, Event::DownloadProgress { .. }));
+    let finished = recv_matching(&handle, |event| {
+        matches!(event, Event::DownloadFinished { request_id: id, .. } if *id == request_id)
+    })
+    .await;
+    let Event::DownloadFinished { path, .. } = finished else {
+        panic!("expected DownloadFinished");
+    };
+    assert_eq!(path.as_deref(), Some(target.to_string_lossy().as_ref()));
+    assert_eq!(std::fs::metadata(&target).unwrap().len(), 12);
+    assert!(fake
+        .calls()
+        .contains(&tgx_runtime::FakeCall::DownloadMediaFile {
+            peer_id: PeerId(10),
+            message_id: MessageId(4),
+            path: target.to_string_lossy().into_owned(),
+        }));
+    handle.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn managed_media_download_cancel_emits_stopped_and_keeps_target_unwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("partial.bin");
+    let fake = FakeBackend::new("1");
+    fake.set_media_download_delay(Duration::from_millis(500));
+    fake.push_download(Ok(Some(64)));
+    let handle = spawn_runtime(fake.clone(), None, config("1"));
+    let request_id = handle
+        .send(Command::DownloadMediaFile {
+            peer_id: PeerId(10),
+            message_id: MessageId(5),
+            target_path: target.to_string_lossy().into_owned(),
+        })
+        .await
+        .unwrap();
+    for _ in 0..100 {
+        if fake.calls().iter().any(|call| {
+            matches!(
+                call,
+                tgx_runtime::FakeCall::DownloadMediaFile { message_id, .. }
+                    if *message_id == MessageId(5)
+            )
+        }) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    handle.cancel_request(request_id).await.unwrap();
+    let stopped = recv_matching(
+        &handle,
+        |event| matches!(event, Event::DownloadStopped { request_id: id } if *id == request_id),
+    )
+    .await;
+    assert!(matches!(stopped, Event::DownloadStopped { .. }));
+    assert!(!target.exists());
+    handle.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn auth_code_password_login_and_token_cleanup() {
     let fake = FakeBackend::new("1");
     fake.push_login_code(Ok(()));

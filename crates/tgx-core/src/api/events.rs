@@ -211,6 +211,10 @@ pub enum Event {
         request_id: RequestId,
         path: Option<String>,
     },
+    /// A runtime-cancelled managed download stopped and kept its partial file.
+    DownloadStopped {
+        request_id: RequestId,
+    },
     MediaChunkLoaded {
         request_id: RequestId,
         peer_id: PeerId,

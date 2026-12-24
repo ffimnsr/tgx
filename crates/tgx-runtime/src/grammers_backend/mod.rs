@@ -23,8 +23,9 @@ use crate::avatars::{
     AvatarDownloadJob,
 };
 use crate::backend::{
-    BackendUpdate, BoxFuture, CommentPage, DialogPage, EmailCodeInfo, HistoryPage, PasswordOutcome,
-    QrLoginOutcome, RuntimeBackend, SessionInfo, SignInOutcome, UpdateEnvelope,
+    BackendUpdate, BoxFuture, CommentPage, DialogPage, DownloadProgressCallback, EmailCodeInfo,
+    HistoryPage, PasswordOutcome, QrLoginOutcome, RuntimeBackend, SessionInfo, SignInOutcome,
+    UpdateEnvelope,
 };
 use crate::convert::{account_id_from_user, convert_message, convert_update, convert_user};
 

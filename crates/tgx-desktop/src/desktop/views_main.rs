@@ -12,8 +12,8 @@ use tgx_desktop::App;
 use super::style;
 use super::view::error_text;
 use super::{
-    views_chat, views_chat_list, views_context_menu, views_drawer, views_info, views_news,
-    views_overlays, views_player, views_rail, views_settings, Desktop, Message,
+    views_chat, views_chat_list, views_context_menu, views_downloads, views_drawer, views_info,
+    views_news, views_overlays, views_player, views_rail, views_settings, Desktop, Message,
 };
 
 pub fn main_view<'a>(
@@ -150,6 +150,14 @@ pub fn main_view<'a>(
 
     if let Some(external_link) = views_overlays::external_link_modal(app, palette) {
         layers.push(external_link);
+    }
+
+    if let Some(downloads) = views_downloads::downloads_modal(app, palette) {
+        layers.push(downloads);
+    }
+
+    if let Some(location) = views_downloads::download_location_modal(app, palette) {
+        layers.push(location);
     }
 
     if let Some(toasts) = views_overlays::toast_overlay(app, palette) {

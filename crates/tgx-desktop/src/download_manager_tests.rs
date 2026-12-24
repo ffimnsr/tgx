@@ -1,0 +1,278 @@
+use super::*;
+use tgx_core::model::MediaId;
+
+fn media(name: Option<&str>, mime: Option<&str>, kind: MediaKind, size: Option<u64>) -> Media {
+    Media {
+        id: MediaId("m1".into()),
+        kind,
+        mime_type: mime.map(str::to_string),
+        size,
+        file_name: name.map(str::to_string),
+        width: None,
+        height: None,
+        duration: None,
+        downloadable: true,
+    }
+}
+
+#[test]
+fn filenames_are_sanitized_extended_and_fallback_per_kind() {
+    let doc = media(
+        Some("../../report"),
+        Some("application/pdf"),
+        MediaKind::Document,
+        Some(10),
+    );
+    assert_eq!(
+        download_file_name(Some(&doc), PeerId(10), MessageId(7)),
+        "report.pdf"
+    );
+    let photo = media(None, Some("image/jpeg"), MediaKind::Photo, Some(10));
+    assert_eq!(
+        download_file_name(Some(&photo), PeerId(10), MessageId(7)),
+        "photo_10_7.jpg"
+    );
+    let audio = media(None, Some("audio/mpeg"), MediaKind::Audio, Some(10));
+    assert_eq!(
+        download_file_name(Some(&audio), PeerId(10), MessageId(8)),
+        "audio_10_8.mp3"
+    );
+    let video = media(None, None, MediaKind::Video, None);
+    assert_eq!(
+        download_file_name(Some(&video), PeerId(1), MessageId(2)),
+        "video_1_2.mp4"
+    );
+    assert_eq!(
+        download_file_name(None, PeerId(1), MessageId(2)),
+        "document_1_2"
+    );
+}
+
+#[test]
+fn enqueue_schedules_priorities_and_caps_active_downloads() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut manager = DownloadManager::new();
+    let doc = media(
+        Some("a.pdf"),
+        Some("application/pdf"),
+        MediaKind::Document,
+        Some(100),
+    );
+    let EnqueueOutcome::Created(first) = manager
+        .enqueue(PeerId(1), MessageId(1), Some(&doc), dir.path())
+        .unwrap()
+    else {
+        panic!("expected created");
+    };
+    let EnqueueOutcome::Created(second) = manager
+        .enqueue(PeerId(1), MessageId(2), Some(&doc), dir.path())
+        .unwrap()
+    else {
+        panic!("expected created");
+    };
+    let EnqueueOutcome::Created(third) = manager
+        .enqueue(PeerId(1), MessageId(3), Some(&doc), dir.path())
+        .unwrap()
+    else {
+        panic!("expected created");
+    };
+    assert_eq!(manager.next_queued(), Some(first));
+    assert!(manager.note_started(first, RequestId(1)));
+    assert_eq!(manager.next_queued(), Some(second));
+    assert!(manager.note_started(second, RequestId(2)));
+    assert_eq!(manager.next_queued(), None);
+    assert!(manager.move_up(third));
+    assert_eq!(
+        manager
+            .items()
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>(),
+        vec![first, third, second]
+    );
+    assert_eq!(manager.items()[1].priority, 1);
+    assert!(manager.move_down(third));
+    assert_eq!(manager.next_queued(), None);
+    assert_eq!(
+        manager.on_progress(RequestId(1), 50, Some(100)),
+        Some(first)
+    );
+    assert_eq!(manager.get(first).unwrap().progress(), Some(0.5));
+}
+
+#[test]
+fn pause_resume_failure_finish_and_remove_transitions() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut manager = DownloadManager::new();
+    let doc = media(Some("a.bin"), None, MediaKind::Document, Some(100));
+    let EnqueueOutcome::Created(id) = manager
+        .enqueue(PeerId(1), MessageId(1), Some(&doc), dir.path())
+        .unwrap()
+    else {
+        panic!("expected created");
+    };
+    assert!(manager.note_started(id, RequestId(3)));
+    assert_eq!(
+        manager.request_pause(id),
+        PauseOutcome::CancelRequest(id, RequestId(3))
+    );
+    assert_eq!(manager.get(id).unwrap().status, DownloadStatus::Stopping);
+    assert_eq!(manager.on_stopped(RequestId(3)), Some(id));
+    assert_eq!(manager.get(id).unwrap().status, DownloadStatus::Paused);
+
+    assert!(manager.request_start(id));
+    assert_eq!(manager.get(id).unwrap().status, DownloadStatus::Queued);
+    assert!(manager.note_started(id, RequestId(4)));
+    assert_eq!(manager.on_error(RequestId(4), "network".into()), Some(id));
+    assert_eq!(manager.get(id).unwrap().status, DownloadStatus::Failed);
+
+    assert!(manager.request_start(id));
+    assert!(manager.note_started(id, RequestId(5)));
+    let target = manager.get(id).unwrap().target_path.clone();
+    fs::write(&target, vec![1u8; 100]).unwrap();
+    assert_eq!(
+        manager.on_finished(RequestId(5), Some(target.to_string_lossy().into_owned())),
+        Some(id)
+    );
+    assert_eq!(manager.get(id).unwrap().status, DownloadStatus::Completed);
+
+    let removed = manager.request_remove(id).unwrap();
+    assert!(!removed.cleanup_partial);
+    assert!(
+        target.exists(),
+        "completed file must survive history removal"
+    );
+    assert!(manager.is_empty());
+}
+
+#[test]
+fn change_location_moves_partial_and_completed_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let next = tempfile::tempdir().unwrap();
+    let mut manager = DownloadManager::new();
+    let doc = media(
+        Some("clip.mp4"),
+        Some("video/mp4"),
+        MediaKind::Video,
+        Some(50),
+    );
+    let EnqueueOutcome::Created(id) = manager
+        .enqueue(PeerId(1), MessageId(1), Some(&doc), dir.path())
+        .unwrap()
+    else {
+        panic!("expected created");
+    };
+    let old_target = manager.get(id).unwrap().target_path.clone();
+    let old_part = partial_download_path(&old_target);
+    let old_state = partial_download_state_path(&old_part);
+    fs::write(&old_part, vec![2u8; 50]).unwrap();
+    fs::write(&old_state, b"{}").unwrap();
+    assert_eq!(
+        manager.change_location(id, next.path()).unwrap(),
+        ChangeLocationOutcome::Changed(id)
+    );
+    let new_target = manager.get(id).unwrap().target_path.clone();
+    assert_eq!(new_target.parent(), Some(next.path()));
+    assert!(!old_part.exists() && !old_state.exists());
+    assert!(partial_download_path(&new_target).exists());
+    assert!(partial_download_state_path(&partial_download_path(&new_target)).exists());
+
+    assert!(manager.note_started(id, RequestId(9)));
+    fs::write(&new_target, vec![9u8; 50]).unwrap();
+    assert_eq!(
+        manager.on_finished(
+            RequestId(9),
+            Some(new_target.to_string_lossy().into_owned())
+        ),
+        Some(id)
+    );
+    let completed_old = new_target;
+    let second_dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        manager.change_location(id, second_dir.path()).unwrap(),
+        ChangeLocationOutcome::Changed(id)
+    );
+    let moved = manager.get(id).unwrap().target_path.clone();
+    assert!(!completed_old.exists());
+    assert_eq!(fs::read(&moved).unwrap(), vec![9u8; 50]);
+}
+
+#[test]
+fn active_location_change_is_deferred_until_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let next = tempfile::tempdir().unwrap();
+    let mut manager = DownloadManager::new();
+    let doc = media(
+        Some("clip.mp4"),
+        Some("video/mp4"),
+        MediaKind::Video,
+        Some(50),
+    );
+    let EnqueueOutcome::Created(id) = manager
+        .enqueue(PeerId(1), MessageId(1), Some(&doc), dir.path())
+        .unwrap()
+    else {
+        panic!("expected created");
+    };
+    assert!(manager.note_started(id, RequestId(11)));
+    let old_target = manager.get(id).unwrap().target_path.clone();
+    let old_part = partial_download_path(&old_target);
+    fs::write(&old_part, vec![5u8; 50]).unwrap();
+    assert_eq!(
+        manager.change_location(id, next.path()).unwrap(),
+        ChangeLocationOutcome::Deferred {
+            id,
+            cancel_request: Some(RequestId(11))
+        }
+    );
+    assert_eq!(manager.get(id).unwrap().status, DownloadStatus::Stopping);
+    assert_eq!(manager.on_stopped(RequestId(11)), Some(id));
+    assert_eq!(manager.apply_pending_location(id).unwrap(), Some(id));
+    let new_target = manager.get(id).unwrap().target_path.clone();
+    assert_eq!(new_target.parent(), Some(next.path()));
+    assert!(!old_part.exists());
+    assert!(partial_download_path(&new_target).exists());
+}
+
+#[test]
+fn persisted_records_roundtrip_and_interrupted_become_paused() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("saved.bin");
+    let records = vec![
+        DownloadRecord {
+            id: Some(9),
+            peer_id: 1,
+            message_id: 2,
+            file_name: "saved.bin".into(),
+            target_path: target.to_string_lossy().into_owned(),
+            total_bytes: 10,
+            downloaded_bytes: 4,
+            status: "downloading".into(),
+            error: None,
+            priority: 1,
+        },
+        DownloadRecord {
+            id: Some(4),
+            peer_id: 1,
+            message_id: 1,
+            file_name: "first.bin".into(),
+            target_path: dir.path().join("first.bin").to_string_lossy().into_owned(),
+            total_bytes: 20,
+            downloaded_bytes: 20,
+            status: "done".into(),
+            error: None,
+            priority: 0,
+        },
+    ];
+    let mut manager = DownloadManager::new();
+    manager.load_records(records);
+    assert_eq!(manager.items().len(), 2);
+    assert_eq!(manager.items()[0].message_id, MessageId(1));
+    assert_eq!(manager.items()[0].status, DownloadStatus::Failed);
+    assert_eq!(manager.items()[1].message_id, MessageId(2));
+    assert_eq!(manager.items()[1].status, DownloadStatus::Paused);
+    let record = manager.record_for(manager.items()[1].id).unwrap();
+    assert_eq!(record.status, "paused");
+    assert_eq!(record.id, Some(9));
+    assert_eq!(record.downloaded_bytes, 4);
+}

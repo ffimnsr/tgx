@@ -18,6 +18,7 @@ pub mod community;
 pub mod composer;
 pub mod crypto;
 pub mod deep_links;
+pub mod download_manager;
 pub mod emoji;
 pub mod error_boundary;
 pub mod event_sync;
@@ -70,6 +71,12 @@ pub use composer::{
     Attachment, AttachmentKind, AttachmentState, ComposerKeyOutcome, ComposerSendPlan,
     ComposerState, DraftBuffer, DraftSnapshot, Outbox, OutboxEntry, OutboxStatus, PreparedText,
     SendButtonState, UploadItem, UploadQueue, UploadState,
+};
+pub use download_manager::{
+    cleanup_partial_files, default_download_dir, download_file_name, resolve_download_target,
+    ChangeLocationOutcome, DownloadId, DownloadItem, DownloadLocationEditor,
+    DownloadLocationTarget, DownloadManager, DownloadStatus, DownloadUiState, EnqueueOutcome,
+    PauseOutcome, RemoveOutcome, MAX_ACTIVE_DOWNLOADS,
 };
 pub use error_boundary::{RecoveryAction, RecoveryOutcome, RecoveryScreen, StartupFailure};
 pub use i18n::{message_count, translate, translate_args, MessageKey, FALLBACK_LOCALE};

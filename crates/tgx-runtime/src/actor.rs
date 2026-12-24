@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
@@ -142,6 +143,7 @@ enum RequestKind {
     SendAlbum,
     UploadFile,
     DownloadMedia,
+    DownloadMediaFile,
     DownloadThumbnail,
     StreamMediaChunk,
     EditMessage,

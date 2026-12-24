@@ -14,6 +14,7 @@ use crate::comments::CommentsThreadState;
 use crate::community::CommunityState;
 use crate::composer::formatting::ScheduledState;
 use crate::composer::ComposerState;
+use crate::download_manager::DownloadUiState;
 use crate::i18n::MessageKey;
 use crate::layout::{LayoutMode, LayoutPlan};
 use crate::media::{PhotoViewer, ViewerItem};
@@ -128,6 +129,7 @@ pub struct MainState {
     pub shortcuts: ShortcutMap,
     pub focus: MainFocus,
     pub screens: MainScreenStates,
+    pub downloads: DownloadUiState,
 }
 
 impl MainState {
@@ -165,6 +167,7 @@ impl MainState {
             shortcuts: ShortcutMap::default(),
             focus: MainFocus::ChatList,
             screens: MainScreenStates::default(),
+            downloads: DownloadUiState::default(),
         };
         state.refresh_screens();
         state
@@ -265,6 +268,7 @@ impl MainState {
         }
         self.header.load(peer_id, peer.as_ref(), dialog.as_ref());
         self.composer.select_peer(peer_id);
+        self.sync_downloaded_media();
         self.sync_composer_permissions();
         self.tools.autocomplete.clear();
         self.tools.close_picker();
@@ -635,10 +639,52 @@ impl MainState {
             }
             _ => {}
         }
+        self.sync_downloaded_media();
         self.sync_composer_permissions();
         self.resolve_pending_search_jump();
         self.refresh_screens();
         commands
+    }
+
+    /// Reflect completed managed downloads on visible media bubbles after chat
+    /// or comment history is (re)loaded.
+    pub fn sync_downloaded_media(&mut self) {
+        let completed: Vec<(PeerId, MessageId, String)> = self
+            .downloads
+            .manager
+            .items()
+            .iter()
+            .filter(|item| {
+                item.status == crate::download_manager::DownloadStatus::Completed
+                    && item.target_path.exists()
+            })
+            .map(|item| {
+                (
+                    item.peer_id,
+                    item.message_id,
+                    item.target_path.to_string_lossy().into_owned(),
+                )
+            })
+            .collect();
+        if completed.is_empty() {
+            return;
+        }
+        if let Some(peer_id) = self.chat_pane.peer_id {
+            for (peer, message_id, path) in &completed {
+                if *peer == peer_id {
+                    self.chat_pane
+                        .media
+                        .mark_downloaded(*message_id, path.clone());
+                }
+            }
+        }
+        if let Some(thread) = self.comments.as_mut() {
+            for (peer, message_id, path) in &completed {
+                if thread.is_discussion_peer(*peer) || thread.has_message(*message_id) {
+                    thread.list.media.mark_downloaded(*message_id, path.clone());
+                }
+            }
+        }
     }
 
     pub fn refresh_screens(&mut self) {
@@ -677,6 +723,7 @@ impl MainState {
 
     pub fn apply_cached_history(&mut self, peer_id: PeerId, messages: Vec<Message>) {
         self.chat_pane.apply_cached(peer_id, messages);
+        self.sync_downloaded_media();
         self.refresh_screens();
     }
 

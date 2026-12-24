@@ -296,6 +296,31 @@ impl MainState {
         }
         self.chat_pane.note_download_request(request_id, message_id);
     }
+
+    pub fn mark_active_media_downloaded(
+        &mut self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        path: String,
+    ) -> bool {
+        if self.active_message_peer(message_id) != Some(peer_id) {
+            return false;
+        }
+        self.active_media_tracker()
+            .mark_downloaded(message_id, path)
+    }
+
+    pub fn mark_active_media_failed(
+        &mut self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        error: String,
+    ) -> bool {
+        if self.active_message_peer(message_id) != Some(peer_id) {
+            return false;
+        }
+        self.active_media_tracker().mark_failed(message_id, error)
+    }
 }
 
 #[cfg(test)]

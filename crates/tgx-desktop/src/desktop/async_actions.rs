@@ -30,6 +30,7 @@ use super::{Desktop, Message};
 impl Desktop {
     /// Handle a batch of push-delivered runtime events without blocking the UI.
     pub(super) fn handle_runtime_events(&mut self, events: Vec<Event>) -> Task<Message> {
+        let manager_events = events.clone();
         let mut effects = EventSyncEffects::default();
         let mut screen_changed = false;
         let mut incoming_chunks = Vec::new();
@@ -77,6 +78,8 @@ impl Desktop {
         for command in effects.commands {
             tasks.push(self.dispatch_command(command));
         }
+
+        tasks.push(self.handle_download_manager_runtime_events(&manager_events));
 
         if let Some(store) = store.clone() {
             if !effects.outbox_upserted.is_empty() || !effects.outbox_removed.is_empty() {
@@ -646,25 +649,7 @@ impl Desktop {
     }
 
     pub(super) fn download_media_non_blocking(&mut self, message_id: MessageId) -> Task<Message> {
-        let Some(app) = self.app.as_mut() else {
-            return Task::none();
-        };
-        let Some(command) = app.main.active_media_download_command(message_id) else {
-            return Task::none();
-        };
-        let Some(runtime) = app.runtime.clone() else {
-            self.status_error = Some(MessageKey::MainErrorTitle);
-            return Task::none();
-        };
-        if let Ok(req_id) = runtime.try_send(command.clone()) {
-            app.main.note_active_download_request(req_id, message_id);
-            self.sync_message_scroll();
-            return Task::none();
-        }
-        Task::perform(
-            async move { (message_id, runtime.send(command).await) },
-            |(message_id, result)| Message::DownloadRequestStarted { message_id, result },
-        )
+        self.enqueue_download_for_active_message(message_id)
     }
 
     pub(super) fn confirm_clear_cache_non_blocking(&mut self) -> Task<Message> {

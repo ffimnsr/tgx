@@ -376,6 +376,27 @@ impl MediaTracker {
         Some(message_id)
     }
 
+    /// Reflect a completed managed download even when the request was started
+    /// outside the currently mounted chat view.
+    pub fn mark_downloaded(&mut self, message_id: MessageId, path: String) -> bool {
+        let Some(state) = self.states.get_mut(&message_id) else {
+            return false;
+        };
+        state.request_id = None;
+        state.phase = MediaPhase::Downloaded { path };
+        true
+    }
+
+    /// Reflect a failed managed download on a visible media bubble.
+    pub fn mark_failed(&mut self, message_id: MessageId, error: String) -> bool {
+        let Some(state) = self.states.get_mut(&message_id) else {
+            return false;
+        };
+        state.request_id = None;
+        state.phase = MediaPhase::Failed { error };
+        true
+    }
+
     pub fn download_command(&self, peer_id: PeerId, message: &Message) -> Option<Command> {
         let state = self.state_for(message)?;
         if !state.can_download() {

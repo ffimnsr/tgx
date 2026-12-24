@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use tgx_core::api::{ApiError, HistoryDirection};
 use tgx_core::model::{
@@ -13,6 +14,9 @@ use tokio::sync::mpsc;
 /// Boxed future used by the backend trait so both real and fake backends stay
 /// object-free while remaining `Send + 'static` for actor tasks.
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
+
+/// Throttled byte-progress callback for a managed file download.
+pub type DownloadProgressCallback = Arc<dyn Fn(u64, Option<u64>) + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DialogPage {
@@ -240,6 +244,15 @@ pub trait RuntimeBackend: Clone + Send + Sync + 'static {
         peer_id: PeerId,
         message_id: MessageId,
         target_path: String,
+    ) -> BoxFuture<Result<Option<u64>, ApiError>>;
+    /// Download a message attachment to `target_path` using parallel range
+    /// fetches with resumable partial state and throttled progress updates.
+    fn download_media_file(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        target_path: String,
+        progress: DownloadProgressCallback,
     ) -> BoxFuture<Result<Option<u64>, ApiError>>;
     fn download_media_thumbnail(
         &self,

@@ -442,9 +442,24 @@ fn settings_section_body<'a>(
             col = col
                 .push(info_kv(
                     &app.label(MessageKey::SettingsRowDownloadDir),
-                    app.storage.download_dir.clone(),
+                    super::downloads_actions::effective_download_dir(app)
+                        .to_string_lossy()
+                        .into_owned(),
                     palette,
                 ))
+                .push(
+                    button(
+                        row![
+                            icon(Icon::FolderOpen, 16.0, style::color(palette.colors.accent)),
+                            text("Change downloads folder").size(14),
+                        ]
+                        .spacing(8.0)
+                        .align_y(Alignment::Center),
+                    )
+                    .on_press(Message::DownloadChangeDefaultLocation)
+                    .padding(Padding::from([10.0, 14.0]))
+                    .style(move |_, status| style::secondary_button(&palette, status)),
+                )
                 .push(info_kv(
                     &app.label(MessageKey::SettingsRowRetention),
                     format!("{} days", app.storage.retention_days),

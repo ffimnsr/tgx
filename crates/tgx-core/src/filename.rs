@@ -74,6 +74,16 @@ pub fn partial_download_path(out_path: &Path) -> PathBuf {
     out_path.with_file_name(filename)
 }
 
+/// Sidecar file that records completed segments for a `.part` download.
+pub fn partial_download_state_path(part_path: &Path) -> PathBuf {
+    let mut filename = part_path
+        .file_name()
+        .map(|name| name.to_os_string())
+        .unwrap_or_default();
+    filename.push(".state");
+    part_path.with_file_name(filename)
+}
+
 /// Choose a non-colliding `name (N).ext` path using a caller-supplied existence
 /// probe. Returns `base_path` when it is already free.
 pub fn choose_suffix_output_path(

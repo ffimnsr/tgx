@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
-use grammers_client::media::Media as GrammersMedia;
+use grammers_client::media::{Downloadable, Media as GrammersMedia};
 use grammers_client::tl;
 use grammers_client::{Client, InvocationError};
 use grammers_session::types::PeerRef;
@@ -80,28 +80,24 @@ pub async fn resolve_media_file_location(
     let media = message
         .media()
         .ok_or_else(|| anyhow!("Message {} has no streamable media", message_id))?;
+    media_file_location(&media)
+}
 
-    match media {
-        GrammersMedia::Document(doc) => {
-            let Some(tl::enums::Document::Document(raw_doc)) = doc.raw.document else {
-                return Err(anyhow!("Document payload is empty"));
-            };
-            let location = tl::enums::InputFileLocation::InputDocumentFileLocation(
-                tl::types::InputDocumentFileLocation {
-                    id: raw_doc.id,
-                    access_hash: raw_doc.access_hash,
-                    file_reference: raw_doc.file_reference,
-                    thumb_size: String::new(),
-                },
-            );
-            Ok(MediaFileLocation {
-                location,
-                dc_id: raw_doc.dc_id,
-                total_size: u64::try_from(raw_doc.size).ok(),
-            })
-        }
-        _ => Err(anyhow!("Media type does not support range streaming")),
-    }
+/// Resolve a downloadable grammers media value into a raw TL file location.
+/// Supports documents (including stickers) and photos; unsupported media
+/// kinds return an error so callers can fall back to the sequential downloader.
+pub fn media_file_location(media: &GrammersMedia) -> Result<MediaFileLocation> {
+    let location = media
+        .to_raw_input_location()
+        .ok_or_else(|| anyhow!("Media type does not support range streaming"))?;
+    let dc_id = media
+        .dc_id()
+        .ok_or_else(|| anyhow!("Media datacenter is unavailable for range streaming"))?;
+    Ok(MediaFileLocation {
+        location,
+        dc_id,
+        total_size: Downloadable::size(media).and_then(|size| u64::try_from(size).ok()),
+    })
 }
 
 /// Fetch one aligned byte range using an already resolved file location.

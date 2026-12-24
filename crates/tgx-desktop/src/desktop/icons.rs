@@ -51,10 +51,13 @@ pub enum Icon {
     ZoomOut,
     Flame,
     Comment,
+    Play,
+    Pause,
+    FolderOpen,
 }
 
 impl Icon {
-    const ALL: [Icon; 43] = [
+    const ALL: [Icon; 46] = [
         Self::Menu,
         Self::Back,
         Self::Close,
@@ -98,6 +101,9 @@ impl Icon {
         Self::ZoomOut,
         Self::Flame,
         Self::Comment,
+        Self::Play,
+        Self::Pause,
+        Self::FolderOpen,
     ];
 
     fn svg_handle(self) -> svg::Handle {
@@ -244,6 +250,15 @@ impl Icon {
             }
             Self::Comment => {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>"#
+            }
+            Self::Play => {
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>"#
+            }
+            Self::Pause => {
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="8" y1="5" x2="8" y2="19"/><line x1="16" y1="5" x2="16" y2="19"/></svg>"#
+            }
+            Self::FolderOpen => {
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H3z"/><path d="M3 10h18l-2 9H5z"/></svg>"#
             }
         }
     }

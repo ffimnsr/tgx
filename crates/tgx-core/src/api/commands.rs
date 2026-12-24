@@ -168,6 +168,13 @@ pub enum Command {
         peer_id: PeerId,
         message_id: MessageId,
     },
+    /// Managed download to a user-visible destination with parallel range
+    /// fetches, resumable partial state, and progress events.
+    DownloadMediaFile {
+        peer_id: PeerId,
+        message_id: MessageId,
+        target_path: String,
+    },
     DownloadThumbnail {
         peer_id: PeerId,
         message_id: MessageId,
@@ -372,6 +379,7 @@ impl Command {
             Self::ForwardMessages { .. } => "ForwardMessages",
             Self::SendTyping { .. } => "SendTyping",
             Self::DownloadMedia { .. } => "DownloadMedia",
+            Self::DownloadMediaFile { .. } => "DownloadMediaFile",
             Self::DownloadThumbnail { .. } => "DownloadThumbnail",
             Self::StreamMediaChunk { .. } => "StreamMediaChunk",
             Self::CancelDownload { .. } => "CancelDownload",

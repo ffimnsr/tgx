@@ -43,6 +43,15 @@ pub fn media_cache_dir() -> StoreResult<PathBuf> {
     Ok(cache_dir()?.join("media"))
 }
 
+/// User-facing downloads directory. Falls back to `<data_dir>/downloads` when
+/// the platform has no configured downloads folder.
+pub fn downloads_dir() -> StoreResult<PathBuf> {
+    if let Some(dir) = dirs::download_dir() {
+        return Ok(dir);
+    }
+    Ok(data_dir()?.join("downloads"))
+}
+
 /// Create `path` (and parents) and enforce `0700` on POSIX.
 pub fn ensure_private_dir(path: &Path) -> StoreResult<()> {
     fs::create_dir_all(path).map_err(|e| StoreError::io(path, e))?;

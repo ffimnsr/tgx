@@ -39,6 +39,20 @@ pub fn folder_rail<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Messa
         ))
         .style(move |_, status| style::thin_scrollable(&palette, status));
 
+    let downloads_btn = button(
+        column![
+            icon(Icon::Download, 20.0, icon_tint),
+            text("Downloads".to_string()).size(10).color(icon_tint),
+        ]
+        .spacing(4.0)
+        .align_x(Alignment::Center)
+        .width(Fill),
+    )
+    .on_press(Message::OpenDownloads)
+    .width(Fill)
+    .padding(Padding::from([10.0, 4.0]))
+    .style(move |_, status| style::rail_button(&palette, false, status));
+
     let settings_btn = button(
         column![
             icon(Icon::Settings, 20.0, icon_tint),
@@ -58,7 +72,7 @@ pub fn folder_rail<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Messa
     .padding(Padding::from([10.0, 4.0]))
     .style(move |_, status| style::rail_button(&palette, false, status));
 
-    let rail_col = column![menu_btn, scrollable_folders, settings_btn]
+    let rail_col = column![menu_btn, scrollable_folders, downloads_btn, settings_btn]
         .height(Fill)
         .width(Fill);
 

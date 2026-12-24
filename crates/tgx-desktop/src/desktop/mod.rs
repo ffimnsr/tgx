@@ -5,6 +5,9 @@ mod async_actions;
 mod chat_cache;
 mod comment_scroll;
 mod community_actions;
+#[cfg(test)]
+mod download_tests;
+mod downloads_actions;
 mod icons;
 mod image_cache;
 mod interactions;
@@ -25,6 +28,7 @@ mod views_chat_list;
 mod views_comments;
 mod views_community;
 mod views_context_menu;
+mod views_downloads;
 mod views_drawer;
 mod views_info;
 mod views_main;
@@ -328,7 +332,8 @@ impl Desktop {
                 } else {
                     Task::none()
                 };
-                Task::batch([self.after_app_change(), prewarm])
+                let downloads = self.load_downloads_task();
+                Task::batch([self.after_app_change(), prewarm, downloads])
             }
             Message::AppReturned(shared, error) => {
                 self.app = take_app(&shared);
@@ -370,20 +375,7 @@ impl Desktop {
             Message::DiskThumbnailsReady { peer_id, thumbs } => {
                 self.handle_disk_thumbnails_ready(peer_id, thumbs)
             }
-            Message::DownloadRequestStarted { message_id, result } => {
-                match result {
-                    Ok(req_id) => {
-                        if let Some(app) = self.app.as_mut() {
-                            app.main.note_active_download_request(req_id, message_id);
-                        }
-                        self.sync_message_scroll();
-                    }
-                    Err(_) => {
-                        self.status_error = Some(MessageKey::MainErrorTitle);
-                    }
-                }
-                Task::none()
-            }
+
             Message::CacheCleared(ok) => {
                 if ok {
                     self.status_error = None;
@@ -468,6 +460,33 @@ impl Desktop {
             Message::LoadOlder => self.load_older_non_blocking(),
             Message::SendComposer => self.send_composer_non_blocking(),
             Message::DownloadMedia(message_id) => self.download_media_non_blocking(message_id),
+            Message::RunMessageContextAction(
+                message_id,
+                tgx_desktop::message_list::MessageContextAction::Download,
+            ) => self.enqueue_download_from_context_menu(message_id),
+            message @ (Message::OpenDownloads
+            | Message::CloseDownloads
+            | Message::DownloadPause(_)
+            | Message::DownloadStart(_)
+            | Message::DownloadRemove(_)
+            | Message::DownloadMoveUp(_)
+            | Message::DownloadMoveDown(_)
+            | Message::DownloadChangeLocation(_)
+            | Message::DownloadChangeDefaultLocation
+            | Message::DownloadOpenFolder(_)
+            | Message::DownloadLocationInput(_)
+            | Message::DownloadLocationSubmit
+            | Message::DownloadLocationCancel
+            | Message::DownloadManagerStarted { .. }
+            | Message::DownloadPersisted { .. }
+            | Message::DownloadsLoaded(_)) => self.handle_download_manager_message(message),
+            Message::EscapePressed
+                if self.app.as_ref().is_some_and(|app| {
+                    app.main.downloads.open || app.main.downloads.location_editor.is_some()
+                }) =>
+            {
+                self.handle_download_escape()
+            }
             Message::ConfirmClearCache => self.confirm_clear_cache_non_blocking(),
             Message::LogoutConfirm => self.confirm_logout_non_blocking(),
             Message::RecoverRetry => match self.app.take() {

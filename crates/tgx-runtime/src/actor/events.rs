@@ -17,6 +17,9 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 {
                     self.active_initial_history = None;
                 }
+                if kind == RequestKind::DownloadMediaFile {
+                    self.emit(Event::DownloadStopped { request_id }).await;
+                }
                 if matches!(kind, RequestKind::SendText | RequestKind::SendFormattedText) {
                     if let Some(local_id) = self.send_requests.remove(&request_id) {
                         self.state.mark_send_failed(&local_id);
@@ -500,7 +503,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 self.emit(Event::MessageUpserted { message }).await;
             }
             (
-                RequestKind::DownloadMedia,
+                RequestKind::DownloadMedia | RequestKind::DownloadMediaFile,
                 ActorReply::Downloaded {
                     peer_id,
                     message_id,

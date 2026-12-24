@@ -6,6 +6,7 @@ use tgx_core::model::{
 };
 
 use tgx_desktop::composer::formatting::{FormatStyle, SchedulePreset};
+use tgx_desktop::download_manager::DownloadId;
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::menu::SettingsSection;
 use tgx_desktop::message_list::{LinkTarget, MessageContextAction};
@@ -37,10 +38,7 @@ pub enum Message {
         peer_id: PeerId,
         thumbs: Vec<(MessageId, String)>,
     },
-    DownloadRequestStarted {
-        message_id: MessageId,
-        result: Result<RequestId, ApiError>,
-    },
+
     CacheCleared(bool),
     AccountsSynced(Vec<AccountRecord>),
     ChatSearchStarted(Result<RequestId, ApiError>),
@@ -199,6 +197,29 @@ pub enum Message {
     CloseInlineResults,
     DismissCallbackAlert,
     DownloadMedia(MessageId),
+    OpenDownloads,
+    CloseDownloads,
+    DownloadPause(DownloadId),
+    DownloadStart(DownloadId),
+    DownloadRemove(DownloadId),
+    DownloadMoveUp(DownloadId),
+    DownloadMoveDown(DownloadId),
+    DownloadChangeLocation(DownloadId),
+    DownloadChangeDefaultLocation,
+    DownloadOpenFolder(Option<DownloadId>),
+    DownloadLocationInput(String),
+    DownloadLocationSubmit,
+    DownloadLocationCancel,
+    DownloadManagerStarted {
+        id: DownloadId,
+        request_id: RequestId,
+        result: Result<(), ApiError>,
+    },
+    DownloadPersisted {
+        id: DownloadId,
+        store_id: Option<i64>,
+    },
+    DownloadsLoaded(Vec<tgx_store::state::DownloadRecord>),
     PlayMedia(MessageId),
     PlayerTogglePlayPause,
     PlayerSeekFraction(f64),

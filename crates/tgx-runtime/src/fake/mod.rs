@@ -18,8 +18,8 @@ use tgx_core::model::{
 use tgx_core::session::{SessionLock, SessionOptions};
 
 use crate::backend::{
-    BoxFuture, CommentPage, DialogPage, EmailCodeInfo, HistoryPage, PasswordOutcome,
-    QrLoginOutcome, RuntimeBackend, SessionInfo, SignInOutcome, UpdateEnvelope,
+    BoxFuture, CommentPage, DialogPage, DownloadProgressCallback, EmailCodeInfo, HistoryPage,
+    PasswordOutcome, QrLoginOutcome, RuntimeBackend, SessionInfo, SignInOutcome, UpdateEnvelope,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +135,11 @@ pub enum FakeCall {
         path: String,
     },
     DownloadMedia {
+        peer_id: PeerId,
+        message_id: MessageId,
+        path: String,
+    },
+    DownloadMediaFile {
         peer_id: PeerId,
         message_id: MessageId,
         path: String,
@@ -296,6 +301,7 @@ struct FakeState {
     media_results: VecDeque<Result<Message, ApiError>>,
     upload_results: VecDeque<Result<Message, ApiError>>,
     download_results: VecDeque<Result<Option<u64>, ApiError>>,
+    media_download_delay: Option<std::time::Duration>,
     thumbnail_results: VecDeque<Result<Option<u64>, ApiError>>,
     stream_chunk_results: VecDeque<Result<tgx_core::api::raw_tl_stream::StreamChunk, ApiError>>,
     album_results: VecDeque<Result<Vec<Message>, ApiError>>,
@@ -376,6 +382,7 @@ impl FakeBackend {
             media_results: VecDeque::new(),
             upload_results: VecDeque::new(),
             download_results: VecDeque::new(),
+            media_download_delay: None,
             thumbnail_results: VecDeque::new(),
             stream_chunk_results: VecDeque::new(),
             album_results: VecDeque::new(),
@@ -638,6 +645,14 @@ impl FakeBackend {
     pub fn push_download(&self, result: Result<Option<u64>, ApiError>) {
         lock_push(&self.state, |state| {
             state.download_results.push_back(result)
+        });
+    }
+
+    /// Slow down managed file downloads so cancellation/pause tests can
+    /// observe an in-flight transfer deterministically.
+    pub fn set_media_download_delay(&self, delay: std::time::Duration) {
+        lock_push(&self.state, |state| {
+            state.media_download_delay = Some(delay)
         });
     }
 

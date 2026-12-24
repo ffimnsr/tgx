@@ -116,6 +116,10 @@ enum ActorOp {
         record: DownloadRecord,
         reply: Reply<i64>,
     },
+    RemoveDownload {
+        id: i64,
+        reply: Reply<bool>,
+    },
     UpsertMediaCache {
         entry: MediaCacheEntry,
         reply: Reply<()>,
@@ -274,6 +278,10 @@ fn handle_op(store: &Store, op: ActorOp) -> bool {
         }
         ActorOp::UpsertDownload { record, reply } => {
             let result = in_tx(conn, |tx| state::upsert_download(tx, &record));
+            let _ = reply.send(result);
+        }
+        ActorOp::RemoveDownload { id, reply } => {
+            let result = in_tx(conn, |tx| state::remove_download(tx, id));
             let _ = reply.send(result);
         }
         ActorOp::UpsertMediaCache { entry, reply } => {
@@ -602,6 +610,11 @@ impl StoreHandle {
 
     pub async fn upsert_download(&self, record: DownloadRecord) -> StoreResult<i64> {
         self.request(|reply| ActorOp::UpsertDownload { record, reply })
+            .await
+    }
+
+    pub async fn remove_download(&self, id: i64) -> StoreResult<bool> {
+        self.request(|reply| ActorOp::RemoveDownload { id, reply })
             .await
     }
 

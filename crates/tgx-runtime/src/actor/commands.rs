@@ -607,6 +607,36 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     })
                 });
             }
+            Command::DownloadMediaFile {
+                peer_id,
+                message_id,
+                target_path,
+            } => {
+                let backend = self.backend.clone();
+                let event_tx = self.event_tx.clone();
+                let target_for_reply = target_path.clone();
+                let progress: crate::backend::DownloadProgressCallback =
+                    Arc::new(move |downloaded, total| {
+                        let _ = event_tx.try_send(Event::DownloadProgress {
+                            request_id,
+                            peer_id,
+                            message_id,
+                            downloaded,
+                            total,
+                        });
+                    });
+                self.spawn_request(request_id, RequestKind::DownloadMediaFile, async move {
+                    let bytes = backend
+                        .download_media_file(peer_id, message_id, target_path, progress)
+                        .await?;
+                    Ok(ActorReply::Downloaded {
+                        peer_id,
+                        message_id,
+                        path: target_for_reply,
+                        bytes,
+                    })
+                });
+            }
             Command::DownloadThumbnail {
                 peer_id,
                 message_id,

@@ -139,6 +139,7 @@ fn migrations_and_restart_persistence() {
                 downloaded_bytes: 10,
                 status: "done".into(),
                 error: None,
+                priority: 0,
             },
         )
         .unwrap();

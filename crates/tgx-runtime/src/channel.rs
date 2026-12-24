@@ -54,9 +54,19 @@ impl RuntimeHandle {
         self.command_tx.is_closed()
     }
 
-    /// Allocate the next request id and enqueue a command without blocking.
-    pub fn try_send(&self, command: Command) -> Result<RequestId, ApiError> {
-        let request_id = RequestId(self.next_request_id.fetch_add(1, Ordering::SeqCst));
+    /// Reserve the next correlation id so callers can record it before the
+    /// command reaches the runtime.
+    pub fn reserve_request_id(&self) -> RequestId {
+        RequestId(self.next_request_id.fetch_add(1, Ordering::SeqCst))
+    }
+
+    /// Enqueue a command that already owns a reserved request id without
+    /// blocking.
+    pub fn try_send_with_id(
+        &self,
+        request_id: RequestId,
+        command: Command,
+    ) -> Result<(), ApiError> {
         self.command_tx
             .try_send(RuntimeMessage::Command(CommandEnvelope {
                 request_id,
@@ -69,7 +79,13 @@ impl RuntimeHandle {
                 mpsc::error::TrySendError::Closed(_) => {
                     ApiError::Internal("runtime actor is closed".to_string())
                 }
-            })?;
+            })
+    }
+
+    /// Allocate the next request id and enqueue a command without blocking.
+    pub fn try_send(&self, command: Command) -> Result<RequestId, ApiError> {
+        let request_id = self.reserve_request_id();
+        self.try_send_with_id(request_id, command)?;
         Ok(request_id)
     }
 

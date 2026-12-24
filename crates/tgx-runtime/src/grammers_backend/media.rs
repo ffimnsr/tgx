@@ -1,6 +1,44 @@
 //! Media and message mutation operations for the grammers backend.
 
+use std::sync::Arc;
+
+use grammers_client::media::Downloadable;
+
 use super::*;
+use crate::backend::DownloadProgressCallback;
+use crate::download_engine::{download_segmented, is_file_reference_error, RangeFetcher};
+use tgx_core::api::raw_tl_stream::{
+    fetch_media_chunk_at, media_file_location, resolve_media_file_location, MediaFileLocation,
+};
+
+struct GrammersRangeFetcher {
+    client: Client,
+    source: MediaFileLocation,
+}
+
+impl RangeFetcher for GrammersRangeFetcher {
+    fn fetch(
+        &self,
+        offset: u64,
+        limit: usize,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, ApiError>> + Send>>
+    {
+        let client = self.client.clone();
+        let source = self.source.clone();
+        Box::pin(async move {
+            let chunk = fetch_media_chunk_at(&client, &source, offset, limit, REQUEST_TIMEOUT)
+                .await
+                .map_err(anyhow_error)?;
+            if chunk.offset != offset {
+                return Err(ApiError::Media(format!(
+                    "media range returned offset {} for requested offset {offset}",
+                    chunk.offset
+                )));
+            }
+            Ok(chunk.bytes)
+        })
+    }
+}
 
 impl GrammersBackend {
     pub(super) async fn send_media_impl(
@@ -58,6 +96,124 @@ impl GrammersBackend {
             .await
             .map_err(|error| ApiError::Media(error.to_string()))?;
         let size = std::fs::metadata(&target_path).ok().map(|meta| meta.len());
+        Ok(size)
+    }
+
+    pub(super) async fn download_media_file_impl(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        target_path: String,
+        progress: DownloadProgressCallback,
+    ) -> Result<Option<u64>, ApiError> {
+        let client = self.client().await?;
+        let peer_ref = self.resolve_peer_ref(peer_id).await?;
+        let target = std::path::PathBuf::from(&target_path);
+        if let Some(parent) = target.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|error| ApiError::Storage(error.to_string()))?;
+        }
+        let messages = client
+            .get_messages_by_id(peer_ref, &[message_id.0])
+            .await
+            .map_err(invocation_error)?;
+        let message = messages
+            .into_iter()
+            .flatten()
+            .next()
+            .ok_or_else(|| ApiError::NotFound("message not found".to_string()))?;
+        let media = message
+            .media()
+            .ok_or_else(|| ApiError::Media("message has no downloadable media".to_string()))?;
+        let key = (peer_id.0, message_id.0);
+        let source = match media_file_location(&media) {
+            Ok(source) => Some(source),
+            Err(_) => self.inner.stream_locations.lock().await.get(&key).cloned(),
+        };
+        let Some(source) = source else {
+            return self
+                .download_media_file_fallback(&message, &target_path, &progress)
+                .await;
+        };
+        self.inner
+            .stream_locations
+            .lock()
+            .await
+            .insert(key, source.clone());
+
+        let (total_size, source) = match source.total_size {
+            Some(size) => (size, source),
+            None => {
+                return self
+                    .download_media_file_fallback(&message, &target_path, &progress)
+                    .await;
+            }
+        };
+        let first = download_segmented(
+            &target,
+            total_size,
+            Arc::new(GrammersRangeFetcher {
+                client: client.clone(),
+                source: source.clone(),
+            }),
+            Arc::clone(&progress),
+        )
+        .await;
+        let size = match first {
+            Ok(size) => size,
+            Err(error) if is_file_reference_error(&error) => {
+                self.inner.stream_locations.lock().await.remove(&key);
+                let refreshed =
+                    resolve_media_file_location(&client, peer_ref, message_id, REQUEST_TIMEOUT)
+                        .await
+                        .map_err(anyhow_error)?;
+                let refreshed_size = refreshed.total_size.ok_or_else(|| {
+                    ApiError::Media("refreshed media has no known size".to_string())
+                })?;
+                let size = download_segmented(
+                    &target,
+                    refreshed_size,
+                    Arc::new(GrammersRangeFetcher {
+                        client: client.clone(),
+                        source: refreshed.clone(),
+                    }),
+                    Arc::clone(&progress),
+                )
+                .await?;
+                self.inner
+                    .stream_locations
+                    .lock()
+                    .await
+                    .insert(key, refreshed);
+                size
+            }
+            Err(error) => return Err(error),
+        };
+        progress(size, Some(size));
+        Ok(Some(size))
+    }
+
+    async fn download_media_file_fallback(
+        &self,
+        message: &grammers_client::message::Message,
+        target_path: &str,
+        progress: &DownloadProgressCallback,
+    ) -> Result<Option<u64>, ApiError> {
+        let known_size = message
+            .media()
+            .and_then(|media| Downloadable::size(&media))
+            .and_then(|size| u64::try_from(size).ok());
+        progress(0, known_size);
+        message
+            .download_media(target_path)
+            .await
+            .map_err(|error| ApiError::Media(error.to_string()))?;
+        let size = tokio::fs::metadata(target_path)
+            .await
+            .ok()
+            .map(|meta| meta.len());
+        progress(size.unwrap_or(0), size.or(known_size));
         Ok(size)
     }
 

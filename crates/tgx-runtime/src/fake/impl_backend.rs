@@ -558,6 +558,16 @@ impl RuntimeBackend for FakeBackend {
         self.download_media_impl(peer_id, message_id, target_path)
     }
 
+    fn download_media_file(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        target_path: String,
+        progress: DownloadProgressCallback,
+    ) -> BoxFuture<Result<Option<u64>, ApiError>> {
+        self.download_media_file_impl(peer_id, message_id, target_path, progress)
+    }
+
     fn download_media_thumbnail(
         &self,
         peer_id: PeerId,

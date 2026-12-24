@@ -15,6 +15,7 @@ mod avatars;
 pub mod backend;
 pub mod channel;
 mod convert;
+mod download_engine;
 pub mod fake;
 pub mod grammers_backend;
 mod service_text;

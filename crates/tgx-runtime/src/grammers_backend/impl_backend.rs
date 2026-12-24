@@ -501,6 +501,21 @@ impl RuntimeBackend for GrammersBackend {
         })
     }
 
+    fn download_media_file(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        target_path: String,
+        progress: DownloadProgressCallback,
+    ) -> BoxFuture<Result<Option<u64>, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            backend
+                .download_media_file_impl(peer_id, message_id, target_path, progress)
+                .await
+        })
+    }
+
     fn download_media_thumbnail(
         &self,
         peer_id: PeerId,

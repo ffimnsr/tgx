@@ -163,6 +163,13 @@ pub fn drawer_overlay<'a>(
             None,
         ))
         .push(drawer_row(
+            Icon::Download,
+            "Downloads".to_string(),
+            Message::OpenDownloads,
+            palette,
+            None,
+        ))
+        .push(drawer_row(
             Icon::User,
             app.label(MessageKey::MainMenuProfile),
             Message::OpenSettings(SettingsSection::Account),
