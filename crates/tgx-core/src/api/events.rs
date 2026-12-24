@@ -112,6 +112,24 @@ pub enum Event {
         peer_id: PeerId,
     },
 
+    // Comments
+    CommentsLoaded {
+        request_id: RequestId,
+        peer_id: PeerId,
+        message_id: MessageId,
+        discussion_peer_id: Option<PeerId>,
+        discussion_root_id: Option<MessageId>,
+        comments: Vec<Message>,
+        total_count: Option<u32>,
+        has_more: bool,
+    },
+    CommentsFailed {
+        request_id: RequestId,
+        peer_id: PeerId,
+        message_id: MessageId,
+        error: ApiError,
+    },
+
     // Messages
     MessageUpserted {
         message: Message,

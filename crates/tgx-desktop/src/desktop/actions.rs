@@ -88,6 +88,18 @@ impl Desktop {
                 app.main.chat_list.set_viewport(viewport);
             }
             Message::ScrollMessages(offset) => return self.handle_scroll_messages(offset),
+            Message::ScrollComments(offset) => return self.handle_scroll_comments(offset),
+            Message::CommentRowHeightMeasured {
+                peer_id,
+                revision,
+                index,
+                height,
+            } => {
+                return self.handle_comment_row_measured(peer_id, revision, index, height);
+            }
+            Message::CommentViewportHeightMeasured(height) => {
+                return self.handle_comment_viewport_measured(height);
+            }
             Message::RowHeightMeasured {
                 peer_id,
                 revision,
@@ -307,6 +319,28 @@ impl Desktop {
             }
             Message::CloseMessageContextMenu => {
                 app.main.chat_pane.close_context_menu();
+            }
+            Message::OpenComments(message_id) => {
+                if let Some(command) = app.main.open_comments(message_id) {
+                    self.reset_comments_scroll();
+                    return self.dispatch_command(command);
+                }
+            }
+            Message::CloseComments => {
+                app.main.close_comments();
+                self.reset_comments_scroll();
+                self.sync_message_scroll();
+                return self.force_message_scroll_restore();
+            }
+            Message::RetryComments => {
+                if let Some(command) = app.main.retry_comments() {
+                    return self.dispatch_command(command);
+                }
+            }
+            Message::LoadOlderComments => {
+                if let Some(command) = app.main.load_older_comments() {
+                    return self.dispatch_command(command);
+                }
             }
             Message::RunMessageContextAction(message_id, action) => {
                 app.main.chat_pane.close_context_menu();
@@ -553,9 +587,7 @@ impl Desktop {
                 let opened = app.open_photo_viewer_for_message(message_id);
                 let is_photo = app
                     .main
-                    .chat_pane
-                    .media
-                    .get(message_id)
+                    .active_media_state(message_id)
                     .is_some_and(|state| state.kind == tgx_core::model::MediaKind::Photo);
                 if opened && is_photo {
                     return self.download_media_non_blocking(message_id);
@@ -816,7 +848,7 @@ impl Desktop {
                 app.main.bots.callback_alert = None;
             }
             Message::PlayMedia(message_id) => {
-                let Some(peer_id) = app.main.chat_pane.peer_id else {
+                let Some(peer_id) = app.main.active_message_peer(message_id) else {
                     return Task::none();
                 };
                 if self.player.is_active_for(peer_id, message_id) {
@@ -826,7 +858,7 @@ impl Desktop {
                     }
                     return Task::none();
                 }
-                let Some(msg) = app.main.chat_pane.message(message_id).cloned() else {
+                let Some(msg) = app.main.active_message(message_id).cloned() else {
                     return Task::none();
                 };
                 let Some(media) = msg.media.clone() else {
@@ -849,9 +881,7 @@ impl Desktop {
                 let is_video = target.is_video();
                 let downloaded_path = app
                     .main
-                    .chat_pane
-                    .media
-                    .get(message_id)
+                    .active_media_state(message_id)
                     .and_then(|s| match &s.phase {
                         tgx_desktop::message_list::MediaPhase::Downloaded { path } => {
                             Some(std::path::PathBuf::from(path))
@@ -946,6 +976,11 @@ impl Desktop {
                     return self.force_message_scroll_restore();
                 } else if app.viewer().is_some() {
                     app.viewer_close();
+                    return self.force_message_scroll_restore();
+                } else if app.main.comments.is_some() {
+                    app.main.close_comments();
+                    self.reset_comments_scroll();
+                    self.sync_message_scroll();
                     return self.force_message_scroll_restore();
                 } else if app.logout.visible {
                     app.cancel_logout();

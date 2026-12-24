@@ -6,8 +6,8 @@ use grammers_client::update::Update as GrammersUpdate;
 use grammers_session::types::PeerId as SessionPeerId;
 
 use tgx_core::model::{
-    AccountId, Dialog, FolderId, Media, MediaId, MediaKind, Message, MessageEntity, MessageId,
-    Peer, PeerId, PeerKind,
+    AccountId, Dialog, FolderId, Media, MediaId, MediaKind, Message, MessageComments,
+    MessageEntity, MessageId, Peer, PeerId, PeerKind,
 };
 
 use crate::backend::BackendUpdate;
@@ -158,13 +158,15 @@ pub(crate) fn convert_message(message: &grammers_client::message::Message) -> Me
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let reactions = match &message.raw {
-        grammers_client::tl::enums::Message::Message(raw) => raw
-            .reactions
-            .as_ref()
-            .map(tgx_core::api::raw_tl_reactions::convert_message_reactions)
-            .unwrap_or_default(),
-        _ => Vec::new(),
+    let (reactions, comments) = match &message.raw {
+        grammers_client::tl::enums::Message::Message(raw) => (
+            raw.reactions
+                .as_ref()
+                .map(tgx_core::api::raw_tl_reactions::convert_message_reactions)
+                .unwrap_or_default(),
+            raw.replies.as_ref().and_then(convert_message_replies),
+        ),
+        _ => (Vec::new(), None),
     };
     Message {
         id: MessageId(message.id()),
@@ -183,9 +185,22 @@ pub(crate) fn convert_message(message: &grammers_client::message::Message) -> Me
             .action()
             .map(|action| crate::service_text::render_service_action(message, action)),
         reactions,
+        comments,
         send_state: tgx_core::model::SendState::Sent,
         local_id: None,
     }
+}
+
+fn convert_message_replies(
+    replies: &grammers_client::tl::enums::MessageReplies,
+) -> Option<MessageComments> {
+    let grammers_client::tl::enums::MessageReplies::Replies(replies) = replies;
+    if !replies.comments && replies.replies <= 0 {
+        return None;
+    }
+    Some(MessageComments {
+        count: replies.replies.max(0) as u32,
+    })
 }
 
 pub(crate) fn convert_entity(

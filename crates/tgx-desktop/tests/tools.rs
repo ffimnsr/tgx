@@ -46,6 +46,7 @@ fn chat_message(id: i32, text: &str, entities: Vec<MessageEntity>) -> Message {
         outbound: false,
         service: None,
         reactions: Vec::new(),
+        comments: None,
         send_state: SendState::Sent,
         local_id: None,
     }
@@ -246,6 +247,7 @@ async fn desktop_tools_flow_translates_opens_instant_view_and_uses_picker() {
         outbound: true,
         service: None,
         reactions: Vec::new(),
+        comments: None,
         send_state: SendState::Sent,
         local_id: None,
     };

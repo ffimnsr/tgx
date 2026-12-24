@@ -56,6 +56,7 @@ pub fn message_at(peer_id: i64, id: i32, date: i64, text: &str) -> Message {
         outbound: false,
         service: None,
         reactions: Vec::new(),
+        comments: None,
         send_state: SendState::Sent,
         local_id: None,
     }

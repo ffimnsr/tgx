@@ -10,6 +10,7 @@ use tgx_core::session::unix_timestamp;
 use crate::banner::ConnectionBanner;
 use crate::bots::BotUiState;
 use crate::chat_list::{ChatContextAction, ChatListState, ContextActionOutcome};
+use crate::comments::CommentsThreadState;
 use crate::community::CommunityState;
 use crate::composer::formatting::ScheduledState;
 use crate::composer::ComposerState;
@@ -104,6 +105,7 @@ pub struct MainState {
     pub folder_id: Option<FolderId>,
     pub chat_list: ChatListState,
     pub chat_pane: ChatPaneState,
+    pub comments: Option<CommentsThreadState>,
     pub community: CommunityState,
     pub history_cache: Vec<(PeerId, Vec<Message>)>,
     pub news: NewsState,
@@ -140,6 +142,7 @@ impl MainState {
             folder_id: None,
             chat_list: ChatListState::new(),
             chat_pane: ChatPaneState::default(),
+            comments: None,
             community: CommunityState::default(),
             history_cache: Vec::new(),
             news: NewsState::default(),
@@ -223,6 +226,7 @@ impl MainState {
     }
 
     pub fn open_chat(&mut self, peer_id: PeerId) {
+        self.comments = None;
         if self
             .chat_pane
             .peer_id
@@ -326,6 +330,10 @@ impl MainState {
     }
 
     pub fn back(&mut self) -> bool {
+        if self.comments.take().is_some() {
+            self.refresh_screens();
+            return true;
+        }
         if self.layout.mode == LayoutMode::Narrow {
             if self.narrow_stack.len() > 1 {
                 self.narrow_stack.pop();
@@ -491,7 +499,48 @@ impl MainState {
             self.message_search.on_results(*request_id, query, messages);
         }
         let mut commands = self.chat_pane.apply_event(event);
+        if let Some(comments) = self.comments.as_mut() {
+            comments.apply_event(event);
+        }
         match event {
+            Event::CommentsLoaded {
+                request_id,
+                peer_id,
+                message_id,
+                discussion_peer_id,
+                discussion_root_id,
+                comments,
+                total_count,
+                has_more,
+            } => {
+                if let Some(thread) = self.comments.as_mut() {
+                    if thread.origin_peer_id == *peer_id && thread.origin_message_id == *message_id
+                    {
+                        thread.request_id = Some(*request_id);
+                        thread.apply_loaded(
+                            *discussion_peer_id,
+                            *discussion_root_id,
+                            comments,
+                            *total_count,
+                            *has_more,
+                        );
+                    }
+                }
+            }
+            Event::CommentsFailed {
+                request_id,
+                peer_id,
+                message_id,
+                ..
+            } => {
+                if let Some(thread) = self.comments.as_mut() {
+                    if thread.origin_peer_id == *peer_id && thread.origin_message_id == *message_id
+                    {
+                        thread.request_id = Some(*request_id);
+                        thread.apply_failed();
+                    }
+                }
+            }
             Event::NewsFeedLoaded { page, .. } => {
                 self.news.apply_page(page);
                 if self.news.open {
@@ -710,302 +759,4 @@ impl MainState {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::chat_list::{ChatListState, ChatRow};
-    use crate::i18n::MessageKey;
-    use crate::overlay::OverlayKind;
-    use crate::shortcuts::{Key, KeyChord, SendBehavior, ShortcutMap};
-    use tgx_core::model::{Dialog, Peer, PeerKind};
-
-    fn dialog(id: i64) -> Dialog {
-        Dialog {
-            peer_id: PeerId(id),
-            folder_id: None,
-            pinned: false,
-            unread_count: 0,
-            read_inbox_max_id: 0,
-            read_outbox_max_id: 0,
-            last_message_id: Some(MessageId(id as i32)),
-            last_message_date: Some(100),
-            mute_until: None,
-            sort_key: 100,
-        }
-    }
-
-    fn peer(id: i64, name: &str) -> Peer {
-        Peer {
-            id: PeerId(id),
-            kind: PeerKind::User,
-            username: None,
-            display_name: name.to_string(),
-            phone: None,
-            avatar_ref: None,
-        }
-    }
-
-    fn state_with_chats(width: u32) -> MainState {
-        let mut state = MainState::new(width);
-        state.chat_list.apply_dialogs(
-            vec![dialog(10), dialog(11)],
-            vec![peer(10, "A"), peer(11, "B")],
-        );
-        state.refresh_screens();
-        state
-    }
-
-    #[test]
-    fn resize_selects_expected_panes_for_each_layout_mode() {
-        let mut state = state_with_chats(1400);
-        state.open_chat(PeerId(10));
-        let wide = state.visible_panes();
-        assert!(wide.folder_rail && wide.chat_list && wide.chat_pane);
-
-        assert_eq!(state.apply_width(900), LayoutMode::Medium);
-        let medium = state.visible_panes();
-        assert!(!medium.folder_rail && medium.chat_list && medium.chat_pane);
-        state.open_info(InfoPanel::ChatInfo);
-        assert!(state.visible_panes().info_panel);
-
-        assert_eq!(state.apply_width(600), LayoutMode::Narrow);
-        let narrow = state.visible_panes();
-        assert!(!narrow.folder_rail && !narrow.chat_list && narrow.info_panel);
-        assert_eq!(state.narrow_stack.last(), Some(&NarrowPane::Info));
-        assert!(state.back());
-        assert!(state.visible_panes().chat_pane);
-        assert_eq!(state.narrow_stack.last(), Some(&NarrowPane::Chat));
-    }
-
-    #[test]
-    fn narrow_back_stack_transitions_between_panes() {
-        let mut state = state_with_chats(600);
-        assert!(state.visible_panes().chat_list);
-        state.open_chat(PeerId(10));
-        assert!(state.visible_panes().chat_pane);
-        state.open_info(InfoPanel::ChatInfo);
-        assert!(state.visible_panes().info_panel);
-        assert!(state.back());
-        assert!(state.visible_panes().chat_pane);
-        assert!(state.back());
-        assert!(state.visible_panes().chat_list);
-        assert!(!state.back());
-    }
-
-    #[test]
-    fn wide_and_medium_info_panel_and_back_behavior() {
-        let mut state = state_with_chats(1400);
-        state.open_chat(PeerId(10));
-        state.open_info(InfoPanel::Profile);
-        assert!(state.visible_panes().info_panel);
-        assert!(state.back());
-        assert!(state.visible_panes().chat_pane);
-        assert!(state.back());
-        assert!(!state.visible_panes().chat_pane);
-        assert!(!state.back());
-    }
-
-    #[test]
-    fn overlay_stack_esc_closes_top_before_background() {
-        let mut state = state_with_chats(1400);
-        state.open_chat(PeerId(10));
-        state.open_info(InfoPanel::ChatInfo);
-        let route = state.activate_menu(MenuAction::Profile);
-        assert_eq!(route, MenuRoute::Overlay(OverlayKind::ProfileEditor));
-        assert_eq!(state.overlays.len(), 1);
-        assert_eq!(
-            state.apply_shortcut(Shortcut::CloseOverlay),
-            ShortcutOutcome::Handled
-        );
-        assert!(state.overlays.is_empty());
-        assert!(state.info_panel.is_some());
-        assert_eq!(
-            state.apply_shortcut(Shortcut::CloseOverlay),
-            ShortcutOutcome::Handled
-        );
-        assert!(state.info_panel.is_none());
-    }
-
-    #[test]
-    fn shortcuts_cycle_chats_and_focus_search_and_settings() {
-        let mut state = state_with_chats(1400);
-        assert_eq!(
-            state.apply_shortcut(Shortcut::FocusSearch),
-            ShortcutOutcome::Handled
-        );
-        assert_eq!(state.focus, MainFocus::Search);
-        assert_eq!(
-            state.apply_shortcut(Shortcut::NextChat),
-            ShortcutOutcome::Handled
-        );
-        assert_eq!(state.chat_pane.peer_id, Some(PeerId(10)));
-        assert_eq!(
-            state.apply_shortcut(Shortcut::NextChat),
-            ShortcutOutcome::Handled
-        );
-        assert_eq!(state.chat_pane.peer_id, Some(PeerId(11)));
-        assert_eq!(
-            state.apply_shortcut(Shortcut::PreviousChat),
-            ShortcutOutcome::Handled
-        );
-        assert_eq!(state.chat_pane.peer_id, Some(PeerId(10)));
-        assert_eq!(
-            state.apply_shortcut(Shortcut::OpenSettings),
-            ShortcutOutcome::Handled
-        );
-        assert_eq!(state.settings, Some(SettingsSection::Account));
-
-        let map = ShortcutMap::new(SendBehavior::EnterSends);
-        assert_eq!(
-            map.resolve(KeyChord::plain(Key::Enter)),
-            Some(Shortcut::Send)
-        );
-        assert_eq!(
-            map.resolve(KeyChord::ctrl_or_cmd(Key::Enter)),
-            Some(Shortcut::Newline)
-        );
-    }
-
-    #[test]
-    fn menu_routes_open_settings_and_overlays() {
-        let mut state = state_with_chats(1400);
-        state.open_menu();
-        assert!(state.menu.open);
-        assert_eq!(
-            state.activate_menu(MenuAction::Settings),
-            MenuRoute::Settings(SettingsSection::Account)
-        );
-        assert_eq!(state.settings, Some(SettingsSection::Account));
-        assert_eq!(
-            state.activate_menu(MenuAction::Accounts),
-            MenuRoute::Overlay(OverlayKind::AccountSwitcher)
-        );
-        assert_eq!(state.overlays.len(), 1);
-        assert_eq!(
-            state.activate_menu(MenuAction::Logout),
-            MenuRoute::LogoutPrompt
-        );
-    }
-
-    #[test]
-    fn connection_events_update_banner_and_refresh_on_reconnect() {
-        let mut state = state_with_chats(1400);
-        assert_eq!(state.banner.message_key(), Some(MessageKey::Offline));
-        state.apply_event(&Event::ConnectionChanged {
-            state: ConnectionState::Reconnecting,
-        });
-        assert_eq!(
-            state.banner.message_key(),
-            Some(MessageKey::MainReconnectingBanner)
-        );
-        state.apply_event(&Event::ConnectionChanged {
-            state: ConnectionState::Connected,
-        });
-        assert!(!state.banner.visible());
-        state.apply_event(&Event::ConnectionChanged {
-            state: ConnectionState::Reconnecting,
-        });
-        let commands = state.apply_event(&Event::Reconnected {
-            request_id: tgx_core::api::RequestId(1),
-        });
-        assert_eq!(commands, vec![Command::RefreshDialogs]);
-        assert!(!state.banner.visible());
-    }
-
-    #[test]
-    fn switching_chats_restores_in_memory_history() {
-        let mut state = state_with_chats(1400);
-        state.open_chat(PeerId(10));
-        let cached = Message {
-            id: MessageId(1),
-            peer_id: PeerId(10),
-            sender_id: None,
-            date: 1,
-            edit_date: None,
-            text: "cached".into(),
-            entities: Vec::new(),
-            media: None,
-            reply_to_message_id: None,
-            grouped_id: None,
-            forward_from: None,
-            outbound: false,
-            service: None,
-            reactions: Vec::new(),
-            send_state: tgx_core::model::SendState::Sent,
-            local_id: None,
-        };
-        state.apply_cached_history(PeerId(10), vec![cached.clone()]);
-        state.open_chat(PeerId(11));
-        state.open_chat(PeerId(10));
-        assert!(state.chat_pane.cached_loaded);
-        assert_eq!(state.chat_pane.messages, vec![cached]);
-    }
-
-    #[test]
-    fn selection_prepares_cached_and_live_history_and_mark_read() {
-        let mut state = state_with_chats(1400);
-        state.open_chat(PeerId(10));
-        assert_eq!(
-            state.mark_read_command(PeerId(10)),
-            Some(Command::MarkRead {
-                peer_id: PeerId(10),
-                up_to_message_id: MessageId(10),
-            })
-        );
-        assert_eq!(
-            state.load_history_command(PeerId(10)),
-            Command::LoadHistory {
-                peer_id: PeerId(10),
-                anchor: None,
-                limit: HISTORY_PAGE_LIMIT,
-                direction: HistoryDirection::Older,
-            }
-        );
-        let cached = Message {
-            id: MessageId(1),
-            peer_id: PeerId(10),
-            sender_id: None,
-            date: 1,
-            edit_date: None,
-            text: "cached".into(),
-            entities: Vec::new(),
-            media: None,
-            reply_to_message_id: None,
-            grouped_id: None,
-            forward_from: None,
-            outbound: false,
-            service: None,
-            reactions: Vec::new(),
-            send_state: tgx_core::model::SendState::Sent,
-            local_id: None,
-        };
-        state.apply_cached_history(PeerId(10), vec![cached.clone()]);
-        assert!(state.chat_pane.cached_loaded);
-        assert_eq!(state.chat_pane.messages, vec![cached]);
-        assert!(state.chat_pane.loading_history);
-        state.apply_event(&Event::HistoryPageLoaded {
-            request_id: tgx_core::api::RequestId(2),
-            peer_id: PeerId(10),
-            messages: Vec::new(),
-            has_more: false,
-        });
-        assert!(!state.chat_pane.loading_history);
-        assert!(state.chat_pane.history_loaded);
-        assert_eq!(state.chat_pane.messages.len(), 1);
-    }
-
-    #[test]
-    fn helper_row_and_context_action_are_reachable() {
-        let mut state = state_with_chats(1400);
-        assert_eq!(
-            state.context_action(PeerId(10), ChatContextAction::MarkRead),
-            ContextActionOutcome::Command(Command::MarkRead {
-                peer_id: PeerId(10),
-                up_to_message_id: MessageId(10),
-            })
-        );
-        let rows: Vec<ChatRow> = state.chat_list.rows();
-        assert_eq!(rows.len(), 2);
-        let _ = ChatListState::new();
-        let _ = state.last_message_id(PeerId(10));
-    }
-}
+mod tests;

@@ -123,6 +123,7 @@ stable.
 | `view_state.rs` | Loading/empty/error render states for every main pane |
 | `error_boundary.rs` | Startup/store/runtime recovery screen and actions |
 | `chat_list/` | Chat list state (`mod.rs`), row/folder view models and context actions (`rows.rs`), virtualization range math (`virtualize.rs`), debounced local search (`search.rs`) |
+| `comments.rs` | Channel post comment-thread state, page loading, older-page paging, and active comments/chat media resolution |
 | `message_list/` | History reducer/pagination/actions (`mod.rs`), virtualized list (`virtualize.rs`), bubble rows/grouping (`rows.rs`), rich text/links (`rich_text.rs`), media states (`media.rs`), actions (`actions.rs`), selection (`selection.rs`), read debounce (`read.rs`), accessibility (`accessibility.rs`), 10k perf fixture (`perf.rs`) |
 | `composer/` | Composer state/send plan (`mod.rs`), keyboard/IME (`keyboard.rs`), drafts (`draft.rs`), outbox reconciliation (`outbox.rs`), send boundary (`send_boundary.rs`), attachments (`attachments.rs`), upload queue (`upload.rs`), typing debounce (`typing.rs`) |
 | `media/` | Cache/LRU/path safety (`cache.rs`), off-thread decode and limits (`decode.rs`), photo viewer (`viewer.rs`), resumable download engine (`transfer.rs`), upload pipeline (`upload.rs`), security classification (`security.rs`), large-file fixture (`perf.rs`) |

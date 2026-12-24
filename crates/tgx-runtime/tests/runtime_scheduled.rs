@@ -30,6 +30,7 @@ async fn formatted_and_scheduled_messages_roundtrip_through_runtime() {
         outbound: true,
         service: None,
         reactions: Vec::new(),
+        comments: None,
         send_state: SendState::Pending,
         local_id: None,
     };

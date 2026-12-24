@@ -10,6 +10,7 @@ use iced::{
 };
 
 use tgx_core::model::{MediaKind, SendState};
+use tgx_desktop::comments::comments_label;
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::message_list::{MessageBubble, MessageListItem};
 use tgx_desktop::theme::ThemePalette;
@@ -360,6 +361,18 @@ pub(super) fn message_row_key(item: Option<&MessageListItem>) -> MessageRowKey {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BubbleView {
+    Chat,
+    Comments,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BubbleRowOptions {
+    show_sender: bool,
+    view: BubbleView,
+}
+
 pub(super) fn message_item<'a>(
     state: &'a Desktop,
     items: &'a [MessageListItem],
@@ -367,6 +380,44 @@ pub(super) fn message_item<'a>(
     app: &'a App,
     palette: ThemePalette,
     show_sender: bool,
+) -> Element<'a, Message> {
+    message_item_with_view(
+        state,
+        items,
+        index,
+        app,
+        palette,
+        show_sender,
+        BubbleView::Chat,
+    )
+}
+
+pub(super) fn comment_item<'a>(
+    state: &'a Desktop,
+    items: &'a [MessageListItem],
+    index: usize,
+    app: &'a App,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    message_item_with_view(
+        state,
+        items,
+        index,
+        app,
+        palette,
+        true,
+        BubbleView::Comments,
+    )
+}
+
+pub(super) fn message_item_with_view<'a>(
+    state: &'a Desktop,
+    items: &'a [MessageListItem],
+    index: usize,
+    app: &'a App,
+    palette: ThemePalette,
+    show_sender: bool,
+    view: BubbleView,
 ) -> Element<'a, Message> {
     match items.get(index) {
         Some(MessageListItem::DateSeparator { label, .. }) => {
@@ -409,9 +460,9 @@ pub(super) fn message_item<'a>(
                 bubble,
                 app,
                 palette,
-                show_sender,
                 shimmer_phase,
                 decode_priority,
+                BubbleRowOptions { show_sender, view },
             )
         }
         Some(MessageListItem::Album { bubbles, .. }) => album_row(
@@ -421,6 +472,7 @@ pub(super) fn message_item<'a>(
             show_sender,
             state.shimmer_phase(),
             state.media_decode_priority(index),
+            view == BubbleView::Chat,
         ),
         None => space().into(),
     }
@@ -431,10 +483,12 @@ fn bubble_row<'a>(
     bubble: &'a MessageBubble,
     app: &'a App,
     palette: ThemePalette,
-    show_sender: bool,
     shimmer_phase: f32,
     decode_priority: u64,
+    options: BubbleRowOptions,
 ) -> Element<'a, Message> {
+    let BubbleRowOptions { show_sender, view } = options;
+    let chat_mode = view == BubbleView::Chat;
     let outbound = bubble.header.outbound;
     let accent = style::color(palette.colors.accent);
     let secondary = style::color(palette.colors.text_secondary);
@@ -539,8 +593,7 @@ fn bubble_row<'a>(
         } else {
             content = content.push(bubble_media_card(
                 state,
-                bubble.message_id,
-                media,
+                bubble,
                 app,
                 palette,
                 shimmer_phase,
@@ -582,43 +635,68 @@ fn bubble_row<'a>(
                 .color(style::color(palette.colors.status_error)),
         );
     }
+    if chat_mode {
+        if let Some(count) = bubble.comment_count {
+            let accent = style::color(palette.colors.accent);
+            content = content.push(
+                button(
+                    row![
+                        icon(Icon::Comment, 13.0, accent),
+                        text(comments_label(count)).size(12).color(accent),
+                    ]
+                    .spacing(6.0)
+                    .align_y(Alignment::Center),
+                )
+                .on_press(Message::OpenComments(bubble.message_id))
+                .padding(Padding::from([2.0, 4.0]))
+                .style(move |_, status| style::bubble_action_button(&palette, status)),
+            );
+        }
+    }
 
-    let reactions =
-        views_community::reaction_chips(bubble.message_id, &bubble.reactions, app, palette);
+    let reactions = if chat_mode {
+        views_community::reaction_chips(bubble.message_id, &bubble.reactions, app, palette)
+    } else {
+        space().into()
+    };
     let mut trailing = Column::new().spacing(4.0);
-    if let Some(picker) = views_community::reaction_picker(bubble.message_id, app, palette) {
-        trailing = trailing.push(picker);
+    if chat_mode {
+        if let Some(picker) = views_community::reaction_picker(bubble.message_id, app, palette) {
+            trailing = trailing.push(picker);
+        }
     }
-    if let Some(entry) = app
-        .main
-        .tools
-        .translation(bubble.peer_id, bubble.message_id)
-    {
-        trailing = trailing.push(views_tools::translation_view(
-            bubble.message_id,
-            entry,
-            palette,
-        ));
-    }
-    if let Some(rows) = app
-        .main
-        .bots
-        .inline_markup(bubble.peer_id, bubble.message_id)
-    {
-        trailing = trailing.push(inline_keyboard_view(
-            bubble.peer_id,
-            bubble.message_id,
-            rows,
-            palette,
-        ));
+    if chat_mode {
+        if let Some(entry) = app
+            .main
+            .tools
+            .translation(bubble.peer_id, bubble.message_id)
+        {
+            trailing = trailing.push(views_tools::translation_view(
+                bubble.message_id,
+                entry,
+                palette,
+            ));
+        }
+        if let Some(rows) = app
+            .main
+            .bots
+            .inline_markup(bubble.peer_id, bubble.message_id)
+        {
+            trailing = trailing.push(inline_keyboard_view(
+                bubble.peer_id,
+                bubble.message_id,
+                rows,
+                palette,
+            ));
+        }
     }
 
-    let footer = bubble_footer(bubble, app, palette);
+    let footer = bubble_footer(bubble, app, palette, chat_mode);
     let mut col = Column::new().spacing(4.0);
     col = col.push(MessageTail::new(content, reactions, footer, trailing, 4.0));
 
-    let is_selected = app.main.chat_pane.selection.is_selected(bubble.message_id);
-    let selection_active = app.main.chat_pane.selection.active;
+    let is_selected = chat_mode && app.main.chat_pane.selection.is_selected(bubble.message_id);
+    let selection_active = chat_mode && app.main.chat_pane.selection.active;
     let media_width = media_bubble_width(bubble);
     if media_width.is_some() {
         col = col.width(Fill);
@@ -638,14 +716,20 @@ fn bubble_row<'a>(
         bubble_card = bubble_card.width(width);
     }
 
-    let mut interactive = mouse_area(bubble_card)
-        .on_right_press(Message::OpenMessageContextMenu(bubble.message_id))
-        .on_double_click(Message::OpenSelectText(bubble.message_id));
-    if selection_active {
-        interactive = interactive.on_press(Message::ToggleMessageSelection(bubble.message_id));
-    }
+    let card = bubble_card.into();
+    let interactive: Element<'a, Message> = if chat_mode {
+        let mut interactive = mouse_area(card)
+            .on_right_press(Message::OpenMessageContextMenu(bubble.message_id))
+            .on_double_click(Message::OpenSelectText(bubble.message_id));
+        if selection_active {
+            interactive = interactive.on_press(Message::ToggleMessageSelection(bubble.message_id));
+        }
+        interactive.into()
+    } else {
+        card
+    };
 
-    align_bubble(interactive.into(), bubble, outbound, show_sender)
+    align_bubble(interactive, bubble, outbound, show_sender)
 }
 
 pub(super) fn align_bubble<'a>(
@@ -681,6 +765,7 @@ pub(super) fn bubble_footer<'a>(
     bubble: &'a MessageBubble,
     app: &'a App,
     palette: ThemePalette,
+    show_actions: bool,
 ) -> Element<'a, Message> {
     let outbound = bubble.header.outbound;
     let meta_color = if outbound && style::is_dark(&palette) {
@@ -721,19 +806,21 @@ pub(super) fn bubble_footer<'a>(
         }
     }
 
-    meta = meta
-        .push(
-            button(icon(Icon::Reply, 11.0, reply_tint))
-                .on_press(Message::ReplyTo(bubble.message_id))
-                .padding(Padding::from([2.0, 5.0]))
-                .style(move |_, status| style::bubble_action_button(&palette, status)),
-        )
-        .push(
-            button(text("⋯").size(11).color(reply_tint))
-                .on_press(Message::OpenMessageContextMenu(bubble.message_id))
-                .padding(Padding::from([2.0, 5.0]))
-                .style(move |_, status| style::bubble_action_button(&palette, status)),
-        );
+    if show_actions {
+        meta = meta
+            .push(
+                button(icon(Icon::Reply, 11.0, reply_tint))
+                    .on_press(Message::ReplyTo(bubble.message_id))
+                    .padding(Padding::from([2.0, 5.0]))
+                    .style(move |_, status| style::bubble_action_button(&palette, status)),
+            )
+            .push(
+                button(text("⋯").size(11).color(reply_tint))
+                    .on_press(Message::OpenMessageContextMenu(bubble.message_id))
+                    .padding(Padding::from([2.0, 5.0]))
+                    .style(move |_, status| style::bubble_action_button(&palette, status)),
+            );
+    }
 
     stack.push(meta).into()
 }

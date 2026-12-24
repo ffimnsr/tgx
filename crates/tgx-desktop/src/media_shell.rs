@@ -156,24 +156,22 @@ impl App {
     }
 
     pub fn open_photo_viewer_for_message(&mut self, message_id: MessageId) -> bool {
-        let items: Vec<ViewerItem> =
-            self.main
-                .chat_pane
-                .messages
-                .iter()
-                .filter_map(|message| {
-                    let media = message.media.as_ref()?;
-                    let path =
-                        self.main.chat_pane.media.get(message.id).and_then(|state| {
-                            viewer_item_path(state, media.kind == MediaKind::Photo)
-                        });
-                    Some(ViewerItem {
-                        message_id: message.id,
-                        media_id: media.id.clone(),
-                        path,
-                    })
+        let items: Vec<ViewerItem> = self
+            .main
+            .active_messages()
+            .iter()
+            .filter_map(|message| {
+                let media = message.media.as_ref()?;
+                let state = self.main.active_media_state(message.id);
+                let path =
+                    state.and_then(|state| viewer_item_path(state, media.kind == MediaKind::Photo));
+                Some(ViewerItem {
+                    message_id: message.id,
+                    media_id: media.id.clone(),
+                    path,
                 })
-                .collect();
+            })
+            .collect();
         let index = items
             .iter()
             .position(|item| item.message_id == message_id)
@@ -183,21 +181,32 @@ impl App {
 
     /// Refresh open viewer item paths after thumbnails or full downloads land.
     pub fn sync_viewer_media_paths(&mut self) {
-        let main = &mut self.main;
-        if main.viewer.is_none() {
-            return;
-        }
-        for item in &mut main.viewer.as_mut().expect("viewer checked").items {
-            let is_photo = main
-                .chat_pane
-                .message(item.message_id)
-                .and_then(|message| message.media.as_ref())
-                .is_some_and(|media| media.kind == MediaKind::Photo);
-            item.path = main
-                .chat_pane
-                .media
-                .get(item.message_id)
-                .and_then(|state| viewer_item_path(state, is_photo));
+        let paths: Vec<(MessageId, Option<String>)> = {
+            let main = &self.main;
+            let Some(viewer) = main.viewer.as_ref() else {
+                return;
+            };
+            viewer
+                .items
+                .iter()
+                .map(|item| {
+                    let is_photo = main
+                        .active_message(item.message_id)
+                        .and_then(|message| message.media.as_ref())
+                        .is_some_and(|media| media.kind == MediaKind::Photo);
+                    let path = main
+                        .active_media_state(item.message_id)
+                        .and_then(|state| viewer_item_path(state, is_photo));
+                    (item.message_id, path)
+                })
+                .collect()
+        };
+        if let Some(viewer) = self.main.viewer.as_mut() {
+            for item in &mut viewer.items {
+                if let Some((_, path)) = paths.iter().find(|(id, _)| *id == item.message_id) {
+                    item.path = path.clone();
+                }
+            }
         }
     }
 

@@ -34,6 +34,20 @@ impl RawSession {
     }
 }
 
+/// One page of comment reply message ids plus the server-reported thread size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawReplyPage {
+    pub ids: Vec<i32>,
+    pub total: Option<u32>,
+}
+
+/// Discussion peer and root message for a channel post's comment thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RawDiscussionInfo {
+    pub peer_ref: PeerRef,
+    pub root_id: i32,
+}
+
 /// Fetch one page of comment reply message ids for a channel post.
 pub async fn get_reply_ids(
     client: &Client,
@@ -44,6 +58,29 @@ pub async fn get_reply_ids(
     limit: i32,
     timeout: Option<Duration>,
 ) -> Result<Vec<i32>> {
+    Ok(get_reply_page(
+        client,
+        peer_ref,
+        msg_id,
+        offset_id,
+        offset_date,
+        limit,
+        timeout,
+    )
+    .await?
+    .ids)
+}
+
+/// Fetch one page of comment reply ids and the total thread count when supplied.
+pub async fn get_reply_page(
+    client: &Client,
+    peer_ref: PeerRef,
+    msg_id: i32,
+    offset_id: i32,
+    offset_date: i32,
+    limit: i32,
+    timeout: Option<Duration>,
+) -> Result<RawReplyPage> {
     let response = run_request(
         timeout,
         "Comment thread request timed out",
@@ -62,16 +99,24 @@ pub async fn get_reply_ids(
     .await
     .with_context(|| format!("Failed to fetch comments for message id={}", msg_id))??;
 
-    Ok(raw_message_ids(response))
+    let total = match &response {
+        tl::enums::messages::Messages::Slice(result) => Some(result.count.max(0) as u32),
+        tl::enums::messages::Messages::ChannelMessages(result) => Some(result.count.max(0) as u32),
+        _ => None,
+    };
+    Ok(RawReplyPage {
+        ids: raw_message_ids(response),
+        total,
+    })
 }
 
-/// Resolve the discussion peer for a channel post, falling back to `peer_ref`.
-pub async fn get_discussion_peer_ref(
+/// Resolve the discussion peer and root message for a channel post's comments.
+pub async fn get_discussion_info(
     client: &Client,
     peer_ref: PeerRef,
     msg_id: i32,
     timeout: Option<Duration>,
-) -> Result<PeerRef> {
+) -> Result<Option<RawDiscussionInfo>> {
     let response = run_request(
         timeout,
         "Discussion lookup timed out",
@@ -84,17 +129,42 @@ pub async fn get_discussion_peer_ref(
     .with_context(|| format!("Failed to resolve discussion for message id={}", msg_id))??;
 
     let tl::enums::messages::DiscussionMessage::Message(discussion) = response;
-
+    let root_id = discussion
+        .messages
+        .iter()
+        .find_map(|message| match message {
+            tl::enums::Message::Message(message) => Some(message.id),
+            tl::enums::Message::Service(message) => Some(message.id),
+            tl::enums::Message::Empty(_) => None,
+        });
+    let mut discussion_peer = None;
     for chat in discussion.chats {
         let peer = Peer::from_raw(client, chat);
         if let Ok(Some(reply_peer_ref)) = peer.to_ref().await {
             if reply_peer_ref.id != peer_ref.id {
-                return Ok(reply_peer_ref);
+                discussion_peer = Some(reply_peer_ref);
+                break;
             }
         }
     }
 
-    Ok(peer_ref)
+    Ok(match (discussion_peer, root_id) {
+        (Some(peer_ref), Some(root_id)) => Some(RawDiscussionInfo { peer_ref, root_id }),
+        _ => None,
+    })
+}
+
+/// Resolve the discussion peer for a channel post, falling back to `peer_ref`.
+pub async fn get_discussion_peer_ref(
+    client: &Client,
+    peer_ref: PeerRef,
+    msg_id: i32,
+    timeout: Option<Duration>,
+) -> Result<PeerRef> {
+    Ok(get_discussion_info(client, peer_ref, msg_id, timeout)
+        .await?
+        .map(|info| info.peer_ref)
+        .unwrap_or(peer_ref))
 }
 
 /// Load read-only dialog folders (chat filters). Editing folders stays deferred.

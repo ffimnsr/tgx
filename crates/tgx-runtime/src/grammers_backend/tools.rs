@@ -399,6 +399,7 @@ fn sticker_message(
         outbound: true,
         service: None,
         reactions: Vec::new(),
+        comments: None,
         send_state: SendState::Sent,
         local_id: None,
     }

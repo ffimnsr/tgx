@@ -80,6 +80,13 @@ pub enum Command {
         peer_id: PeerId,
         message_id: MessageId,
     },
+    LoadComments {
+        peer_id: PeerId,
+        message_id: MessageId,
+        /// Oldest loaded comment id; `None` requests the latest page.
+        anchor: Option<MessageId>,
+        limit: u32,
+    },
     MarkRead {
         peer_id: PeerId,
         up_to_message_id: MessageId,
@@ -347,6 +354,7 @@ impl Command {
             Self::LoadFolders => "LoadFolders",
             Self::LoadHistory { .. } => "LoadHistory",
             Self::LoadMessage { .. } => "LoadMessage",
+            Self::LoadComments { .. } => "LoadComments",
             Self::MarkRead { .. } => "MarkRead",
             Self::SendText { .. } => "SendText",
             Self::SendFormattedText { .. } => "SendFormattedText",

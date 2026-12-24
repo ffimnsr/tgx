@@ -314,6 +314,21 @@ impl RuntimeBackend for GrammersBackend {
         Box::pin(async move { backend.load_message_impl(peer_id, message_id).await })
     }
 
+    fn load_comments(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        anchor: Option<MessageId>,
+        limit: u32,
+    ) -> BoxFuture<Result<CommentPage, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            backend
+                .load_comments_impl(peer_id, message_id, anchor, limit)
+                .await
+        })
+    }
+
     fn mark_read(
         &self,
         peer_id: PeerId,

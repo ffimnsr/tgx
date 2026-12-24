@@ -209,6 +209,7 @@ impl RuntimeState {
             outbound: true,
             service: None,
             reactions: Vec::new(),
+            comments: None,
             send_state: SendState::Pending,
             local_id: Some(local_id.clone()),
         };

@@ -48,6 +48,7 @@ pub struct MessageBubble {
     pub send_state: SendState,
     pub send_error: Option<String>,
     pub reactions: Vec<tgx_core::model::MessageReaction>,
+    pub comment_count: Option<u32>,
     pub album_id: Option<i64>,
     pub album_index: usize,
     pub album_len: usize,
@@ -450,6 +451,7 @@ fn build_bubble(
         send_state: message.send_state,
         send_error,
         reactions: message.reactions.clone(),
+        comment_count: message.comments.as_ref().map(|comments| comments.count),
         album_id: message.grouped_id,
         album_index,
         album_len,
@@ -578,6 +580,7 @@ mod tests {
             outbound: false,
             service: None,
             reactions: Vec::new(),
+            comments: None,
             send_state: SendState::Sent,
             local_id: None,
         }

@@ -649,14 +649,7 @@ impl Desktop {
         let Some(app) = self.app.as_mut() else {
             return Task::none();
         };
-        let Some(peer_id) = app.main.chat_pane.peer_id else {
-            return Task::none();
-        };
-        let Some(command) = app
-            .main
-            .chat_pane
-            .media_download_command(peer_id, message_id)
-        else {
+        let Some(command) = app.main.active_media_download_command(message_id) else {
             return Task::none();
         };
         let Some(runtime) = app.runtime.clone() else {
@@ -664,7 +657,7 @@ impl Desktop {
             return Task::none();
         };
         if let Ok(req_id) = runtime.try_send(command.clone()) {
-            app.main.chat_pane.note_download_request(req_id, message_id);
+            app.main.note_active_download_request(req_id, message_id);
             self.sync_message_scroll();
             return Task::none();
         }

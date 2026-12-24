@@ -5,7 +5,7 @@
 use iced::widget::{button, column, container, image, mouse_area, row, space, stack, text, Row};
 use iced::{Alignment, Border, Color, ContentFit, Element, Fill, Length, Padding};
 
-use tgx_core::model::{MediaKind, MessageId};
+use tgx_core::model::MediaKind;
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::media::format_size;
 use tgx_desktop::media::player::{format_media_time, PlaybackSnapshot, PlaybackStatus};
@@ -68,6 +68,7 @@ pub fn album_row<'a>(
     show_sender: bool,
     shimmer_phase: f32,
     decode_priority: u64,
+    show_actions: bool,
 ) -> Element<'a, Message> {
     let Some(first) = bubbles.first() else {
         return space().into();
@@ -126,7 +127,7 @@ pub fn album_row<'a>(
         inner = inner.push(text(caption).size(14));
     }
     inner = inner.push(
-        container(bubble_footer(first, app, palette))
+        container(bubble_footer(first, app, palette, show_actions))
             .width(Fill)
             .align_x(Alignment::End),
     );
@@ -290,13 +291,17 @@ fn with_video_overlay<'a>(visual: Element<'a, Message>, height: f32) -> Element<
 
 pub fn bubble_media_card<'a>(
     state: &'a Desktop,
-    message_id: MessageId,
-    media: &'a MediaViewState,
+    bubble: &'a MessageBubble,
     app: &'a App,
     palette: ThemePalette,
     shimmer_phase: f32,
     decode_priority: u64,
 ) -> Element<'a, Message> {
+    let Some(media) = bubble.media.as_ref() else {
+        return space().into();
+    };
+    let peer_id = bubble.peer_id;
+    let message_id = bubble.message_id;
     let secondary = style::color(palette.colors.text_secondary);
     let accent = style::color(palette.colors.accent);
     let is_photo = media.kind == MediaKind::Photo;
@@ -308,11 +313,7 @@ pub fn bubble_media_card<'a>(
 
     if is_audio || is_video {
         let snap = state.player.snapshot();
-        let active = app
-            .main
-            .chat_pane
-            .peer_id
-            .is_some_and(|peer_id| state.player.is_active_for(peer_id, message_id));
+        let active = state.player.is_active_for(peer_id, message_id);
         let playing = active && snap.status == PlaybackStatus::Playing;
         let buffering = active && snap.status == PlaybackStatus::Buffering;
 

@@ -6,6 +6,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             Completion::Cancelled { request_id, kind } => {
                 self.tokens.remove(&request_id);
                 self.translation_peers.remove(&request_id);
+                self.pending_comments.remove(&request_id);
                 self.pending_usernames.remove(&request_id);
                 if kind == RequestKind::LoadDialogs {
                     self.dialogs_in_flight = false;
@@ -44,6 +45,9 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 }
                 if !matches!(kind, RequestKind::TranslateMessages) {
                     self.translation_peers.remove(&request_id);
+                }
+                if !matches!(kind, RequestKind::LoadComments) {
+                    self.pending_comments.remove(&request_id);
                 }
                 match *result {
                     Ok(reply) => self.handle_reply(request_id, kind, reply).await,
@@ -256,6 +260,23 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     self.persist_message(&message).await;
                 }
                 self.emit(Event::MessageUpserted { message }).await;
+            }
+            (RequestKind::LoadComments, ActorReply::Comments(page)) => {
+                let (peer_id, message_id) = self
+                    .pending_comments
+                    .remove(&request_id)
+                    .unwrap_or((PeerId(0), MessageId(0)));
+                self.emit(Event::CommentsLoaded {
+                    request_id,
+                    peer_id,
+                    message_id,
+                    discussion_peer_id: page.discussion_peer_id,
+                    discussion_root_id: page.discussion_root_id,
+                    comments: page.comments,
+                    total_count: page.total_count,
+                    has_more: page.has_more,
+                })
+                .await;
             }
             (RequestKind::LoadNewsFeed, ActorReply::NewsFeed(page)) => {
                 self.emit(Event::NewsFeedLoaded { request_id, page }).await;
@@ -971,6 +992,19 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             RequestKind::LoadChatStatistics => {
                 self.emit(Event::ChatStatisticsFailed { request_id, error })
                     .await;
+            }
+            RequestKind::LoadComments => {
+                let (peer_id, message_id) = self
+                    .pending_comments
+                    .remove(&request_id)
+                    .unwrap_or((PeerId(0), MessageId(0)));
+                self.emit(Event::CommentsFailed {
+                    request_id,
+                    peer_id,
+                    message_id,
+                    error,
+                })
+                .await;
             }
             // Thumbnails are best-effort decoration; failures must not surface as user errors.
             RequestKind::DownloadThumbnail => {}

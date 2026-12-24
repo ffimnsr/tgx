@@ -19,6 +19,7 @@ fn message(id: i32, date: i64, text: &str) -> Message {
         outbound: false,
         service: None,
         reactions: Vec::new(),
+        comments: None,
         send_state: SendState::Sent,
         local_id: None,
     }
@@ -40,6 +41,7 @@ fn local_pending(local_id: &str, text: &str) -> Message {
         outbound: true,
         service: None,
         reactions: Vec::new(),
+        comments: None,
         send_state: SendState::Pending,
         local_id: Some(LocalMessageId(local_id.into())),
     }

@@ -25,6 +25,12 @@ pub enum SendState {
     Failed,
 }
 
+/// Channel post comment-thread metadata exposed by Telegram's `messageReplies`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageComments {
+    pub count: u32,
+}
+
 /// Protocol-independent message model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
@@ -53,6 +59,8 @@ pub struct Message {
     pub service: Option<String>,
     #[serde(default)]
     pub reactions: Vec<MessageReaction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comments: Option<MessageComments>,
     #[serde(default)]
     pub send_state: SendState,
     #[serde(default, skip_serializing_if = "Option::is_none")]

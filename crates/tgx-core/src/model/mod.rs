@@ -23,7 +23,7 @@ pub use dialog::Dialog;
 pub use folder::{dialog_matches_folder, Folder, FolderRule};
 pub use ids::{AccountId, FolderId, LocalMessageId, MediaId, MessageId, PeerId, RequestId};
 pub use media::{Media, MediaKind};
-pub use message::{Message, MessageEntity, SendState};
+pub use message::{Message, MessageComments, MessageEntity, SendState};
 pub use news::{NewsFeedPage, NewsFeedType, NewsPosition, NewsPost};
 pub use peer::{Peer, PeerKind};
 pub use tools::{
@@ -102,6 +102,7 @@ mod tests {
             outbound: true,
             service: None,
             reactions: Vec::new(),
+            comments: None,
             send_state: SendState::Pending,
             local_id: Some(LocalMessageId("local-1".to_string())),
         };

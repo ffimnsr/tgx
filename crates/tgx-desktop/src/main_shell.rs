@@ -880,6 +880,7 @@ pub fn message_from_record(record: MessageRecord, self_peer_id: Option<PeerId>) 
         outbound,
         service: record.service,
         reactions: Vec::new(),
+        comments: None,
         send_state: SendState::Sent,
         local_id: None,
     }

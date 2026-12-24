@@ -290,6 +290,7 @@ mod tests {
             outbound: true,
             service: None,
             reactions: Vec::new(),
+            comments: None,
             send_state: tgx_core::model::SendState::Sent,
             local_id: None,
         };

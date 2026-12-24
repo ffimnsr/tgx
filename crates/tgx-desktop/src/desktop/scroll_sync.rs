@@ -145,6 +145,7 @@ impl Desktop {
     }
 
     pub(super) fn sync_message_scroll(&mut self) {
+        self.sync_comments_scroll();
         let (media_updates, peer_updates) = match self.app.as_mut() {
             Some(app) => (
                 app.main.chat_pane.take_media_updates(),
@@ -537,6 +538,13 @@ impl Desktop {
     }
 
     pub(crate) fn message_scroll_task(&mut self) -> Task<Message> {
+        if self
+            .app
+            .as_ref()
+            .is_some_and(|app| app.main.comments.is_some())
+        {
+            return self.comment_scroll_task();
+        }
         let target = self.message_scroll.scroll_offset();
         if (target - self.applied_scroll_offset).abs() <= 0.5 {
             return Task::none();
@@ -547,6 +555,13 @@ impl Desktop {
     /// Re-send the current scroll offset after an overlay replaces and then
     /// remounts the chat scrollable subtree, whose fresh widget state starts at 0.
     pub(crate) fn force_message_scroll_restore(&mut self) -> Task<Message> {
+        if self
+            .app
+            .as_ref()
+            .is_some_and(|app| app.main.comments.is_some())
+        {
+            return self.force_comment_scroll_restore();
+        }
         let target = self.message_scroll.scroll_offset();
         self.emit_message_scroll_to(target)
     }
@@ -592,6 +607,7 @@ mod tests {
                 outbound: false,
                 service: None,
                 reactions: Vec::new(),
+                comments: None,
                 send_state: tgx_core::model::SendState::Sent,
                 local_id: None,
             });
@@ -620,6 +636,19 @@ mod tests {
             ),
             message_items: Vec::new(),
             message_index: HashMap::new(),
+            comment_scroll: VirtualList::estimated(
+                0,
+                DEFAULT_MESSAGE_ESTIMATE,
+                520.0,
+                MESSAGE_OVERSCAN,
+            ),
+            comment_items: Vec::new(),
+            last_comment_revision: 0,
+            last_comment_origin: None,
+            last_comment_peers_revision: 0,
+            applied_comment_scroll_offset: 0.0,
+            comment_scroll_targets: Vec::new(),
+            comment_stick_bottom: true,
             last_render_revision: 0,
             last_non_append_revision: 0,
             last_peers_revision: 0,
@@ -765,6 +794,7 @@ mod tests {
                     outbound: false,
                     service: None,
                     reactions: Vec::new(),
+                    comments: None,
                     send_state: tgx_core::model::SendState::Sent,
                     local_id: None,
                 });
@@ -811,6 +841,7 @@ mod tests {
             outbound: false,
             service: None,
             reactions: Vec::new(),
+            comments: None,
             send_state: tgx_core::model::SendState::Sent,
             local_id: None,
         }];

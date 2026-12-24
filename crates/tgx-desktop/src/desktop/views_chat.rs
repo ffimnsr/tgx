@@ -21,6 +21,7 @@ use super::icons::{icon, Icon};
 use super::style;
 use super::view::error_text;
 use super::views_bots::composer_bot_overlays;
+use super::views_comments;
 use super::views_context_menu::selection_action_bar;
 use super::views_messages::{message_item, message_row_key};
 use super::views_player::mini_player_bar;
@@ -35,6 +36,9 @@ pub fn chat_pane<'a>(
     app: &'a App,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
+    if app.main.comments.is_some() {
+        return views_comments::comments_pane(state, app, palette);
+    }
     let wallpaper = app.theme.wallpaper().map(str::to_string);
     let Some(peer_id) = app.main.chat_pane.peer_id else {
         let pill = container(

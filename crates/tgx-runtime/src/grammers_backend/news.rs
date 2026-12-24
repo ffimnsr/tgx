@@ -274,6 +274,7 @@ fn convert_raw_message(message: &tl::types::Message) -> Option<Message> {
         outbound: message.out,
         service: None,
         reactions,
+        comments: None,
         send_state: SendState::Sent,
         local_id: None,
     })

@@ -219,6 +219,7 @@ mod tests {
             outbound: false,
             service: None,
             reactions: Vec::new(),
+            comments: None,
             send_state: SendState::Sent,
             local_id: None,
         }

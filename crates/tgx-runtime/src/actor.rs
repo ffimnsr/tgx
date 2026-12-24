@@ -25,8 +25,8 @@ use tgx_store::chats::{DialogRecord, FolderRecord, PeerRecord};
 use tgx_store::messages::NewMessage;
 
 use crate::backend::{
-    BackendUpdate, DialogPage, EmailCodeInfo, HistoryPage, PasswordOutcome, QrLoginOutcome,
-    RuntimeBackend, SessionInfo, SignInOutcome, UpdateEnvelope,
+    BackendUpdate, CommentPage, DialogPage, EmailCodeInfo, HistoryPage, PasswordOutcome,
+    QrLoginOutcome, RuntimeBackend, SessionInfo, SignInOutcome, UpdateEnvelope,
 };
 use crate::channel::{RuntimeHandle, RuntimeMessage};
 use crate::state::{PendingRead, PendingSend, RuntimeState};
@@ -100,6 +100,7 @@ enum RequestKind {
     LoadFolders,
     LoadHistory,
     LoadMessage,
+    LoadComments,
     LoadNewsFeed,
     ReadNewsFeed,
     TranslateMessages,
@@ -213,6 +214,7 @@ enum ActorReply {
         peer_id: PeerId,
     },
     Message(Option<Message>),
+    Comments(CommentPage),
     Sent(Message),
     ScheduledSent {
         peer_id: PeerId,
@@ -316,6 +318,7 @@ struct RuntimeActor<B: RuntimeBackend> {
     latest_search: HashMap<SearchScope, RequestId>,
     search_scopes: HashMap<RequestId, SearchScope>,
     translation_peers: HashMap<RequestId, PeerId>,
+    pending_comments: HashMap<RequestId, (PeerId, MessageId)>,
     pending_usernames: HashMap<RequestId, String>,
     send_requests: HashMap<RequestId, LocalMessageId>,
     state: RuntimeState,
@@ -348,6 +351,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             latest_search: HashMap::new(),
             search_scopes: HashMap::new(),
             translation_peers: HashMap::new(),
+            pending_comments: HashMap::new(),
             pending_usernames: HashMap::new(),
             send_requests: HashMap::new(),
             state: RuntimeState::new(),

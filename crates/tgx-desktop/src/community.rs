@@ -457,6 +457,7 @@ mod tests {
                 count: 1,
                 chosen: true,
             }],
+            comments: None,
             send_state: SendState::Sent,
             local_id: None,
         }

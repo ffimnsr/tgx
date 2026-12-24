@@ -18,8 +18,8 @@ use tgx_core::model::{
 use tgx_core::session::{SessionLock, SessionOptions};
 
 use crate::backend::{
-    BoxFuture, DialogPage, EmailCodeInfo, HistoryPage, PasswordOutcome, QrLoginOutcome,
-    RuntimeBackend, SessionInfo, SignInOutcome, UpdateEnvelope,
+    BoxFuture, CommentPage, DialogPage, EmailCodeInfo, HistoryPage, PasswordOutcome,
+    QrLoginOutcome, RuntimeBackend, SessionInfo, SignInOutcome, UpdateEnvelope,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +46,12 @@ pub enum FakeCall {
     LoadMessage {
         peer_id: PeerId,
         message_id: MessageId,
+    },
+    LoadComments {
+        peer_id: PeerId,
+        message_id: MessageId,
+        anchor: Option<MessageId>,
+        limit: u32,
     },
     MarkRead {
         peer_id: PeerId,
@@ -272,6 +278,7 @@ struct FakeState {
     dialogs_results: VecDeque<Result<DialogPage, ApiError>>,
     history_results: VecDeque<Result<HistoryPage, ApiError>>,
     message_results: VecDeque<Result<Option<Message>, ApiError>>,
+    comments_results: VecDeque<Result<CommentPage, ApiError>>,
     mark_read_results: VecDeque<Result<(), ApiError>>,
     news_feed_results: VecDeque<Result<NewsFeedPage, ApiError>>,
     news_read_results: VecDeque<Result<(), ApiError>>,
@@ -351,6 +358,7 @@ impl FakeBackend {
             dialogs_results: VecDeque::new(),
             history_results: VecDeque::new(),
             message_results: VecDeque::new(),
+            comments_results: VecDeque::new(),
             mark_read_results: VecDeque::new(),
             news_feed_results: VecDeque::new(),
             news_read_results: VecDeque::new(),
@@ -529,6 +537,12 @@ impl FakeBackend {
 
     pub fn push_message(&self, result: Result<Option<Message>, ApiError>) {
         lock_push(&self.state, |state| state.message_results.push_back(result));
+    }
+
+    pub fn push_comments(&self, result: Result<CommentPage, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.comments_results.push_back(result)
+        });
     }
 
     pub fn push_mark_read(&self, result: Result<(), ApiError>) {

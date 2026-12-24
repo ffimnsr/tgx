@@ -96,19 +96,27 @@ impl Desktop {
     }
 
     pub(super) fn visible_media_thumbnail_commands(&mut self) -> Vec<Command> {
-        if let Some(app) = self.app.as_ref() {
-            if app.screen != Screen::Main {
-                return Vec::new();
-            }
-        } else {
+        let Some(app) = self.app.as_ref() else {
+            return Vec::new();
+        };
+        if app.screen != Screen::Main {
             return Vec::new();
         }
-        let range = self.message_scroll.visible_range();
-        let Some(items) = self.message_items.get(range.start..range.end) else {
+        let comments_open = app.main.comments.is_some();
+        let (range, scroll) = if comments_open {
+            (self.comment_scroll.visible_range(), &self.comment_scroll)
+        } else {
+            (self.message_scroll.visible_range(), &self.message_scroll)
+        };
+        let items_ref = if comments_open {
+            &self.comment_items
+        } else {
+            &self.message_items
+        };
+        let Some(items) = items_ref.get(range.start..range.end) else {
             return Vec::new();
         };
         let ordered = {
-            let scroll = &self.message_scroll;
             let viewport_center = scroll.scroll_offset() + scroll.viewport_height() * 0.5;
             visible_message_ids_by_center(items, range.start, |index| {
                 let top = scroll.offset_for(index);
@@ -119,7 +127,18 @@ impl Desktop {
         let Some(app) = self.app.as_mut() else {
             return Vec::new();
         };
-        let Some(peer_id) = app.main.chat_pane.peer_id else {
+        let peer_id = if comments_open {
+            let Some(thread) = app.main.comments.as_ref() else {
+                return Vec::new();
+            };
+            thread
+                .discussion_peer_id
+                .or(thread.list.peer_id)
+                .or(Some(thread.origin_peer_id))
+        } else {
+            app.main.chat_pane.peer_id
+        };
+        let Some(peer_id) = peer_id else {
             return Vec::new();
         };
         let now = Instant::now();
@@ -128,16 +147,16 @@ impl Desktop {
             if commands.len() >= MAX_THUMBNAIL_REQUESTS_PER_TICK {
                 break;
             }
-            let Some(media) = app.main.chat_pane.media.get(message_id) else {
-                continue;
-            };
-            if !is_thumbnail_kind(media.kind) || !needs_thumbnail(media) {
+            let needs = app
+                .main
+                .active_media_state(message_id)
+                .is_some_and(|media| is_thumbnail_kind(media.kind) && needs_thumbnail(media));
+            if !needs {
                 continue;
             }
             if app
                 .main
-                .chat_pane
-                .media
+                .active_media_tracker()
                 .request_thumbnail_at(message_id, now)
             {
                 commands.push(Command::DownloadThumbnail {
@@ -158,8 +177,7 @@ impl Desktop {
                 for command in commands {
                     if let Command::DownloadThumbnail { message_id, .. } = command {
                         app.main
-                            .chat_pane
-                            .media
+                            .active_media_tracker()
                             .cancel_thumbnail_request(message_id);
                     }
                 }
@@ -175,14 +193,13 @@ impl Desktop {
                 Ok(request_id) => {
                     if let Some(app) = self.app.as_mut() {
                         app.main
-                            .chat_pane
-                            .media
+                            .active_media_tracker()
                             .note_thumbnail_request(message_id, request_id);
                     }
                 }
                 Err(_) => {
                     if let Some(app) = self.app.as_mut() {
-                        app.main.chat_pane.media.on_thumbnail_failed(
+                        app.main.active_media_tracker().on_thumbnail_failed(
                             message_id,
                             None,
                             true,
@@ -196,9 +213,16 @@ impl Desktop {
     }
 
     pub(super) fn cancel_stale_thumbnail_requests(&mut self) {
-        let range = self.message_scroll.visible_range();
-        let keep = self
-            .message_items
+        let comments_open = self
+            .app
+            .as_ref()
+            .is_some_and(|app| app.main.comments.is_some());
+        let (range, items_ref) = if comments_open {
+            (self.comment_scroll.visible_range(), &self.comment_items)
+        } else {
+            (self.message_scroll.visible_range(), &self.message_items)
+        };
+        let keep = items_ref
             .get(range.start..range.end)
             .map(visible_message_id_set)
             .unwrap_or_default();
@@ -207,8 +231,7 @@ impl Desktop {
         };
         let stale = app
             .main
-            .chat_pane
-            .media
+            .active_media_tracker()
             .take_stale_thumbnail_requests(&keep);
         if stale.is_empty() {
             return;
@@ -227,7 +250,10 @@ impl Desktop {
         let Some(app) = self.app.as_mut() else {
             return;
         };
-        let stale = app.main.chat_pane.media.take_all_thumbnail_requests();
+        let stale = app
+            .main
+            .active_media_tracker()
+            .take_all_thumbnail_requests();
         if stale.is_empty() {
             return;
         }

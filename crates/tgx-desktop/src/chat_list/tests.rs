@@ -43,6 +43,7 @@ fn message(id: i64, peer_id: i64, text: &str) -> Message {
         outbound: false,
         service: None,
         reactions: Vec::new(),
+        comments: None,
         send_state: tgx_core::model::SendState::Sent,
         local_id: None,
     }

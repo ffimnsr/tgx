@@ -39,6 +39,7 @@ pub(super) fn message_from_record(record: tgx_store::messages::MessageRecord) ->
         outbound: record.outbound,
         service: record.service,
         reactions: Vec::new(),
+        comments: None,
         send_state: SendState::Sent,
         local_id: None,
     }

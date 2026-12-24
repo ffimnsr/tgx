@@ -334,6 +334,31 @@ impl RuntimeBackend for FakeBackend {
         })
     }
 
+    fn load_comments(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        anchor: Option<MessageId>,
+        limit: u32,
+    ) -> BoxFuture<Result<CommentPage, ApiError>> {
+        let state = Arc::clone(&self.state);
+        Box::pin(async move {
+            let mut guard = state
+                .lock()
+                .map_err(|_| ApiError::Internal("fake lock".into()))?;
+            guard.calls.push(FakeCall::LoadComments {
+                peer_id,
+                message_id,
+                anchor,
+                limit,
+            });
+            if guard.comments_results.is_empty() {
+                return Ok(CommentPage::default());
+            }
+            pop(&mut guard.comments_results, "LoadComments")
+        })
+    }
+
     fn mark_read(
         &self,
         peer_id: PeerId,
@@ -445,6 +470,7 @@ impl RuntimeBackend for FakeBackend {
                 outbound: true,
                 service: None,
                 reactions: Vec::new(),
+                comments: None,
                 send_state: if schedule_date.is_some() {
                     tgx_core::model::SendState::Pending
                 } else {

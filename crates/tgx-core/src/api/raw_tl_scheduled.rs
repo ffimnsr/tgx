@@ -155,6 +155,7 @@ pub async fn get_scheduled_history(
                 outbound: true,
                 service: None,
                 reactions: Vec::new(),
+                comments: None,
                 send_state: SendState::Pending,
                 local_id: None,
             });

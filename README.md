@@ -21,6 +21,7 @@ It signs in as your normal Telegram account and can download media from chats, c
 - Supports manifest export/import for checkpoints and batch results
 - Supports grouped-message and album downloads
 - Supports optional reply/comment-thread media downloads with `--include-comments`
+- Desktop app shows channel post comment counts and opens the linked comment thread with media previews, paging, and media viewing/download
 - Supports media selection with `--media-variant`
 - Supports templated filenames and output subdirectories
 - Supports metadata, caption, and hashing sidecars for downloaded files

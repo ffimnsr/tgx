@@ -281,6 +281,22 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     Ok(ActorReply::Message(message))
                 });
             }
+            Command::LoadComments {
+                peer_id,
+                message_id,
+                anchor,
+                limit,
+            } => {
+                self.pending_comments
+                    .insert(request_id, (peer_id, message_id));
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LoadComments, async move {
+                    let page = backend
+                        .load_comments(peer_id, message_id, anchor, limit)
+                        .await?;
+                    Ok(ActorReply::Comments(page))
+                });
+            }
             Command::MarkRead {
                 peer_id,
                 up_to_message_id,

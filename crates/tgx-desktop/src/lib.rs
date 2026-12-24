@@ -13,6 +13,7 @@ pub mod auth;
 pub mod banner;
 pub mod bots;
 pub mod chat_list;
+pub mod comments;
 pub mod community;
 pub mod composer;
 pub mod crypto;
@@ -64,6 +65,7 @@ pub use chat_list::{
     visible_range, ChatContextAction, ChatListState, ChatRow, ChatSearch, ContextActionOutcome,
     FolderTab, SearchPhase, VisibleRange,
 };
+pub use comments::{comments_label, CommentsThreadState, COMMENTS_PAGE_LIMIT};
 pub use composer::{
     Attachment, AttachmentKind, AttachmentState, ComposerKeyOutcome, ComposerSendPlan,
     ComposerState, DraftBuffer, DraftSnapshot, Outbox, OutboxEntry, OutboxStatus, PreparedText,

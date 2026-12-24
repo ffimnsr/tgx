@@ -3,6 +3,7 @@
 mod actions;
 mod async_actions;
 mod chat_cache;
+mod comment_scroll;
 mod community_actions;
 mod icons;
 mod image_cache;
@@ -21,6 +22,7 @@ mod views_auth;
 mod views_bots;
 mod views_chat;
 mod views_chat_list;
+mod views_comments;
 mod views_community;
 mod views_context_menu;
 mod views_drawer;
@@ -108,6 +110,14 @@ pub struct Desktop {
     pub(crate) message_scroll: VirtualList,
     message_items: Vec<MessageListItem>,
     message_index: HashMap<MessageId, usize>,
+    pub(crate) comment_scroll: VirtualList,
+    comment_items: Vec<MessageListItem>,
+    last_comment_revision: u64,
+    last_comment_origin: Option<(PeerId, MessageId)>,
+    last_comment_peers_revision: u64,
+    pub(crate) applied_comment_scroll_offset: f32,
+    pub(crate) comment_scroll_targets: Vec<f32>,
+    comment_stick_bottom: bool,
     last_render_revision: u64,
     last_non_append_revision: u64,
     last_peers_revision: u64,
@@ -159,6 +169,19 @@ impl Desktop {
             ),
             message_items: Vec::new(),
             message_index: HashMap::new(),
+            comment_scroll: VirtualList::estimated(
+                0,
+                DEFAULT_MESSAGE_ESTIMATE,
+                520.0,
+                MESSAGE_OVERSCAN,
+            ),
+            comment_items: Vec::new(),
+            last_comment_revision: 0,
+            last_comment_origin: None,
+            last_comment_peers_revision: 0,
+            applied_comment_scroll_offset: 0.0,
+            comment_scroll_targets: Vec::new(),
+            comment_stick_bottom: true,
             last_render_revision: 0,
             last_non_append_revision: 0,
             last_peers_revision: 0,
@@ -351,7 +374,7 @@ impl Desktop {
                 match result {
                     Ok(req_id) => {
                         if let Some(app) = self.app.as_mut() {
-                            app.main.chat_pane.note_download_request(req_id, message_id);
+                            app.main.note_active_download_request(req_id, message_id);
                         }
                         self.sync_message_scroll();
                     }
@@ -808,6 +831,14 @@ impl Desktop {
 
     pub(crate) fn message_scroll(&self) -> &VirtualList {
         &self.message_scroll
+    }
+
+    pub(crate) fn comment_scroll(&self) -> &VirtualList {
+        &self.comment_scroll
+    }
+
+    pub(crate) fn comment_items(&self) -> &[MessageListItem] {
+        &self.comment_items
     }
 
     pub(crate) fn message_items(&self) -> &[MessageListItem] {

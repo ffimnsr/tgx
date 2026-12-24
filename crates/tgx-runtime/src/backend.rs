@@ -28,6 +28,16 @@ pub struct HistoryPage {
     pub has_more: bool,
 }
 
+/// One page of channel-post comments represented in the discussion peer.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CommentPage {
+    pub discussion_peer_id: Option<PeerId>,
+    pub discussion_root_id: Option<MessageId>,
+    pub comments: Vec<Message>,
+    pub total_count: Option<u32>,
+    pub has_more: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QrLoginOutcome {
     Token { url: String, expires_unix: i64 },
@@ -170,6 +180,13 @@ pub trait RuntimeBackend: Clone + Send + Sync + 'static {
         peer_id: PeerId,
         message_id: MessageId,
     ) -> BoxFuture<Result<Option<Message>, ApiError>>;
+    fn load_comments(
+        &self,
+        peer_id: PeerId,
+        message_id: MessageId,
+        anchor: Option<MessageId>,
+        limit: u32,
+    ) -> BoxFuture<Result<CommentPage, ApiError>>;
     fn mark_read(
         &self,
         peer_id: PeerId,
