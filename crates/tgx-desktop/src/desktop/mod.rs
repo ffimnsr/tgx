@@ -459,11 +459,19 @@ impl Desktop {
             }
             Message::LoadOlder => self.load_older_non_blocking(),
             Message::SendComposer => self.send_composer_non_blocking(),
-            Message::DownloadMedia(message_id) => self.download_media_non_blocking(message_id),
+            Message::DownloadMedia(message_id) => {
+                let task = self.download_media_non_blocking(message_id);
+                self.sync_message_scroll();
+                Task::batch([task, self.message_scroll_task()])
+            }
             Message::RunMessageContextAction(
                 message_id,
                 tgx_desktop::message_list::MessageContextAction::Download,
-            ) => self.enqueue_download_from_context_menu(message_id),
+            ) => {
+                let task = self.enqueue_download_from_context_menu(message_id);
+                self.sync_message_scroll();
+                Task::batch([task, self.message_scroll_task()])
+            }
             message @ (Message::OpenDownloads
             | Message::CloseDownloads
             | Message::DownloadPause(_)

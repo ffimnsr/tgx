@@ -178,41 +178,61 @@ pub fn photo_viewer_overlay<'a>(
     let total = viewer.items.len();
     let position = format!("{} / {}", viewer.index + 1, total);
     let zoom_pct = format!("{:.0}%", viewer.zoom * 100.0);
+    let current_item = viewer.current();
+    let current_state = current_item.and_then(|item| app.main.active_media_state(item.message_id));
+    let (download_status, download_button) = match current_item {
+        Some(item) => {
+            let (status, button) = super::views_player::viewer_download_button(
+                item.message_id,
+                current_state,
+                Some(app),
+                palette,
+            );
+            (status, Some(button))
+        }
+        None => (None, None),
+    };
 
+    let mut top_bar_row = row![
+        text(position)
+            .size(14)
+            .font(style::font_medium())
+            .color(Color::WHITE),
+        space().width(Fill),
+        text(zoom_pct)
+            .size(12)
+            .color(Color::from_rgba(1.0, 1.0, 1.0, 0.78)),
+        button(icon(Icon::ZoomOut, 18.0, Color::WHITE))
+            .on_press(Message::ViewerZoomOut)
+            .padding(8.0)
+            .style(move |_, status| style::rail_button(&palette, false, status)),
+        button(icon(Icon::ZoomIn, 18.0, Color::WHITE))
+            .on_press(Message::ViewerZoomIn)
+            .padding(8.0)
+            .style(move |_, status| style::rail_button(&palette, false, status)),
+    ];
+    if let Some(status) = download_status {
+        top_bar_row = top_bar_row.push(status);
+    }
+    if let Some(button) = download_button {
+        top_bar_row = top_bar_row.push(button);
+    }
+    top_bar_row = top_bar_row.push(
+        button(icon(Icon::Close, 20.0, Color::WHITE))
+            .on_press(Message::ViewerClose)
+            .padding(8.0)
+            .style(move |_, status| style::rail_button(&palette, false, status)),
+    );
     let top_bar = container(
-        row![
-            text(position)
-                .size(14)
-                .font(style::font_medium())
-                .color(Color::WHITE),
-            space().width(Fill),
-            text(zoom_pct)
-                .size(12)
-                .color(Color::from_rgba(1.0, 1.0, 1.0, 0.78)),
-            button(icon(Icon::ZoomOut, 18.0, Color::WHITE))
-                .on_press(Message::ViewerZoomOut)
-                .padding(8.0)
-                .style(move |_, status| style::rail_button(&palette, false, status)),
-            button(icon(Icon::ZoomIn, 18.0, Color::WHITE))
-                .on_press(Message::ViewerZoomIn)
-                .padding(8.0)
-                .style(move |_, status| style::rail_button(&palette, false, status)),
-            button(icon(Icon::Close, 20.0, Color::WHITE))
-                .on_press(Message::ViewerClose)
-                .padding(8.0)
-                .style(move |_, status| style::rail_button(&palette, false, status)),
-        ]
-        .spacing(8.0)
-        .align_y(Alignment::Center)
-        .width(Fill),
+        top_bar_row
+            .spacing(8.0)
+            .align_y(Alignment::Center)
+            .width(Fill),
     )
     .padding(Padding::from([12.0, 18.0]))
     .width(Fill);
 
-    let current_path = viewer.current().and_then(|item| item.path.as_deref());
-    let current_state = viewer
-        .current()
-        .and_then(|item| app.main.chat_pane.media.get(item.message_id));
+    let current_path = current_item.and_then(|item| item.path.as_deref());
     let viewer_handle = current_path.and_then(|path| {
         style::cached_image_handle_with_fallback_prioritized(
             path,

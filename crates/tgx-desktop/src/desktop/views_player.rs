@@ -5,7 +5,7 @@
 use iced::widget::{button, column, container, image, mouse_area, row, space, stack, text, Row};
 use iced::{Alignment, Border, Color, ContentFit, Element, Fill, Length, Padding};
 
-use tgx_core::model::MediaKind;
+use tgx_core::model::{MediaKind, MessageId};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::media::format_size;
 use tgx_desktop::media::player::{format_media_time, PlaybackSnapshot, PlaybackStatus};
@@ -250,6 +250,57 @@ fn is_video_kind(kind: MediaKind) -> bool {
     )
 }
 
+/// Download status text and icon button shown near the viewer close button.
+pub(super) fn viewer_download_button<'a>(
+    message_id: MessageId,
+    media_state: Option<&MediaViewState>,
+    app: Option<&App>,
+    palette: ThemePalette,
+) -> (Option<Element<'a, Message>>, Element<'a, Message>) {
+    let downloading = media_state.is_some_and(MediaViewState::is_downloading);
+    let downloaded =
+        media_state.is_some_and(|state| matches!(state.phase, MediaPhase::Downloaded { .. }));
+    let status = if downloading {
+        let label = match media_state.and_then(MediaViewState::progress) {
+            Some(progress) => format!("{:.0}%", progress * 100.0),
+            None => app
+                .map(|app| app.label(MessageKey::MainMediaDownloading).to_string())
+                .unwrap_or_else(|| "Downloading…".to_string()),
+        };
+        Some(
+            text(label)
+                .size(12)
+                .color(Color::from_rgba(1.0, 1.0, 1.0, 0.78))
+                .into(),
+        )
+    } else if downloaded {
+        let label = app
+            .map(|app| app.label(MessageKey::MainMediaDownloaded).to_string())
+            .unwrap_or_else(|| "Downloaded".to_string());
+        Some(
+            text(label)
+                .size(12)
+                .color(Color::from_rgba(1.0, 1.0, 1.0, 0.78))
+                .into(),
+        )
+    } else {
+        None
+    };
+    let icon_kind = if downloading {
+        Icon::Clock
+    } else if downloaded {
+        Icon::Check
+    } else {
+        Icon::Download
+    };
+    let download_button = button(icon(icon_kind, 18.0, Color::WHITE))
+        .on_press(Message::DownloadMedia(message_id))
+        .padding(8.0)
+        .style(move |_, status| style::rail_button(&palette, false, status))
+        .into();
+    (status, download_button)
+}
+
 fn with_video_overlay<'a>(visual: Element<'a, Message>, height: f32) -> Element<'a, Message> {
     let play = container(
         text("▶")
@@ -351,12 +402,21 @@ pub fn bubble_media_card<'a>(
             };
             format!("{} · {}", format_size(media.size), status_txt)
         } else {
-            let kind_label = if is_video {
-                "Stream / Play video"
+            let base = format_size(media.size);
+            if let Some(progress) = media.progress().filter(|_| media.is_downloading()) {
+                format!("{base} · {:.0}%", progress * 100.0)
+            } else if media.is_downloading() {
+                format!("{base} · {}", app.label(MessageKey::MainMediaDownloading))
+            } else if matches!(media.phase, MediaPhase::Downloaded { .. }) {
+                format!("{base} · {}", app.label(MessageKey::MainMediaDownloaded))
             } else {
-                "Stream / Play audio"
-            };
-            format!("{} · {kind_label}", format_size(media.size))
+                let kind_label = if is_video {
+                    "Stream / Play video"
+                } else {
+                    "Stream / Play audio"
+                };
+                format!("{base} · {kind_label}")
+            }
         };
 
         let viewer_visible = is_video && active;
@@ -401,8 +461,13 @@ pub fn bubble_media_card<'a>(
                     .style(move |_, status| style::secondary_button(&palette, status)),
             );
         } else if download_visible {
+            let download_icon = if media.is_downloading() {
+                Icon::Clock
+            } else {
+                Icon::Download
+            };
             controls = controls.push(
-                button(icon(Icon::Download, 15.0, secondary))
+                button(icon(download_icon, 15.0, secondary))
                     .on_press(Message::DownloadMedia(message_id))
                     .padding(6.0)
                     .style(move |_, status| style::icon_button(&palette, status)),
@@ -593,6 +658,11 @@ pub fn media_viewer_overlay<'a>(
     }
     let snapshot = state.player.snapshot();
     let target = snapshot.target.as_ref()?;
+    let viewer_app = state.app();
+    let viewer_media_state =
+        viewer_app.and_then(|app| app.main.active_media_state(target.message_id));
+    let (download_status, download_button) =
+        viewer_download_button(target.message_id, viewer_media_state, viewer_app, palette);
     let accent = style::color(palette.colors.accent);
     let play_label = match snapshot.status {
         PlaybackStatus::Playing => "Pause",
@@ -605,28 +675,35 @@ pub fn media_viewer_overlay<'a>(
         0.0
     };
 
+    let mut top_bar_row = row![
+        text(style::truncate_line(&target.title, 48))
+            .size(14)
+            .font(style::font_semibold())
+            .color(Color::WHITE),
+        space().width(Fill),
+        text(format!("Buffered {:.0}%", snapshot.buffered_ratio * 100.0))
+            .size(12)
+            .color(Color::from_rgba(1.0, 1.0, 1.0, 0.72)),
+    ];
+    if let Some(status) = download_status {
+        top_bar_row = top_bar_row.push(status);
+    }
+    top_bar_row = top_bar_row.push(download_button);
+    top_bar_row = top_bar_row.push(
+        button(icon(Icon::Close, 20.0, Color::WHITE))
+            .on_press(Message::PlayerCloseViewer)
+            .padding(8.0)
+            .style(|_, _| button::Style {
+                background: None,
+                text_color: Color::WHITE,
+                ..Default::default()
+            }),
+    );
     let top_bar = container(
-        row![
-            text(style::truncate_line(&target.title, 48))
-                .size(14)
-                .font(style::font_semibold())
-                .color(Color::WHITE),
-            space().width(Fill),
-            text(format!("Buffered {:.0}%", snapshot.buffered_ratio * 100.0))
-                .size(12)
-                .color(Color::from_rgba(1.0, 1.0, 1.0, 0.72)),
-            button(icon(Icon::Close, 20.0, Color::WHITE))
-                .on_press(Message::PlayerCloseViewer)
-                .padding(8.0)
-                .style(|_, _| button::Style {
-                    background: None,
-                    text_color: Color::WHITE,
-                    ..Default::default()
-                }),
-        ]
-        .spacing(12.0)
-        .align_y(Alignment::Center)
-        .width(Fill),
+        top_bar_row
+            .spacing(12.0)
+            .align_y(Alignment::Center)
+            .width(Fill),
     )
     .padding(Padding::from([12.0, 18.0]))
     .width(Fill);

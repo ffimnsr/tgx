@@ -590,7 +590,7 @@ impl Desktop {
                     .active_media_state(message_id)
                     .is_some_and(|state| state.kind == tgx_core::model::MediaKind::Photo);
                 if opened && is_photo {
-                    return self.download_media_non_blocking(message_id);
+                    return self.prefetch_media_non_blocking(message_id);
                 }
             }
             Message::ViewerNext => {

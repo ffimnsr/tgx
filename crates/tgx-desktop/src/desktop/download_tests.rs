@@ -5,6 +5,7 @@ use tgx_core::model::{
     Media, MediaId, MediaKind, Message as CoreMessage, MessageId, PeerId, SendState,
 };
 use tgx_desktop::download_manager::DownloadStatus;
+use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::message_list::{MediaPhase, MessageContextAction};
 use tgx_desktop::Screen;
 
@@ -204,6 +205,38 @@ fn context_menu_download_enqueues_manager_and_completion_updates_media_bubble() 
             path: item.target_path.to_string_lossy().into_owned()
         }
     );
+}
+
+#[test]
+fn download_click_pushes_feedback_toast_and_syncs_message_bubble() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = PeerId(96);
+    let message_id = MessageId(16);
+    let mut desktop = test_desktop(&dir, peer, media_message(peer, message_id));
+    assert!(desktop.message_items().is_empty());
+
+    let _ = desktop.update(Message::DownloadMedia(message_id));
+    let app = desktop.app().unwrap();
+    assert_eq!(
+        app.main.downloads.manager.items()[0].status,
+        DownloadStatus::Queued
+    );
+    assert!(app
+        .toasts
+        .toasts()
+        .any(|toast| toast.message == MessageKey::MainMediaDownloadQueued));
+    assert!(!desktop.message_items().is_empty());
+
+    let id = app.main.downloads.manager.items()[0].id;
+    let app = desktop.app.as_mut().unwrap();
+    assert!(app.main.downloads.manager.note_started(id, RequestId(81)));
+    let _ = desktop.update(Message::DownloadMedia(message_id));
+    assert!(desktop
+        .app()
+        .unwrap()
+        .toasts
+        .toasts()
+        .any(|toast| toast.message == MessageKey::MainMediaDownloadInProgress));
 }
 
 #[test]

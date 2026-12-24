@@ -649,7 +649,11 @@ impl Desktop {
     }
 
     pub(super) fn download_media_non_blocking(&mut self, message_id: MessageId) -> Task<Message> {
-        self.enqueue_download_for_active_message(message_id)
+        self.enqueue_download_for_active_message(message_id, true)
+    }
+
+    pub(super) fn prefetch_media_non_blocking(&mut self, message_id: MessageId) -> Task<Message> {
+        self.enqueue_download_for_active_message(message_id, false)
     }
 
     pub(super) fn confirm_clear_cache_non_blocking(&mut self) -> Task<Message> {

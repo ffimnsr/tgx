@@ -50,12 +50,13 @@ impl Desktop {
         if let Some(app) = self.app.as_mut() {
             app.main.chat_pane.close_context_menu();
         }
-        self.enqueue_download_for_active_message(message_id)
+        self.enqueue_download_for_active_message(message_id, true)
     }
 
     pub(super) fn enqueue_download_for_active_message(
         &mut self,
         message_id: MessageId,
+        announce: bool,
     ) -> Task<Message> {
         let Some(app) = self.app.as_mut() else {
             return Task::none();
@@ -70,6 +71,18 @@ impl Desktop {
             self.report_download_error();
             return Task::none();
         };
+        let existing_status = app
+            .main
+            .downloads
+            .manager
+            .items()
+            .iter()
+            .find(|item| item.peer_id == peer_id && item.message_id == message_id)
+            .map(|item| item.status);
+        let already_active = matches!(
+            existing_status,
+            Some(DownloadStatus::Downloading | DownloadStatus::Stopping)
+        );
         let target_dir = effective_download_dir(app);
         let outcome =
             match app
@@ -84,7 +97,7 @@ impl Desktop {
                     return Task::none();
                 }
             };
-        match outcome {
+        let id = match outcome {
             EnqueueOutcome::Existing(id) => {
                 let completed = app
                     .main
@@ -96,18 +109,38 @@ impl Desktop {
                 if let Some(path) = completed {
                     app.main
                         .mark_active_media_downloaded(peer_id, message_id, path);
+                    if announce {
+                        app.push_toast(
+                            MessageKey::MainMediaAlreadyDownloaded,
+                            None,
+                            Instant::now(),
+                        );
+                    }
                     return Task::none();
                 }
-                let start = self.start_queued_downloads();
-                let persist = self.persist_if_still_queued(id);
-                Task::batch([persist, start])
+                id
             }
-            EnqueueOutcome::Created(id) => {
-                let start = self.start_queued_downloads();
-                let persist = self.persist_if_still_queued(id);
-                Task::batch([persist, start])
+            EnqueueOutcome::Created(id) => id,
+        };
+        let start = self.start_queued_downloads();
+        let persist = self.persist_if_still_queued(id);
+        if announce {
+            if let Some(app) = self.app.as_mut() {
+                let status = app.main.downloads.manager.get(id).map(|item| item.status);
+                let key = if already_active {
+                    MessageKey::MainMediaDownloadInProgress
+                } else if matches!(
+                    status,
+                    Some(DownloadStatus::Downloading | DownloadStatus::Stopping)
+                ) {
+                    MessageKey::MainMediaDownloadStarted
+                } else {
+                    MessageKey::MainMediaDownloadQueued
+                };
+                app.push_toast(key, None, Instant::now());
             }
         }
+        Task::batch([persist, start])
     }
 
     pub(super) fn start_queued_downloads(&mut self) -> Task<Message> {
