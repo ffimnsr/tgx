@@ -156,6 +156,25 @@ pub fn message_context_menu_overlay<'a>(
         );
     }
 
+    if app.message_link(msg_id).is_some() {
+        items = items.push(
+            button(
+                row![
+                    icon(Icon::Document, 15.0, secondary),
+                    text("Copy Message Link").size(13).color(primary),
+                    space().width(Fill),
+                ]
+                .spacing(10.0)
+                .align_y(Alignment::Center)
+                .width(Fill),
+            )
+            .on_press(Message::CopyMessageLink(msg_id))
+            .padding(Padding::from([8.0, 12.0]))
+            .width(Fill)
+            .style(move |_, status| style::list_item_button(&palette, false, status)),
+        );
+    }
+
     if app
         .main
         .chat_pane

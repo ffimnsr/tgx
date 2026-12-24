@@ -401,6 +401,13 @@ impl Desktop {
                     app.main.tools.fail_instant_view();
                 }
             }
+            Message::CopyMessageLink(message_id) => {
+                app.main.chat_pane.close_context_menu();
+                if let Some(link) = app.message_link(message_id) {
+                    app.copy_text(link.clone());
+                    return iced::clipboard::write(link);
+                }
+            }
             Message::CloseInstantView => {
                 app.main.close_instant_view();
             }

@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use tgx_core::api::Command;
-use tgx_core::model::{Dialog, MessageId, Peer, PeerId};
+use tgx_core::model::{Dialog, Message, MessageId, Peer, PeerId, PeerKind};
 
 use crate::deep_links::{parse_deep_link, DeepLinkAction};
 use crate::i18n::MessageKey;
@@ -37,7 +37,34 @@ pub struct PendingLinkResolution {
     pub message_id: Option<MessageId>,
 }
 
+/// Build a shareable Telegram message link for channels and supergroups.
+pub fn message_link_for(message: &Message, peer: Option<&Peer>) -> Option<String> {
+    if message.id.0 <= 0 || message.service.is_some() {
+        return None;
+    }
+    let peer = peer?;
+    if !matches!(peer.kind, PeerKind::Channel | PeerKind::Supergroup) {
+        return None;
+    }
+    if let Some(username) = peer
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|username| !username.is_empty())
+    {
+        return Some(format!("https://t.me/{username}/{}", message.id.0));
+    }
+    Some(format!("https://t.me/c/{}/{}", peer.id.0, message.id.0))
+}
+
 impl App {
+    /// Shareable Telegram message link for a loaded message, when available.
+    pub fn message_link(&self, message_id: MessageId) -> Option<String> {
+        let message = self.main.chat_pane.message(message_id)?;
+        let peer = self.main.chat_list.peer(message.peer_id);
+        message_link_for(message, peer)
+    }
+
     /// Activate a clickable entity from a message bubble.
     pub fn activate_link_target(&mut self, target: &LinkTarget, now: Instant) -> LinkOpenOutcome {
         match target {
@@ -223,7 +250,7 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
     use tgx_core::api::{Event, RequestId};
-    use tgx_core::model::{Dialog, FolderId, Peer, PeerKind};
+    use tgx_core::model::{Dialog, FolderId, Peer, PeerKind, SendState};
 
     fn app() -> App {
         let dir = TempDir::new().unwrap();
@@ -307,6 +334,51 @@ mod tests {
         assert_eq!(outcome, LinkOpenOutcome::Handled);
         assert!(app.main.header.search_open);
         assert_eq!(app.main.message_search.query, "#rust");
+    }
+
+    #[test]
+    fn message_links_use_username_or_private_channel_path() {
+        let message = |id| Message {
+            id: MessageId(id),
+            peer_id: PeerId(100),
+            sender_id: None,
+            date: 1,
+            edit_date: None,
+            text: "hello".into(),
+            entities: Vec::new(),
+            media: None,
+            reply_to_message_id: None,
+            grouped_id: None,
+            forward_from: None,
+            outbound: false,
+            service: None,
+            reactions: Vec::new(),
+            comments: None,
+            send_state: SendState::Sent,
+            local_id: None,
+        };
+        let mut peer = Peer {
+            id: PeerId(100),
+            kind: PeerKind::Channel,
+            username: Some("public_channel".into()),
+            display_name: "Channel".into(),
+            phone: None,
+            avatar_ref: None,
+            send_permissions: None,
+        };
+        assert_eq!(
+            message_link_for(&message(42), Some(&peer)).as_deref(),
+            Some("https://t.me/public_channel/42")
+        );
+        peer.username = None;
+        peer.kind = PeerKind::Supergroup;
+        assert_eq!(
+            message_link_for(&message(42), Some(&peer)).as_deref(),
+            Some("https://t.me/c/100/42")
+        );
+        peer.kind = PeerKind::User;
+        assert_eq!(message_link_for(&message(42), Some(&peer)), None);
+        assert_eq!(message_link_for(&message(0), Some(&peer)), None);
     }
 
     #[tokio::test]
