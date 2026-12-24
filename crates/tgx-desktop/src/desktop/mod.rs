@@ -471,8 +471,13 @@ impl Desktop {
             | Message::DownloadRemove(_)
             | Message::DownloadMoveUp(_)
             | Message::DownloadMoveDown(_)
+            | Message::DownloadSetFilter(_)
+            | Message::DownloadPauseAll
+            | Message::DownloadResumeAll
+            | Message::DownloadClearCompleted
             | Message::DownloadChangeLocation(_)
             | Message::DownloadChangeDefaultLocation
+            | Message::DownloadResetDefaultLocation
             | Message::DownloadOpenFolder(_)
             | Message::DownloadLocationInput(_)
             | Message::DownloadLocationSubmit

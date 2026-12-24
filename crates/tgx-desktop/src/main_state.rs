@@ -673,15 +673,14 @@ impl MainState {
             for (peer, message_id, path) in &completed {
                 if *peer == peer_id {
                     self.chat_pane
-                        .media
-                        .mark_downloaded(*message_id, path.clone());
+                        .mark_media_downloaded(*message_id, path.clone());
                 }
             }
         }
         if let Some(thread) = self.comments.as_mut() {
             for (peer, message_id, path) in &completed {
                 if thread.is_discussion_peer(*peer) || thread.has_message(*message_id) {
-                    thread.list.media.mark_downloaded(*message_id, path.clone());
+                    thread.list.mark_media_downloaded(*message_id, path.clone());
                 }
             }
         }

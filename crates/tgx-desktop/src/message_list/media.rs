@@ -392,9 +392,36 @@ impl MediaTracker {
         let Some(state) = self.states.get_mut(&message_id) else {
             return false;
         };
-        state.request_id = None;
+        if let Some(request_id) = state.request_id.take() {
+            self.pending_downloads.remove(&request_id);
+        }
         state.phase = MediaPhase::Failed { error };
         true
+    }
+
+    /// Reset a paused or cancelled download back to its resting thumbnail or
+    /// placeholder state so the bubble can be downloaded again.
+    pub fn mark_stopped(&mut self, message_id: MessageId) -> bool {
+        let Some(state) = self.states.get_mut(&message_id) else {
+            return false;
+        };
+        if let Some(request_id) = state.request_id.take() {
+            self.pending_downloads.remove(&request_id);
+        }
+        if !matches!(state.phase, MediaPhase::Downloading { .. }) {
+            return false;
+        }
+        state.phase = match state.thumbnail_path.clone() {
+            Some(path) => MediaPhase::ThumbnailReady { path },
+            None => MediaPhase::Placeholder,
+        };
+        true
+    }
+
+    pub fn on_stopped(&mut self, request_id: RequestId) -> Option<MessageId> {
+        let message_id = self.pending_downloads.remove(&request_id)?;
+        let _ = self.mark_stopped(message_id);
+        Some(message_id)
     }
 
     pub fn download_command(&self, peer_id: PeerId, message: &Message) -> Option<Command> {

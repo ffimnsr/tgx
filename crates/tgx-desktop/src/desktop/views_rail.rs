@@ -39,10 +39,50 @@ pub fn folder_rail<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Messa
         ))
         .style(move |_, status| style::thin_scrollable(&palette, status));
 
+    let downloads_active = app.main.downloads.open;
+    let downloads_tint = if downloads_active {
+        style::color(palette.colors.rail_active)
+    } else {
+        icon_tint
+    };
+    let pending_downloads =
+        app.main.downloads.manager.active_count() + app.main.downloads.manager.queued_count();
+    let downloads_icon: Element<'_, Message> = if pending_downloads > 0 {
+        let count_text = if pending_downloads > 99 {
+            "99+".to_string()
+        } else {
+            pending_downloads.to_string()
+        };
+        let badge_bg = style::color(palette.colors.accent);
+        let badge = container(
+            text(count_text)
+                .size(10)
+                .font(style::font_bold())
+                .color(Color::WHITE),
+        )
+        .padding(Padding::from([1.0, 5.0]))
+        .style(move |_| style::pill_badge(badge_bg, Color::WHITE));
+
+        stack![
+            container(icon(Icon::Download, 20.0, downloads_tint))
+                .center_x(Length::Fixed(48.0))
+                .center_y(Length::Fixed(24.0)),
+            container(badge)
+                .align_right(Length::Fixed(48.0))
+                .align_top(Length::Fixed(24.0)),
+        ]
+        .into()
+    } else {
+        container(icon(Icon::Download, 20.0, downloads_tint))
+            .center_x(Length::Fixed(48.0))
+            .center_y(Length::Fixed(24.0))
+            .into()
+    };
+
     let downloads_btn = button(
         column![
-            icon(Icon::Download, 20.0, icon_tint),
-            text("Downloads".to_string()).size(10).color(icon_tint),
+            downloads_icon,
+            text("Downloads".to_string()).size(10).color(downloads_tint),
         ]
         .spacing(4.0)
         .align_x(Alignment::Center)
@@ -51,7 +91,7 @@ pub fn folder_rail<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Messa
     .on_press(Message::OpenDownloads)
     .width(Fill)
     .padding(Padding::from([10.0, 4.0]))
-    .style(move |_, status| style::rail_button(&palette, false, status));
+    .style(move |_, status| style::rail_button(&palette, downloads_active, status));
 
     let settings_btn = button(
         column![

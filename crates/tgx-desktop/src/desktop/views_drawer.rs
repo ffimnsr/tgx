@@ -154,6 +154,16 @@ pub fn drawer_overlay<'a>(
         menu_items = menu_items.push(acc_col).push(style::divider_h(palette));
     }
 
+    let pending_downloads =
+        app.main.downloads.manager.active_count() + app.main.downloads.manager.queued_count();
+    let downloads_badge = (pending_downloads > 0).then(|| {
+        if pending_downloads > 99 {
+            "99+".to_string()
+        } else {
+            pending_downloads.to_string()
+        }
+    });
+
     menu_items = menu_items
         .push(drawer_row(
             Icon::Globe,
@@ -162,9 +172,10 @@ pub fn drawer_overlay<'a>(
             palette,
             None,
         ))
-        .push(drawer_row(
+        .push(drawer_row_with_badge(
             Icon::Download,
             "Downloads".to_string(),
+            downloads_badge,
             Message::OpenDownloads,
             palette,
             None,
@@ -256,25 +267,48 @@ fn drawer_row<'a>(
     palette: ThemePalette,
     tint_override: Option<Color>,
 ) -> Element<'a, Message> {
+    drawer_row_with_badge(glyph, label, None, on_press, palette, tint_override)
+}
+
+fn drawer_row_with_badge<'a>(
+    glyph: Icon,
+    label: String,
+    badge: Option<String>,
+    on_press: Message,
+    palette: ThemePalette,
+    tint_override: Option<Color>,
+) -> Element<'a, Message> {
     let icon_color = tint_override.unwrap_or_else(|| style::color(palette.colors.text_secondary));
     let label_color = tint_override.unwrap_or_else(|| style::color(palette.colors.text_primary));
-    button(
-        row![
-            icon(glyph, 20.0, icon_color),
-            text(label)
-                .size(14)
-                .font(style::font_medium())
-                .color(label_color),
-        ]
-        .spacing(16.0)
-        .align_y(Alignment::Center)
-        .width(Fill),
-    )
-    .on_press(on_press)
-    .padding(Padding::from([11.0, 18.0]))
-    .width(Fill)
-    .style(move |_, status| style::list_item_button(&palette, false, status))
-    .into()
+    let mut content = row![
+        icon(glyph, 20.0, icon_color),
+        text(label)
+            .size(14)
+            .font(style::font_medium())
+            .color(label_color),
+    ]
+    .spacing(16.0)
+    .align_y(Alignment::Center)
+    .width(Fill);
+    if let Some(count) = badge {
+        let bg = style::color(palette.colors.accent);
+        content = content.push(space().width(Fill)).push(
+            container(
+                text(count)
+                    .size(11)
+                    .font(style::font_semibold())
+                    .color(Color::WHITE),
+            )
+            .padding(Padding::from([2.0, 7.0]))
+            .style(move |_| style::pill_badge(bg, Color::WHITE)),
+        );
+    }
+    button(content)
+        .on_press(on_press)
+        .padding(Padding::from([11.0, 18.0]))
+        .width(Fill)
+        .style(move |_, status| style::list_item_button(&palette, false, status))
+        .into()
 }
 
 fn night_mode_row<'a>(dark: bool, palette: ThemePalette) -> Element<'a, Message> {

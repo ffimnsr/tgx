@@ -581,6 +581,11 @@ impl MessageListState {
                     self.queue_media_update(message_id);
                 }
             }
+            Event::DownloadStopped { request_id } => {
+                if let Some(message_id) = self.media.on_stopped(*request_id) {
+                    self.queue_media_update(message_id);
+                }
+            }
             Event::ThumbnailReady {
                 peer_id,
                 message_id,

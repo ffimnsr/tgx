@@ -168,6 +168,50 @@ impl DownloadManager {
             .count()
     }
 
+    pub fn completed_count(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| item.status == DownloadStatus::Completed)
+            .count()
+    }
+
+    pub fn paused_count(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| item.status == DownloadStatus::Paused)
+            .count()
+    }
+
+    pub fn failed_count(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| item.status == DownloadStatus::Failed)
+            .count()
+    }
+
+    pub fn in_progress_count(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.status,
+                    DownloadStatus::Downloading
+                        | DownloadStatus::Stopping
+                        | DownloadStatus::Queued
+                        | DownloadStatus::Paused
+                )
+            })
+            .count()
+    }
+
+    pub fn total_speed_bytes_per_sec(&self) -> f64 {
+        self.items
+            .iter()
+            .filter(|item| item.status == DownloadStatus::Downloading)
+            .map(|item| item.speed_bytes_per_sec.max(0.0))
+            .sum()
+    }
+
     pub fn has_active(&self) -> bool {
         self.active_count() > 0
     }
@@ -179,7 +223,19 @@ impl DownloadManager {
         self.items.clear();
         self.next_id = 1;
         for record in records {
-            if record.status == "cancelled" || record.status == "stopping" {
+            if record.status == "cancelled" {
+                continue;
+            }
+            let Ok(message_id) = i32::try_from(record.message_id) else {
+                continue;
+            };
+            let peer_id = PeerId(record.peer_id);
+            let message_id = MessageId(message_id);
+            if self
+                .items
+                .iter()
+                .any(|existing| existing.peer_id == peer_id && existing.message_id == message_id)
+            {
                 continue;
             }
             let mut status = DownloadStatus::from_store(&record.status);
@@ -199,9 +255,6 @@ impl DownloadManager {
             } else {
                 record.file_name.clone()
             };
-            let Ok(message_id) = i32::try_from(record.message_id) else {
-                continue;
-            };
             let id = self.allocate_id();
             let downloaded = if status == DownloadStatus::Completed {
                 total.unwrap_or(record.downloaded_bytes.max(0) as u64)
@@ -211,8 +264,8 @@ impl DownloadManager {
             self.items.push(DownloadItem {
                 id,
                 store_id: record.id,
-                peer_id: PeerId(record.peer_id),
-                message_id: MessageId(message_id),
+                peer_id,
+                message_id,
                 file_name,
                 target_path,
                 total_bytes: total,
@@ -400,10 +453,21 @@ impl DownloadManager {
         item.request_id = None;
         item.speed_bytes_per_sec = 0.0;
         item.last_sample_at = None;
-        item.pending_location_dir = None;
+        let pending_dir = item.pending_location_dir.take();
         match path {
             Some(path) => {
-                let final_path = PathBuf::from(path);
+                let mut final_path = PathBuf::from(path);
+                if let Some(new_dir) = pending_dir {
+                    let file_name = path_file_name(&final_path, &item.file_name);
+                    if let Ok(new_target) = resolve_download_target(&new_dir, &file_name) {
+                        if new_target != final_path
+                            && final_path.exists()
+                            && move_file(&final_path, &new_target).is_ok()
+                        {
+                            final_path = new_target;
+                        }
+                    }
+                }
                 if let Ok(metadata) = fs::metadata(&final_path) {
                     if item.total_bytes.is_none() {
                         item.total_bytes = Some(metadata.len());
@@ -506,6 +570,66 @@ impl DownloadManager {
             cancel_request,
             cleanup_partial,
         })
+    }
+
+    /// Pause every queued or actively downloading item.
+    pub fn pause_all(&mut self) -> Vec<PauseOutcome> {
+        let ids: Vec<DownloadId> = self
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.status,
+                    DownloadStatus::Queued | DownloadStatus::Downloading
+                )
+            })
+            .map(|item| item.id)
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| match self.request_pause(id) {
+                PauseOutcome::None => None,
+                outcome => Some(outcome),
+            })
+            .collect()
+    }
+
+    /// Move every paused or failed item back into the queue.
+    pub fn resume_all(&mut self) -> Vec<DownloadId> {
+        let ids: Vec<DownloadId> = self
+            .items
+            .iter()
+            .filter(|item| item.retryable())
+            .map(|item| item.id)
+            .collect();
+        let mut resumed = Vec::new();
+        for id in ids {
+            if self.request_start(id) {
+                resumed.push(id);
+            }
+        }
+        resumed
+    }
+
+    /// Remove all completed items from the manager while leaving saved files on disk.
+    pub fn clear_completed(&mut self) -> Vec<RemoveOutcome> {
+        let mut removed = Vec::new();
+        let mut kept = Vec::with_capacity(self.items.len());
+        for item in self.items.drain(..) {
+            if item.status == DownloadStatus::Completed {
+                removed.push(RemoveOutcome {
+                    item,
+                    cancel_request: None,
+                    cleanup_partial: false,
+                });
+            } else {
+                kept.push(item);
+            }
+        }
+        self.items = kept;
+        if !removed.is_empty() {
+            self.renumber_priorities();
+        }
+        removed
     }
 
     pub fn move_up(&mut self, id: DownloadId) -> bool {
@@ -621,10 +745,10 @@ impl DownloadManager {
             message_id: i64::from(item.message_id.0),
             file_name: item.file_name.clone(),
             target_path: item.target_path.to_string_lossy().into_owned(),
-            total_bytes: item
-                .total_bytes
-                .and_then(|value| i64::try_from(value).ok())
-                .unwrap_or(i64::MAX),
+            total_bytes: match item.total_bytes {
+                Some(value) => i64::try_from(value).unwrap_or(i64::MAX),
+                None => 0,
+            },
             downloaded_bytes: i64::try_from(item.downloaded_bytes).unwrap_or(i64::MAX),
             status: item.status.as_str().to_string(),
             error: item.error.clone(),
@@ -783,11 +907,39 @@ pub struct DownloadLocationEditor {
     pub error: Option<String>,
 }
 
+/// Filter tab active inside the download-manager modal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DownloadFilter {
+    #[default]
+    All,
+    Active,
+    Completed,
+    Failed,
+}
+
+impl DownloadFilter {
+    pub fn matches(self, status: DownloadStatus) -> bool {
+        match self {
+            Self::All => true,
+            Self::Active => matches!(
+                status,
+                DownloadStatus::Downloading
+                    | DownloadStatus::Stopping
+                    | DownloadStatus::Queued
+                    | DownloadStatus::Paused
+            ),
+            Self::Completed => status == DownloadStatus::Completed,
+            Self::Failed => status == DownloadStatus::Failed,
+        }
+    }
+}
+
 /// UI-facing download manager state owned by [`crate::MainState`].
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DownloadUiState {
     pub manager: DownloadManager,
     pub open: bool,
+    pub filter: DownloadFilter,
     pub location_editor: Option<DownloadLocationEditor>,
 }
 

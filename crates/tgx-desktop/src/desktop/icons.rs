@@ -54,10 +54,12 @@ pub enum Icon {
     Play,
     Pause,
     FolderOpen,
+    Video,
+    Music,
 }
 
 impl Icon {
-    const ALL: [Icon; 46] = [
+    const ALL: [Icon; 48] = [
         Self::Menu,
         Self::Back,
         Self::Close,
@@ -104,6 +106,8 @@ impl Icon {
         Self::Play,
         Self::Pause,
         Self::FolderOpen,
+        Self::Video,
+        Self::Music,
     ];
 
     fn svg_handle(self) -> svg::Handle {
@@ -259,6 +263,12 @@ impl Icon {
             }
             Self::FolderOpen => {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H3z"/><path d="M3 10h18l-2 9H5z"/></svg>"#
+            }
+            Self::Video => {
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="15" height="14" rx="2"/><polygon points="22 7 17 11 17 13 22 17 22 7"/></svg>"#
+            }
+            Self::Music => {
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>"#
             }
         }
     }

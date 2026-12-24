@@ -110,6 +110,30 @@ impl MessageListState {
         self.queue_media_update(message_id);
     }
 
+    pub fn mark_media_downloaded(&mut self, message_id: MessageId, path: String) -> bool {
+        let changed = self.media.mark_downloaded(message_id, path);
+        if changed {
+            self.queue_media_update(message_id);
+        }
+        changed
+    }
+
+    pub fn mark_media_failed(&mut self, message_id: MessageId, error: String) -> bool {
+        let changed = self.media.mark_failed(message_id, error);
+        if changed {
+            self.queue_media_update(message_id);
+        }
+        changed
+    }
+
+    pub fn mark_media_stopped(&mut self, message_id: MessageId) -> bool {
+        let changed = self.media.mark_stopped(message_id);
+        if changed {
+            self.queue_media_update(message_id);
+        }
+        changed
+    }
+
     pub fn open_context_menu(&mut self, message_id: MessageId) -> Option<MessageContextMenu> {
         let message = self.message(message_id)?.clone();
         let menu = context_menu(&message);

@@ -193,6 +193,7 @@ impl Desktop {
                         Event::DownloadStopped { request_id } => {
                             if let Some(id) = downloads.on_stopped(*request_id) {
                                 changed.push(id);
+                                to_sync.push(id);
                                 defer_locations.push(id);
                                 start_next = true;
                             }
@@ -239,6 +240,10 @@ impl Desktop {
                                 .unwrap_or_else(|| "download failed".to_string());
                             app.main
                                 .mark_active_media_failed(item.peer_id, item.message_id, error);
+                        }
+                        DownloadStatus::Paused => {
+                            app.main
+                                .mark_active_media_stopped(item.peer_id, item.message_id);
                         }
                         _ => {}
                     }
@@ -328,6 +333,15 @@ impl Desktop {
                     Task::none()
                 }
             }
+            Message::DownloadSetFilter(filter) => {
+                if let Some(app) = self.app.as_mut() {
+                    app.main.downloads.filter = filter;
+                }
+                Task::none()
+            }
+            Message::DownloadPauseAll => self.pause_all_downloads(),
+            Message::DownloadResumeAll => self.resume_all_downloads(),
+            Message::DownloadClearCompleted => self.clear_completed_downloads(),
             Message::DownloadChangeLocation(id) => {
                 if let Some(app) = self.app.as_mut() {
                     let value = app
@@ -358,6 +372,17 @@ impl Desktop {
                         value,
                         error: None,
                     });
+                }
+                Task::none()
+            }
+            Message::DownloadResetDefaultLocation => {
+                if let Some(editor) = self
+                    .app
+                    .as_mut()
+                    .and_then(|app| app.main.downloads.location_editor.as_mut())
+                {
+                    editor.value = default_download_dir().to_string_lossy().into_owned();
+                    editor.error = None;
                 }
                 Task::none()
             }
@@ -392,7 +417,13 @@ impl Desktop {
                 let Some(directory) = directory else {
                     return Task::none();
                 };
-                if tgx_desktop::platform::open_local_path(&directory).is_err() {
+                if target.is_none() && fs::create_dir_all(&directory).is_err() {
+                    self.report_download_error();
+                    return Task::none();
+                }
+                if !directory.exists()
+                    || tgx_desktop::platform::open_local_path(&directory).is_err()
+                {
                     self.report_download_error();
                 }
                 Task::none()
@@ -404,7 +435,16 @@ impl Desktop {
             } => self.handle_download_send_result(id, request_id, result),
             Message::DownloadPersisted { id, store_id } => {
                 if let (Some(store_id), Some(app)) = (store_id, self.app.as_mut()) {
-                    app.main.downloads.manager.set_store_id(id, store_id);
+                    if !app.main.downloads.manager.set_store_id(id, store_id) {
+                        if let Some(store) = app.store.clone() {
+                            return Task::perform(
+                                async move {
+                                    let _ = store.remove_download(store_id).await;
+                                },
+                                |_| Message::Noop,
+                            );
+                        }
+                    }
                 }
                 Task::none()
             }
@@ -441,15 +481,27 @@ impl Desktop {
             Err(error) => {
                 let mut persisted = false;
                 if let Some(app) = self.app.as_mut() {
+                    let message_text = error.to_string();
                     if app
                         .main
                         .downloads
                         .manager
-                        .note_start_failed(id, error.to_string())
+                        .note_start_failed(id, message_text.clone())
                     {
+                        if let Some(item) = app.main.downloads.manager.get(id).cloned() {
+                            app.main.mark_active_media_failed(
+                                item.peer_id,
+                                item.message_id,
+                                message_text,
+                            );
+                        }
                         persisted = true;
                     } else if app.main.downloads.manager.on_stopped(request_id).is_some() {
                         let _ = app.main.downloads.manager.apply_pending_location(id);
+                        if let Some(item) = app.main.downloads.manager.get(id).cloned() {
+                            app.main
+                                .mark_active_media_stopped(item.peer_id, item.message_id);
+                        }
                         persisted = true;
                     }
                 }
@@ -463,6 +515,75 @@ impl Desktop {
         }
     }
 
+    fn pause_all_downloads(&mut self) -> Task<Message> {
+        let outcomes = self
+            .app
+            .as_mut()
+            .map(|app| app.main.downloads.manager.pause_all())
+            .unwrap_or_default();
+        if outcomes.is_empty() {
+            return Task::none();
+        }
+        let mut tasks = Vec::new();
+        for outcome in outcomes {
+            match outcome {
+                PauseOutcome::CancelRequest(id, request_id) => {
+                    tasks.push(self.persist_download_item_task(id));
+                    tasks.push(self.dispatch_command(Command::CancelDownload { request_id }));
+                }
+                PauseOutcome::Paused(id) => {
+                    tasks.push(self.persist_download_item_task(id));
+                }
+                PauseOutcome::None => {}
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    fn resume_all_downloads(&mut self) -> Task<Message> {
+        let resumed = self
+            .app
+            .as_mut()
+            .map(|app| app.main.downloads.manager.resume_all())
+            .unwrap_or_default();
+        if resumed.is_empty() {
+            return Task::none();
+        }
+        let start = self.start_queued_downloads();
+        let mut tasks: Vec<Task<Message>> = resumed
+            .into_iter()
+            .map(|id| self.persist_if_still_queued(id))
+            .collect();
+        tasks.push(start);
+        Task::batch(tasks)
+    }
+
+    fn clear_completed_downloads(&mut self) -> Task<Message> {
+        let Some(app) = self.app.as_mut() else {
+            return Task::none();
+        };
+        let removed = app.main.downloads.manager.clear_completed();
+        if removed.is_empty() {
+            return Task::none();
+        }
+        let store = app.store.clone();
+        let mut tasks = Vec::new();
+        if let Some(store) = store {
+            for outcome in removed {
+                if let Some(store_id) = outcome.item.store_id {
+                    let store = store.clone();
+                    tasks.push(Task::perform(
+                        async move {
+                            let _ = store.remove_download(store_id).await;
+                        },
+                        |_| Message::Noop,
+                    ));
+                }
+            }
+        }
+        Task::batch(tasks)
+    }
+
     fn remove_download_item(&mut self, id: DownloadId) -> Task<Message> {
         let Some(app) = self.app.as_mut() else {
             return Task::none();
@@ -470,6 +591,10 @@ impl Desktop {
         let Some(outcome) = app.main.downloads.manager.request_remove(id) else {
             return Task::none();
         };
+        if outcome.cancel_request.is_some() {
+            app.main
+                .mark_active_media_stopped(outcome.item.peer_id, outcome.item.message_id);
+        }
         let store = app.store.clone();
         let mut tasks = Vec::new();
         if let Some(request_id) = outcome.cancel_request {

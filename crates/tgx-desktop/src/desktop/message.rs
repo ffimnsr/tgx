@@ -6,7 +6,7 @@ use tgx_core::model::{
 };
 
 use tgx_desktop::composer::formatting::{FormatStyle, SchedulePreset};
-use tgx_desktop::download_manager::DownloadId;
+use tgx_desktop::download_manager::{DownloadFilter, DownloadId};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::menu::SettingsSection;
 use tgx_desktop::message_list::{LinkTarget, MessageContextAction};
@@ -204,8 +204,13 @@ pub enum Message {
     DownloadRemove(DownloadId),
     DownloadMoveUp(DownloadId),
     DownloadMoveDown(DownloadId),
+    DownloadSetFilter(DownloadFilter),
+    DownloadPauseAll,
+    DownloadResumeAll,
+    DownloadClearCompleted,
     DownloadChangeLocation(DownloadId),
     DownloadChangeDefaultLocation,
+    DownloadResetDefaultLocation,
     DownloadOpenFolder(Option<DownloadId>),
     DownloadLocationInput(String),
     DownloadLocationSubmit,

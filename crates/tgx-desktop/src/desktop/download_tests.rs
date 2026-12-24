@@ -260,3 +260,125 @@ fn pause_stop_and_resume_sequence_updates_manager_statuses() {
         DownloadStatus::Queued
     );
 }
+
+#[test]
+fn stopping_or_removing_active_download_resets_chat_media_bubble() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = PeerId(91);
+    let message_id = MessageId(12);
+    let mut desktop = test_desktop(&dir, peer, media_message(peer, message_id));
+    let _ = desktop.update(Message::DownloadMedia(message_id));
+    let id = desktop.app().unwrap().main.downloads.manager.items()[0].id;
+    let request_id = RequestId(77);
+    {
+        let app = desktop.app.as_mut().unwrap();
+        assert!(app.main.downloads.manager.note_started(id, request_id));
+        app.main
+            .note_active_download_request(request_id, message_id);
+    }
+    assert!(desktop
+        .app()
+        .unwrap()
+        .main
+        .active_media_state(message_id)
+        .unwrap()
+        .is_downloading());
+
+    let _ = desktop.handle_download_manager_message(Message::DownloadPause(id));
+    let _ =
+        desktop.handle_download_manager_runtime_events(&[Event::DownloadStopped { request_id }]);
+    assert_eq!(
+        desktop
+            .app()
+            .unwrap()
+            .main
+            .active_media_state(message_id)
+            .unwrap()
+            .phase,
+        MediaPhase::Placeholder
+    );
+
+    // Restart and remove while downloading — bubble must reset immediately.
+    let _ = desktop.handle_download_manager_message(Message::DownloadStart(id));
+    let request_id_2 = RequestId(78);
+    {
+        let app = desktop.app.as_mut().unwrap();
+        assert!(app.main.downloads.manager.note_started(id, request_id_2));
+        app.main
+            .note_active_download_request(request_id_2, message_id);
+    }
+    let _ = desktop.handle_download_manager_message(Message::DownloadRemove(id));
+    assert_eq!(
+        desktop
+            .app()
+            .unwrap()
+            .main
+            .active_media_state(message_id)
+            .unwrap()
+            .phase,
+        MediaPhase::Placeholder
+    );
+}
+
+#[test]
+fn filter_bulk_actions_and_location_reset_messages_update_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = PeerId(95);
+    let message_id = MessageId(15);
+    let mut desktop = test_desktop(&dir, peer, media_message(peer, message_id));
+    let _ = desktop.update(Message::DownloadMedia(message_id));
+    let id = desktop.app().unwrap().main.downloads.manager.items()[0].id;
+
+    let _ = desktop.handle_download_manager_message(Message::DownloadSetFilter(
+        tgx_desktop::download_manager::DownloadFilter::Active,
+    ));
+    assert_eq!(
+        desktop.app().unwrap().main.downloads.filter,
+        tgx_desktop::download_manager::DownloadFilter::Active
+    );
+
+    let _ = desktop.handle_download_manager_message(Message::DownloadPauseAll);
+    assert_eq!(
+        desktop
+            .app()
+            .unwrap()
+            .main
+            .downloads
+            .manager
+            .get(id)
+            .unwrap()
+            .status,
+        DownloadStatus::Paused
+    );
+
+    let _ = desktop.handle_download_manager_message(Message::DownloadResumeAll);
+    assert_eq!(
+        desktop
+            .app()
+            .unwrap()
+            .main
+            .downloads
+            .manager
+            .get(id)
+            .unwrap()
+            .status,
+        DownloadStatus::Queued
+    );
+
+    let _ = desktop.handle_download_manager_message(Message::DownloadChangeDefaultLocation);
+    let _ = desktop.handle_download_manager_message(Message::DownloadResetDefaultLocation);
+    let editor = desktop
+        .app()
+        .unwrap()
+        .main
+        .downloads
+        .location_editor
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        editor.value,
+        tgx_desktop::download_manager::default_download_dir()
+            .to_string_lossy()
+            .as_ref()
+    );
+}

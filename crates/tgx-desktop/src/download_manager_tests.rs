@@ -276,3 +276,162 @@ fn persisted_records_roundtrip_and_interrupted_become_paused() {
     assert_eq!(record.id, Some(9));
     assert_eq!(record.downloaded_bytes, 4);
 }
+
+#[test]
+fn unknown_total_bytes_persists_as_zero_and_roundtrips_as_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut manager = DownloadManager::new();
+    let unknown = media(Some("stream.bin"), None, MediaKind::Document, None);
+    let EnqueueOutcome::Created(id) = manager
+        .enqueue(PeerId(2), MessageId(10), Some(&unknown), dir.path())
+        .unwrap()
+    else {
+        panic!("expected created");
+    };
+    let record = manager.record_for(id).unwrap();
+    assert_eq!(record.total_bytes, 0);
+
+    let mut restored = DownloadManager::new();
+    restored.load_records(vec![record]);
+    assert_eq!(restored.items().len(), 1);
+    assert_eq!(restored.items()[0].total_bytes, None);
+}
+
+#[test]
+fn load_records_keeps_stopping_as_paused_and_deduplicates_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path_a = dir.path().join("a.bin").to_string_lossy().into_owned();
+    let path_b = dir.path().join("b.bin").to_string_lossy().into_owned();
+    let mut manager = DownloadManager::new();
+    manager.load_records(vec![
+        DownloadRecord {
+            id: Some(1),
+            peer_id: 5,
+            message_id: 20,
+            file_name: "a.bin".into(),
+            target_path: path_a,
+            total_bytes: 50,
+            downloaded_bytes: 10,
+            status: "stopping".into(),
+            error: None,
+            priority: 0,
+        },
+        DownloadRecord {
+            id: Some(2),
+            peer_id: 5,
+            message_id: 20,
+            file_name: "b.bin".into(),
+            target_path: path_b,
+            total_bytes: 50,
+            downloaded_bytes: 10,
+            status: "paused".into(),
+            error: None,
+            priority: 1,
+        },
+    ]);
+    assert_eq!(manager.items().len(), 1);
+    assert_eq!(manager.items()[0].status, DownloadStatus::Paused);
+    assert_eq!(manager.items()[0].file_name, "a.bin");
+}
+
+#[test]
+fn deferred_location_moves_completed_file_if_download_finishes_before_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let next = tempfile::tempdir().unwrap();
+    let mut manager = DownloadManager::new();
+    let doc = media(
+        Some("clip.mp4"),
+        Some("video/mp4"),
+        MediaKind::Video,
+        Some(50),
+    );
+    let EnqueueOutcome::Created(id) = manager
+        .enqueue(PeerId(1), MessageId(1), Some(&doc), dir.path())
+        .unwrap()
+    else {
+        panic!("expected created");
+    };
+    assert!(manager.note_started(id, RequestId(12)));
+    let old_target = manager.get(id).unwrap().target_path.clone();
+    assert_eq!(
+        manager.change_location(id, next.path()).unwrap(),
+        ChangeLocationOutcome::Deferred {
+            id,
+            cancel_request: Some(RequestId(12))
+        }
+    );
+    fs::write(&old_target, vec![7u8; 50]).unwrap();
+    assert_eq!(
+        manager.on_finished(
+            RequestId(12),
+            Some(old_target.to_string_lossy().into_owned())
+        ),
+        Some(id)
+    );
+    let item = manager.get(id).unwrap();
+    assert_eq!(item.status, DownloadStatus::Completed);
+    assert_eq!(item.target_path.parent(), Some(next.path()));
+    assert!(!old_target.exists());
+    assert_eq!(fs::read(&item.target_path).unwrap(), vec![7u8; 50]);
+}
+
+#[test]
+fn bulk_pause_resume_clear_completed_and_filters() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut manager = DownloadManager::new();
+    let doc = media(Some("file.bin"), None, MediaKind::Document, Some(100));
+    let EnqueueOutcome::Created(a) = manager
+        .enqueue(PeerId(1), MessageId(1), Some(&doc), dir.path())
+        .unwrap()
+    else {
+        panic!("expected created");
+    };
+    let EnqueueOutcome::Created(b) = manager
+        .enqueue(PeerId(1), MessageId(2), Some(&doc), dir.path())
+        .unwrap()
+    else {
+        panic!("expected created");
+    };
+    let EnqueueOutcome::Created(c) = manager
+        .enqueue(PeerId(1), MessageId(3), Some(&doc), dir.path())
+        .unwrap()
+    else {
+        panic!("expected created");
+    };
+    assert!(manager.note_started(a, RequestId(1)));
+    let a_path = manager.get(a).unwrap().target_path.clone();
+    fs::write(&a_path, vec![1u8; 100]).unwrap();
+    assert_eq!(
+        manager.on_finished(RequestId(1), Some(a_path.to_string_lossy().into_owned())),
+        Some(a)
+    );
+    assert!(manager.note_started(b, RequestId(2)));
+
+    assert_eq!(manager.completed_count(), 1);
+    assert_eq!(manager.active_count(), 1);
+    assert_eq!(manager.queued_count(), 1);
+    assert_eq!(manager.in_progress_count(), 2);
+    assert!(DownloadFilter::Completed.matches(DownloadStatus::Completed));
+    assert!(!DownloadFilter::Active.matches(DownloadStatus::Completed));
+    assert!(DownloadFilter::Active.matches(DownloadStatus::Paused));
+    assert!(DownloadFilter::Failed.matches(DownloadStatus::Failed));
+
+    let paused = manager.pause_all();
+    assert_eq!(paused.len(), 2);
+    assert_eq!(manager.get(b).unwrap().status, DownloadStatus::Stopping);
+    assert_eq!(manager.get(c).unwrap().status, DownloadStatus::Paused);
+    assert_eq!(manager.on_stopped(RequestId(2)), Some(b));
+    assert_eq!(manager.paused_count(), 2);
+
+    let resumed = manager.resume_all();
+    assert_eq!(resumed, vec![b, c]);
+    assert_eq!(manager.queued_count(), 2);
+
+    let cleared = manager.clear_completed();
+    assert_eq!(cleared.len(), 1);
+    assert_eq!(cleared[0].item.id, a);
+    assert!(a_path.exists());
+    assert_eq!(manager.items().len(), 2);
+    assert_eq!(manager.items()[0].priority, 0);
+    assert_eq!(manager.items()[1].priority, 1);
+}

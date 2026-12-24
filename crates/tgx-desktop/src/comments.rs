@@ -306,8 +306,12 @@ impl MainState {
         if self.active_message_peer(message_id) != Some(peer_id) {
             return false;
         }
-        self.active_media_tracker()
-            .mark_downloaded(message_id, path)
+        if let Some(thread) = self.comments.as_mut() {
+            if thread.has_message(message_id) {
+                return thread.list.mark_media_downloaded(message_id, path);
+            }
+        }
+        self.chat_pane.mark_media_downloaded(message_id, path)
     }
 
     pub fn mark_active_media_failed(
@@ -319,7 +323,24 @@ impl MainState {
         if self.active_message_peer(message_id) != Some(peer_id) {
             return false;
         }
-        self.active_media_tracker().mark_failed(message_id, error)
+        if let Some(thread) = self.comments.as_mut() {
+            if thread.has_message(message_id) {
+                return thread.list.mark_media_failed(message_id, error);
+            }
+        }
+        self.chat_pane.mark_media_failed(message_id, error)
+    }
+
+    pub fn mark_active_media_stopped(&mut self, peer_id: PeerId, message_id: MessageId) -> bool {
+        if self.active_message_peer(message_id) != Some(peer_id) {
+            return false;
+        }
+        if let Some(thread) = self.comments.as_mut() {
+            if thread.has_message(message_id) {
+                return thread.list.mark_media_stopped(message_id);
+            }
+        }
+        self.chat_pane.mark_media_stopped(message_id)
     }
 }
 
