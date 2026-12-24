@@ -25,7 +25,7 @@ pub use ids::{AccountId, FolderId, LocalMessageId, MediaId, MessageId, PeerId, R
 pub use media::{Media, MediaKind};
 pub use message::{Message, MessageComments, MessageEntity, SendState};
 pub use news::{NewsFeedPage, NewsFeedType, NewsPosition, NewsPost};
-pub use peer::{ChatSendPermissions, Peer, PeerKind};
+pub use peer::{ChatSendPermissions, Peer, PeerKind, PeerMembership};
 pub use tools::{
     InstantViewArticle, InstantViewBlock, InstantViewPage, Sticker, StickerCatalog, StickerSet,
     StickerSetKind, TranslatedMessage,

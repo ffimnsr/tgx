@@ -678,6 +678,37 @@ pub async fn check_invite_link(
 }
 
 /// Join a chat via invite link.
+/// Join a public channel or supergroup, optionally subscribing it to News.
+pub async fn join_channel(
+    client: &Client,
+    peer_ref: PeerRef,
+    as_news: bool,
+    timeout: Option<Duration>,
+) -> Result<()> {
+    let channel: tl::enums::InputChannel = peer_ref.into();
+    if matches!(channel, tl::enums::InputChannel::Empty) {
+        return Err(anyhow!(
+            "joining is only available for channels and supergroups"
+        ));
+    }
+    let response = run_request(
+        timeout,
+        "Join chat timed out",
+        client.invoke(&tl::functions::channels::JoinChannel {
+            for_news: as_news,
+            channel,
+        }),
+    )
+    .await
+    .context("Failed to join chat")??;
+    match response {
+        tl::enums::messages::ChatInviteJoinResult::Ok(_) => Ok(()),
+        tl::enums::messages::ChatInviteJoinResult::WebView(_) => {
+            Err(anyhow!("joining chat requires confirmation in Telegram"))
+        }
+    }
+}
+
 pub async fn import_invite_link(
     client: &Client,
     link: String,

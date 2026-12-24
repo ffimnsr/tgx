@@ -659,6 +659,7 @@ mod tests {
         composer.set_send_permissions(ChatSendPermissions {
             can_send_text: true,
             can_send_media: false,
+            ..Default::default()
         });
         assert_eq!(composer.send_button_state(true), SendButtonState::Enabled);
         assert!(matches!(
@@ -681,6 +682,7 @@ mod tests {
         composer.set_send_permissions(ChatSendPermissions {
             can_send_text: false,
             can_send_media: true,
+            ..Default::default()
         });
         assert_eq!(
             composer.send_button_state(true),

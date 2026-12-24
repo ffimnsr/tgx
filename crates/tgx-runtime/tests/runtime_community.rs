@@ -4,8 +4,8 @@ use support::{message, peer, recv_matching};
 use tgx_core::api::{ApiError, Command, Event};
 use tgx_core::model::{
     AccountId, AvailableReaction, ChatAdminRights, ChatFullInfo, ChatMember, ChatMemberRole,
-    ChatStatistics, InviteInfo, InviteLink, MessageId, MessageReaction, PeerId, PeerKind,
-    ReactionKind, StatEntry, StatMetric,
+    ChatSendPermissions, ChatStatistics, InviteInfo, InviteLink, MessageId, MessageReaction,
+    PeerId, PeerKind, PeerMembership, ReactionKind, StatEntry, StatMetric,
 };
 use tgx_runtime::backend::{BackendUpdate, UpdateEnvelope};
 use tgx_runtime::{spawn_runtime, FakeBackend, FakeCall, RuntimeConfig};
@@ -538,7 +538,63 @@ async fn chat_admin_stats_and_moderation_events_work() {
     })
     .await;
 
+    let mut channel = peer(30, "News Channel");
+    channel.kind = PeerKind::Channel;
+    channel.username = Some("news_channel".into());
+    channel.send_permissions = Some(ChatSendPermissions {
+        membership: PeerMembership {
+            joined: false,
+            in_news: false,
+            join_request: false,
+        },
+        ..Default::default()
+    });
+    fake.push_resolved_username(Ok(Some(channel.clone())));
+    handle
+        .send(Command::ResolveUsername {
+            username: "news_channel".into(),
+        })
+        .await
+        .unwrap();
+    recv_matching(&handle, |event| matches!(event, Event::PeerResolved { .. })).await;
+    fake.push_join_channel(Ok(()));
+    handle
+        .send(Command::JoinChannel {
+            peer_id: PeerId(30),
+            as_news: true,
+        })
+        .await
+        .unwrap();
+    let event = recv_matching(&handle, |event| matches!(event, Event::ChatJoined { .. })).await;
+    assert!(matches!(
+        event,
+        Event::ChatJoined {
+            peer_id: PeerId(30),
+            as_news: true,
+            ..
+        }
+    ));
+    fake.push_join_channel(Err(ApiError::Permission("private".into())));
+    handle
+        .send(Command::JoinChannel {
+            peer_id: PeerId(30),
+            as_news: false,
+        })
+        .await
+        .unwrap();
+    recv_matching(&handle, |event| {
+        matches!(event, Event::ChatJoinFailed { .. })
+    })
+    .await;
+
     let calls = fake.calls();
+    assert!(calls.iter().any(|call| matches!(
+        call,
+        FakeCall::JoinChannel {
+            peer_id: PeerId(30),
+            as_news: true,
+        }
+    )));
     assert!(calls.iter().any(|call| matches!(
         call,
         FakeCall::EditAdmin {

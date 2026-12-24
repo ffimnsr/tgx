@@ -122,6 +122,7 @@ enum RequestKind {
     ExportInviteLink,
     CheckInviteLink,
     ImportInviteLink,
+    JoinChannel,
     LoadChatAdmin,
     EditAdmin,
     BanMember,
@@ -209,6 +210,10 @@ enum ActorReply {
     },
     InviteChecked(InviteInfo),
     InviteJoined(InviteInfo),
+    ChatJoined {
+        peer_id: PeerId,
+        as_news: bool,
+    },
     ChatAdmin(ChatFullInfo),
     ChatAdminUpdated(ChatFullInfo),
     ChatStatistics(ChatStatistics),

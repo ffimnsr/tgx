@@ -311,6 +311,21 @@ impl FakeBackend {
         })
     }
 
+    pub(super) fn join_channel_impl(
+        &self,
+        peer_id: PeerId,
+        as_news: bool,
+    ) -> BoxFuture<Result<(), ApiError>> {
+        let state = Arc::clone(&self.state);
+        Box::pin(async move {
+            let mut guard = state
+                .lock()
+                .map_err(|_| ApiError::Internal("fake lock".into()))?;
+            guard.calls.push(FakeCall::JoinChannel { peer_id, as_news });
+            pop_or_ok(&mut guard.join_channel_results)
+        })
+    }
+
     pub(super) fn load_chat_admin_impl(
         &self,
         peer_id: PeerId,

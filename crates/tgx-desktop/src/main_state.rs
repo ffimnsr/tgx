@@ -634,7 +634,9 @@ impl MainState {
                 self.community.close_reaction_picker();
                 commands.push(Command::RefreshDialogs);
             }
-            Event::ChatCreated { .. } | Event::InviteLinkJoined { .. } => {
+            Event::ChatCreated { .. }
+            | Event::InviteLinkJoined { .. }
+            | Event::ChatJoined { .. } => {
                 commands.push(Command::RefreshDialogs);
             }
             _ => {}

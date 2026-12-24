@@ -236,6 +236,10 @@ pub enum FakeCall {
     ImportInviteLink {
         link: String,
     },
+    JoinChannel {
+        peer_id: PeerId,
+        as_news: bool,
+    },
     LoadChatAdmin {
         peer_id: PeerId,
     },
@@ -329,6 +333,7 @@ struct FakeState {
     invite_export_results: VecDeque<Result<InviteLink, ApiError>>,
     invite_check_results: VecDeque<Result<InviteInfo, ApiError>>,
     invite_join_results: VecDeque<Result<InviteInfo, ApiError>>,
+    join_channel_results: VecDeque<Result<(), ApiError>>,
     chat_admin_results: VecDeque<Result<ChatFullInfo, ApiError>>,
     chat_stats_results: VecDeque<Result<ChatStatistics, ApiError>>,
     leave_chat_results: VecDeque<Result<(), ApiError>>,
@@ -410,6 +415,7 @@ impl FakeBackend {
             invite_export_results: VecDeque::new(),
             invite_check_results: VecDeque::new(),
             invite_join_results: VecDeque::new(),
+            join_channel_results: VecDeque::new(),
             chat_admin_results: VecDeque::new(),
             chat_stats_results: VecDeque::new(),
             leave_chat_results: VecDeque::new(),
@@ -796,6 +802,12 @@ impl FakeBackend {
     pub fn push_invite_join(&self, result: Result<InviteInfo, ApiError>) {
         lock_push(&self.state, |state| {
             state.invite_join_results.push_back(result)
+        });
+    }
+
+    pub fn push_join_channel(&self, result: Result<(), ApiError>) {
+        lock_push(&self.state, |state| {
+            state.join_channel_results.push_back(result)
         });
     }
 

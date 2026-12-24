@@ -328,6 +328,21 @@ impl GrammersBackend {
         })
     }
 
+    pub(super) fn join_channel_impl(
+        &self,
+        peer_id: PeerId,
+        as_news: bool,
+    ) -> BoxFuture<Result<(), ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            let client = backend.client().await?;
+            let peer_ref = backend.resolve_peer_ref(peer_id).await?;
+            raw_tl_contacts::join_channel(&client, peer_ref, as_news, REQUEST_TIMEOUT)
+                .await
+                .map_err(anyhow_error)
+        })
+    }
+
     pub(super) fn load_chat_admin_impl(
         &self,
         peer_id: PeerId,

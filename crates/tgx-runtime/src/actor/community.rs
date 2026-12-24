@@ -129,6 +129,13 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     Ok(ActorReply::InviteJoined(info))
                 });
             }
+            Command::JoinChannel { peer_id, as_news } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::JoinChannel, async move {
+                    backend.join_channel(peer_id, as_news).await?;
+                    Ok(ActorReply::ChatJoined { peer_id, as_news })
+                });
+            }
             Command::LoadChatAdmin { peer_id } => {
                 let backend = self.backend.clone();
                 self.spawn_request(request_id, RequestKind::LoadChatAdmin, async move {

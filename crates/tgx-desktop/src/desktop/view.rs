@@ -6,7 +6,7 @@ use iced::{Alignment, Color, Element, Fill};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::{App, Screen};
 
-use super::icons::app_icon;
+use super::icons::app_mark;
 use super::style;
 use super::views_auth;
 use super::views_main;
@@ -36,7 +36,7 @@ pub fn view(state: &Desktop) -> Element<'_, Message> {
 fn loading_view() -> Element<'static, Message> {
     container(
         column![
-            app_icon(84.0),
+            app_mark(84.0),
             text("tgx")
                 .size(24)
                 .font(style::font_bold())
@@ -56,7 +56,7 @@ fn loading_view() -> Element<'static, Message> {
 fn loading_card(app: &App) -> Element<'_, Message> {
     container(
         column![
-            app_icon(84.0),
+            app_mark(84.0),
             text(app.label(MessageKey::BootLoading))
                 .size(14)
                 .color(Color::from_rgba(1.0, 1.0, 1.0, 0.88)),

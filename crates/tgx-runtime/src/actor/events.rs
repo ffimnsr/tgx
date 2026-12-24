@@ -732,6 +732,19 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 self.emit(Event::InviteLinkJoined { request_id, info })
                     .await;
             }
+            (RequestKind::JoinChannel, ActorReply::ChatJoined { peer_id, as_news }) => {
+                if let Some(peer) = self.state.peers.get_mut(&peer_id) {
+                    peer.apply_channel_join(as_news);
+                    let updated = peer.clone();
+                    self.persist.enqueue_peer(&updated);
+                }
+                self.emit(Event::ChatJoined {
+                    request_id,
+                    peer_id,
+                    as_news,
+                })
+                .await;
+            }
             (RequestKind::LoadChatAdmin, ActorReply::ChatAdmin(info)) => {
                 self.emit(Event::ChatAdminLoaded { request_id, info }).await;
             }
@@ -978,6 +991,9 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             | RequestKind::ImportInviteLink => {
                 self.emit(Event::InviteLinkFailed { request_id, error })
                     .await;
+            }
+            RequestKind::JoinChannel => {
+                self.emit(Event::ChatJoinFailed { request_id, error }).await;
             }
             RequestKind::LoadChatAdmin
             | RequestKind::EditAdmin

@@ -305,5 +305,6 @@ pub enum Message {
     AdminLeave,
     AdminRetry,
     AdminExportInvite,
+    JoinChannel(PeerId, bool),
     StatsRetry,
 }

@@ -278,13 +278,14 @@ pub fn icon<'a>(kind: Icon, size: f32, tint: Color) -> svg::Svg<'a> {
         .style(move |_, _| svg::Style { color: Some(tint) })
 }
 
-const APP_ICON_SVG: &[u8] = include_bytes!("../../../../packaging/linux/tgx.svg");
+/// Splash mark: same glyph as the app icon without the rounded square
+/// background, so it blends seamlessly into the rose-red splash canvas.
+const APP_MARK_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128"><path d="M64 24 32 48l12 8v32l20 16 20-16V56l12-8z" fill="#ffffff"/><circle cx="64" cy="58" r="10" fill="#E11D48"/><path d="M46 84h36" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/></svg>"##;
 
-/// Full-color tgx application mark shared by the splash screen and window icon.
-pub fn app_icon<'a>(size: f32) -> svg::Svg<'a> {
+pub fn app_mark<'a>(size: f32) -> svg::Svg<'a> {
     static HANDLE: OnceLock<svg::Handle> = OnceLock::new();
     let handle = HANDLE
-        .get_or_init(|| svg::Handle::from_memory(APP_ICON_SVG))
+        .get_or_init(|| svg::Handle::from_memory(APP_MARK_SVG.as_bytes()))
         .clone();
     svg::Svg::new(handle)
         .width(Length::Fixed(size))
@@ -304,9 +305,10 @@ mod tests {
     }
 
     #[test]
-    fn app_icon_uses_rose_red_background() {
-        let svg = std::str::from_utf8(APP_ICON_SVG).unwrap();
-        assert!(svg.contains("#E11D48"));
-        assert!(!svg.contains("#2563eb"));
+    fn splash_mark_matches_app_icon_without_square_seam() {
+        assert!(APP_MARK_SVG.contains("#E11D48"));
+        assert!(APP_MARK_SVG.contains("M64 24 32 48"));
+        assert!(!APP_MARK_SVG.contains("<rect"));
+        assert!(!APP_MARK_SVG.contains("#2563eb"));
     }
 }

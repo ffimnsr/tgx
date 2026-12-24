@@ -8,7 +8,7 @@
 
 use grammers_client::tl;
 
-use crate::model::ChatSendPermissions;
+use crate::model::{ChatSendPermissions, PeerMembership};
 
 fn admin_rights(raw: Option<&tl::enums::ChatAdminRights>) -> Option<&tl::types::ChatAdminRights> {
     raw.map(|rights| {
@@ -62,34 +62,45 @@ struct ChannelPostingContext<'a> {
     left: bool,
     has_link: bool,
     join_to_send: bool,
+    in_news: bool,
+    join_request: bool,
     admin: Option<&'a tl::types::ChatAdminRights>,
     banned: Option<&'a tl::types::ChatBannedRights>,
     default_banned: Option<&'a tl::types::ChatBannedRights>,
 }
 
 fn channel_permissions(context: ChannelPostingContext<'_>) -> ChatSendPermissions {
+    let membership = PeerMembership {
+        joined: !context.left || context.creator,
+        in_news: context.in_news,
+        join_request: context.join_request,
+    };
     let allowed = !context.left || (context.has_link && !context.join_to_send);
-    if !allowed {
-        return ChatSendPermissions::none();
-    }
-    let can_post_messages =
-        context.creator || context.admin.is_some_and(|rights| rights.post_messages);
-    if context.broadcast {
-        return if can_post_messages {
+    let mut permissions = if !allowed {
+        ChatSendPermissions::none()
+    } else {
+        let can_post_messages =
+            context.creator || context.admin.is_some_and(|rights| rights.post_messages);
+        if context.broadcast {
+            if can_post_messages {
+                ChatSendPermissions::allow_all()
+            } else {
+                ChatSendPermissions::none()
+            }
+        } else if can_post_messages || context.admin.is_some_and(admin_has_any) {
             ChatSendPermissions::allow_all()
         } else {
-            ChatSendPermissions::none()
-        };
-    }
-    if can_post_messages || context.admin.is_some_and(admin_has_any) {
-        return ChatSendPermissions::allow_all();
-    }
-    ChatSendPermissions {
-        can_send_text: can_send_text_with(context.banned)
-            && can_send_text_with(context.default_banned),
-        can_send_media: can_send_media_with(context.banned)
-            && can_send_media_with(context.default_banned),
-    }
+            ChatSendPermissions {
+                can_send_text: can_send_text_with(context.banned)
+                    && can_send_text_with(context.default_banned),
+                can_send_media: can_send_media_with(context.banned)
+                    && can_send_media_with(context.default_banned),
+                ..Default::default()
+            }
+        }
+    };
+    permissions.membership = membership;
+    permissions
 }
 
 /// Posting rights for a broadcast channel or megagroup (`tl::types::Channel`).
@@ -100,6 +111,8 @@ pub fn channel_send_permissions(raw: &tl::types::Channel) -> ChatSendPermissions
         left: raw.left,
         has_link: raw.has_link,
         join_to_send: raw.join_to_send,
+        in_news: raw.in_news,
+        join_request: raw.join_request,
         admin: admin_rights(raw.admin_rights.as_ref()),
         banned: banned_rights(raw.banned_rights.as_ref()),
         default_banned: banned_rights(raw.default_banned_rights.as_ref()),
@@ -111,25 +124,40 @@ pub fn channel_send_permissions(raw: &tl::types::Channel) -> ChatSendPermissions
 pub fn chat_send_permissions(raw: &tl::enums::Chat) -> ChatSendPermissions {
     match raw {
         tl::enums::Chat::Chat(chat) => {
+            let membership = PeerMembership {
+                joined: !chat.left && !chat.deactivated,
+                in_news: false,
+                join_request: false,
+            };
             if chat.left || chat.deactivated {
-                return ChatSendPermissions::none();
+                let mut permissions = ChatSendPermissions::none();
+                permissions.membership = membership;
+                return permissions;
             }
             let admin = admin_rights(chat.admin_rights.as_ref());
-            if chat.creator || admin.is_some_and(admin_has_any) {
-                return ChatSendPermissions::allow_all();
-            }
-            let default_banned = banned_rights(chat.default_banned_rights.as_ref());
-            ChatSendPermissions {
-                can_send_text: can_send_text_with(default_banned),
-                can_send_media: can_send_media_with(default_banned),
-            }
+            let mut permissions = if chat.creator || admin.is_some_and(admin_has_any) {
+                ChatSendPermissions::allow_all()
+            } else {
+                let default_banned = banned_rights(chat.default_banned_rights.as_ref());
+                ChatSendPermissions {
+                    can_send_text: can_send_text_with(default_banned),
+                    can_send_media: can_send_media_with(default_banned),
+                    ..Default::default()
+                }
+            };
+            permissions.membership = membership;
+            permissions
         }
         tl::enums::Chat::Channel(channel) => channel_send_permissions(channel),
         tl::enums::Chat::Empty(_)
         | tl::enums::Chat::Forbidden(_)
         | tl::enums::Chat::ChannelForbidden(_)
         | tl::enums::Chat::Community(_)
-        | tl::enums::Chat::CommunityForbidden(_) => ChatSendPermissions::none(),
+        | tl::enums::Chat::CommunityForbidden(_) => {
+            let mut permissions = ChatSendPermissions::none();
+            permissions.membership.joined = false;
+            permissions
+        }
     }
 }
 
@@ -280,13 +308,25 @@ mod tests {
         let mut raw = channel(false);
         raw.left = true;
         raw.has_link = true;
-        assert_eq!(
-            channel_send_permissions(&raw),
-            ChatSendPermissions::allow_all()
-        );
+        let mut expected = ChatSendPermissions::allow_all();
+        expected.membership.joined = false;
+        assert_eq!(channel_send_permissions(&raw), expected);
 
         raw.join_to_send = true;
-        assert_eq!(channel_send_permissions(&raw), ChatSendPermissions::none());
+        let mut expected = ChatSendPermissions::none();
+        expected.membership.joined = false;
+        assert_eq!(channel_send_permissions(&raw), expected);
+
+        raw.in_news = true;
+        raw.join_request = true;
+        assert_eq!(
+            channel_send_permissions(&raw).membership,
+            PeerMembership {
+                joined: false,
+                in_news: true,
+                join_request: true,
+            }
+        );
     }
 
     #[test]
@@ -298,6 +338,7 @@ mod tests {
             ChatSendPermissions {
                 can_send_text: false,
                 can_send_media: true,
+                ..Default::default()
             }
         );
 
@@ -335,6 +376,7 @@ mod tests {
             ChatSendPermissions {
                 can_send_text: false,
                 can_send_media: true,
+                ..Default::default()
             }
         );
 
@@ -346,9 +388,11 @@ mod tests {
 
         chat.creator = false;
         chat.left = true;
+        let mut expected = ChatSendPermissions::none();
+        expected.membership.joined = false;
         assert_eq!(
             chat_send_permissions(&tl::enums::Chat::Chat(chat)),
-            ChatSendPermissions::none()
+            expected
         );
     }
 }

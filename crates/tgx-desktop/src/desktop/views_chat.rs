@@ -8,7 +8,7 @@ use iced::widget::{
 use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
 use tgx_core::api::ConnectionState;
-use tgx_core::model::PeerKind;
+use tgx_core::model::{Peer, PeerKind};
 use tgx_desktop::composer::SendButtonState;
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::layout::LayoutMode;
@@ -183,7 +183,14 @@ pub fn chat_pane<'a>(
 
     pane = pane.push(canvas);
     pane = pane.push(style::divider_h(palette));
-    if app.main.active_send_permissions().can_send_anything() {
+    if let Some(peer) = app
+        .main
+        .chat_list
+        .peer(peer_id)
+        .filter(|peer| peer.is_unjoined_channel())
+    {
+        pane = pane.push(join_footer(app, peer, palette));
+    } else if app.main.active_send_permissions().can_send_anything() {
         pane = pane.push(composer_area(app, palette));
     } else {
         pane = pane.push(read_only_footer(app, palette));
@@ -384,6 +391,113 @@ fn in_chat_search_bar<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
         .width(Fill)
         .style(move |_| style::surface(&palette))
         .into()
+}
+
+fn join_footer<'a>(app: &'a App, peer: &'a Peer, palette: ThemePalette) -> Element<'a, Message> {
+    container(join_channel_actions(app, peer, palette))
+        .padding(Padding::from([10.0, 16.0]))
+        .width(Fill)
+        .center_x(Fill)
+        .style(move |_| style::surface(&palette))
+        .into()
+}
+
+pub(super) fn join_channel_actions<'a>(
+    app: &'a App,
+    peer: &'a Peer,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let secondary = style::color(palette.colors.text_secondary);
+    let error = style::color(palette.colors.status_error);
+    let membership = peer.membership();
+    let loading = app
+        .main
+        .community
+        .join_loading
+        .filter(|(peer_id, _)| *peer_id == peer.id);
+    let disabled = loading.is_some();
+    let mut actions = Row::new().spacing(8.0).align_y(Alignment::Center);
+    match peer.kind {
+        PeerKind::Channel => {
+            if !membership.joined {
+                if membership.in_news {
+                    actions = actions.push(join_button(
+                        "Add to Chats",
+                        peer.id,
+                        false,
+                        true,
+                        disabled,
+                        palette,
+                    ));
+                } else {
+                    actions = actions.push(join_button(
+                        "Join Channel",
+                        peer.id,
+                        false,
+                        true,
+                        disabled,
+                        palette,
+                    ));
+                }
+            }
+            if !membership.in_news {
+                actions = actions.push(join_button(
+                    "Add to News",
+                    peer.id,
+                    true,
+                    false,
+                    disabled,
+                    palette,
+                ));
+            }
+        }
+        PeerKind::Supergroup if !membership.joined => {
+            let label = if membership.join_request {
+                "Apply to Join Group"
+            } else {
+                "Join Group"
+            };
+            actions = actions.push(join_button(label, peer.id, false, true, disabled, palette));
+        }
+        _ => {}
+    }
+    if let Some((_, as_news)) = loading {
+        actions = actions.push(
+            text(if as_news {
+                "Adding to News…"
+            } else {
+                "Joining…"
+            })
+            .size(12)
+            .color(secondary),
+        );
+    }
+    if app.main.community.join_error == Some(peer.id) {
+        actions = actions.push(text("Could not join chat.").size(12).color(error));
+    }
+    actions.into()
+}
+
+fn join_button<'a>(
+    label: &'a str,
+    peer_id: tgx_core::model::PeerId,
+    as_news: bool,
+    primary: bool,
+    disabled: bool,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let button = button(text(label).size(12).font(style::font_medium()))
+        .on_press_maybe((!disabled).then_some(Message::JoinChannel(peer_id, as_news)))
+        .padding(Padding::from([7.0, 14.0]));
+    if primary {
+        button
+            .style(move |_, status| style::primary_button(&palette, status))
+            .into()
+    } else {
+        button
+            .style(move |_, status| style::outline_button(&palette, status))
+            .into()
+    }
 }
 
 fn read_only_footer<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> {

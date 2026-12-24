@@ -212,6 +212,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             | Command::ExportInviteLink { .. }
             | Command::CheckInviteLink { .. }
             | Command::ImportInviteLink { .. }
+            | Command::JoinChannel { .. }
             | Command::LoadChatAdmin { .. }
             | Command::EditAdmin { .. }
             | Command::BanMember { .. }

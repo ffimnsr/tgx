@@ -128,6 +128,9 @@ pub fn info_panel<'a>(
             "Notifications",
             palette,
         ));
+        if let Some(peer) = peer.filter(|peer| peer.is_unjoined_channel()) {
+            details = details.push(super::views_chat::join_channel_actions(app, peer, palette));
+        }
 
         let is_group = peer.is_some_and(|p| {
             matches!(

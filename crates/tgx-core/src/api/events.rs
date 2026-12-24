@@ -328,6 +328,15 @@ pub enum Event {
         request_id: RequestId,
         error: ApiError,
     },
+    ChatJoined {
+        request_id: RequestId,
+        peer_id: PeerId,
+        as_news: bool,
+    },
+    ChatJoinFailed {
+        request_id: RequestId,
+        error: ApiError,
+    },
 
     // Chat administration, statistics, moderation (TD-417)
     ChatAdminLoaded {

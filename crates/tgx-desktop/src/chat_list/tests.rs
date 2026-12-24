@@ -1,5 +1,7 @@
 use super::*;
-use tgx_core::model::{FolderRule, Media, MediaId, MediaKind, PeerKind};
+use tgx_core::model::{
+    ChatSendPermissions, FolderRule, Media, MediaId, MediaKind, PeerKind, PeerMembership,
+};
 
 fn peer(id: i64, name: &str) -> Peer {
     Peer {
@@ -391,6 +393,32 @@ fn deep_link_search_filters_chat_and_exposes_message_target() {
     assert!(list.set_query("", now));
     assert_eq!(list.peer_ids(), &[PeerId(10), PeerId(11)]);
     assert_eq!(list.search_deep_link_message(PeerId(10)), None);
+}
+
+#[test]
+fn chat_joined_updates_channel_membership_state() {
+    let mut list = ChatListState::new();
+    let mut channel = peer(10, "News");
+    channel.kind = PeerKind::Channel;
+    channel.send_permissions = Some(ChatSendPermissions {
+        membership: PeerMembership {
+            joined: false,
+            in_news: false,
+            join_request: false,
+        },
+        ..Default::default()
+    });
+    list.apply_dialogs(vec![dialog(10, 0, 100)], vec![channel]);
+    assert!(list.peer(PeerId(10)).unwrap().is_unjoined_channel());
+
+    assert!(list.apply_event(&Event::ChatJoined {
+        request_id: tgx_core::model::RequestId(1),
+        peer_id: PeerId(10),
+        as_news: true,
+    }));
+    let peer = list.peer(PeerId(10)).unwrap();
+    assert!(!peer.membership().joined);
+    assert!(peer.membership().in_news);
 }
 
 #[test]

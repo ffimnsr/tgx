@@ -261,6 +261,10 @@ pub enum Command {
     ImportInviteLink {
         link: String,
     },
+    JoinChannel {
+        peer_id: PeerId,
+        as_news: bool,
+    },
 
     // Chat administration, statistics, and moderation (TD-417)
     LoadChatAdmin {
@@ -403,6 +407,7 @@ impl Command {
             Self::ExportInviteLink { .. } => "ExportInviteLink",
             Self::CheckInviteLink { .. } => "CheckInviteLink",
             Self::ImportInviteLink { .. } => "ImportInviteLink",
+            Self::JoinChannel { .. } => "JoinChannel",
             Self::LoadChatAdmin { .. } => "LoadChatAdmin",
             Self::EditAdmin { .. } => "EditAdmin",
             Self::BanMember { .. } => "BanMember",

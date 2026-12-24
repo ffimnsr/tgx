@@ -384,6 +384,7 @@ pub trait RuntimeBackend: Clone + Send + Sync + 'static {
     ) -> BoxFuture<Result<InviteLink, ApiError>>;
     fn check_invite_link(&self, link: String) -> BoxFuture<Result<InviteInfo, ApiError>>;
     fn import_invite_link(&self, link: String) -> BoxFuture<Result<InviteInfo, ApiError>>;
+    fn join_channel(&self, peer_id: PeerId, as_news: bool) -> BoxFuture<Result<(), ApiError>>;
 
     // Chat administration, statistics, moderation (TD-417)
     fn load_chat_admin(&self, peer_id: PeerId) -> BoxFuture<Result<ChatFullInfo, ApiError>>;

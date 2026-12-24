@@ -864,6 +864,10 @@ impl RuntimeBackend for GrammersBackend {
         self.import_invite_link_impl(link)
     }
 
+    fn join_channel(&self, peer_id: PeerId, as_news: bool) -> BoxFuture<Result<(), ApiError>> {
+        self.join_channel_impl(peer_id, as_news)
+    }
+
     fn load_chat_admin(
         &self,
         peer_id: PeerId,

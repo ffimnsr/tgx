@@ -45,6 +45,7 @@ pub(super) fn is_community_sync_message(message: &Message) -> bool {
             | Message::AdminLeave
             | Message::AdminRetry
             | Message::AdminExportInvite
+            | Message::JoinChannel(_, _)
             | Message::StatsRetry
     )
 }
@@ -264,6 +265,9 @@ impl Desktop {
                 if let Some(peer_id) = app.main.chat_pane.peer_id {
                     commands.push(app.main.community.export_invite_command(peer_id, false));
                 }
+            }
+            Message::JoinChannel(peer_id, as_news) => {
+                commands.push(app.main.community.join_channel_command(peer_id, as_news));
             }
             Message::StatsRetry => {
                 if let Some(peer_id) = app.main.chat_pane.peer_id {

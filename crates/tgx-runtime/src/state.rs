@@ -395,6 +395,7 @@ mod tests {
         let permissions = tgx_core::model::ChatSendPermissions {
             can_send_text: true,
             can_send_media: false,
+            ..Default::default()
         };
         state.merge_peers(&[Peer {
             avatar_ref: Some("/cache/peer_10_1.jpg".into()),

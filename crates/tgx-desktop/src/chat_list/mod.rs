@@ -464,16 +464,27 @@ impl ChatListState {
                 query,
                 messages,
             } => self.on_search_results(*request_id, query, messages),
-            Event::PeerUpdated { peer } => {
-                let peer = merge_peer_avatar(self.peers.get(&peer.id), peer.clone());
-                let changed = self.peers.get(&peer.id) != Some(&peer);
-                if changed {
-                    let peer_id = peer.id;
-                    self.peers.insert(peer_id, peer);
-                    self.queue_peer_update(peer_id);
-                    self.peers_revision = self.peers_revision.wrapping_add(1);
-                }
-                changed
+            Event::PeerUpdated { peer } => self.apply_peer_updated(peer.clone()),
+            Event::ChatJoined {
+                peer_id, as_news, ..
+            } => {
+                let Some(mut peer) = self.peers.get(peer_id).cloned() else {
+                    return false;
+                };
+                peer.apply_channel_join(*as_news);
+                self.apply_peer_updated(peer)
+            }
+            Event::ChatLeft { peer_id, .. } => {
+                let Some(mut peer) = self.peers.get(peer_id).cloned() else {
+                    return false;
+                };
+                let mut membership = peer.membership();
+                membership.joined = false;
+                membership.in_news = false;
+                let mut permissions = peer.effective_send_permissions();
+                permissions.membership = membership;
+                peer.send_permissions = Some(permissions);
+                self.apply_peer_updated(peer)
             }
             Event::DialogPreviewUpdated { peer_id, preview } => {
                 let changed = self
@@ -488,6 +499,18 @@ impl ChatListState {
             }
             _ => false,
         }
+    }
+
+    fn apply_peer_updated(&mut self, peer: Peer) -> bool {
+        let peer = merge_peer_avatar(self.peers.get(&peer.id), peer);
+        let changed = self.peers.get(&peer.id) != Some(&peer);
+        if changed {
+            let peer_id = peer.id;
+            self.peers.insert(peer_id, peer);
+            self.queue_peer_update(peer_id);
+            self.peers_revision = self.peers_revision.wrapping_add(1);
+        }
+        changed
     }
 
     fn on_search_results(

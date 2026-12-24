@@ -52,6 +52,8 @@ pub struct CommunityState {
     pub stats_peer: Option<PeerId>,
     pub stats_loading: bool,
     pub stats_error: bool,
+    pub join_loading: Option<(PeerId, bool)>,
+    pub join_error: Option<PeerId>,
     pub last_error: Option<MessageKey>,
 }
 
@@ -139,7 +141,22 @@ impl CommunityState {
                 self.stats_loading = false;
                 self.stats_error = true;
             }
+            Event::ChatJoined { .. } => {
+                self.join_loading = None;
+                self.join_error = None;
+            }
+            Event::ChatJoinFailed { .. } => {
+                if let Some((peer_id, _)) = self.join_loading.take() {
+                    self.join_error = Some(peer_id);
+                }
+            }
             Event::ChatLeft { peer_id, .. } => {
+                if self.join_loading.is_some_and(|(id, _)| id == *peer_id) {
+                    self.join_loading = None;
+                }
+                if self.join_error == Some(*peer_id) {
+                    self.join_error = None;
+                }
                 if self.admin_peer == Some(*peer_id) {
                     self.admin = None;
                     self.admin_peer = None;
@@ -382,6 +399,12 @@ impl CommunityState {
         }
     }
 
+    pub fn join_channel_command(&mut self, peer_id: PeerId, as_news: bool) -> Command {
+        self.join_loading = Some((peer_id, as_news));
+        self.join_error = None;
+        Command::JoinChannel { peer_id, as_news }
+    }
+
     pub fn leave_chat_command(&mut self, peer_id: PeerId) -> Command {
         Command::LeaveChat { peer_id }
     }
@@ -557,6 +580,34 @@ mod tests {
                 title: "Team".into()
             })
         );
+    }
+
+    #[test]
+    fn join_channel_command_tracks_loading_and_events() {
+        let mut state = CommunityState::default();
+        assert_eq!(
+            state.join_channel_command(PeerId(10), true),
+            Command::JoinChannel {
+                peer_id: PeerId(10),
+                as_news: true,
+            }
+        );
+        assert_eq!(state.join_loading, Some((PeerId(10), true)));
+        state.apply_event(&Event::ChatJoined {
+            request_id: tgx_core::model::RequestId(9),
+            peer_id: PeerId(10),
+            as_news: true,
+        });
+        assert_eq!(state.join_loading, None);
+        assert_eq!(state.join_error, None);
+
+        state.join_channel_command(PeerId(10), false);
+        state.apply_event(&Event::ChatJoinFailed {
+            request_id: tgx_core::model::RequestId(10),
+            error: tgx_core::api::ApiError::Permission("private".into()),
+        });
+        assert_eq!(state.join_loading, None);
+        assert_eq!(state.join_error, Some(PeerId(10)));
     }
 
     #[test]
