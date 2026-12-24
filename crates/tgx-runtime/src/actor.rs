@@ -251,6 +251,11 @@ enum ActorReply {
         message_id: MessageId,
         path: Option<String>,
     },
+    ThumbnailFailed {
+        peer_id: PeerId,
+        message_id: MessageId,
+        retryable: bool,
+    },
     StreamChunk {
         peer_id: PeerId,
         message_id: MessageId,

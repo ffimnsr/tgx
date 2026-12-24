@@ -66,6 +66,8 @@ pub fn album_row<'a>(
     app: &'a App,
     palette: ThemePalette,
     show_sender: bool,
+    shimmer_phase: f32,
+    decode_priority: u64,
 ) -> Element<'a, Message> {
     let Some(first) = bubbles.first() else {
         return space().into();
@@ -73,7 +75,14 @@ pub fn album_row<'a>(
     let outbound = first.header.outbound;
 
     let mut grid = column![].spacing(4.0).width(Fill);
-    grid = grid.push(album_tile(first, palette, Fill, HERO_MEDIA_HEIGHT));
+    grid = grid.push(album_tile(
+        first,
+        palette,
+        Fill,
+        HERO_MEDIA_HEIGHT,
+        shimmer_phase,
+        decode_priority,
+    ));
     for chunk in bubbles[1..].chunks(2) {
         let mut r = row![].spacing(4.0).width(Fill);
         for item in chunk {
@@ -82,6 +91,8 @@ pub fn album_row<'a>(
                 palette,
                 Length::FillPortion(1),
                 GRID_MEDIA_HEIGHT,
+                shimmer_phase,
+                decode_priority,
             ));
         }
         grid = grid.push(r);
@@ -141,16 +152,15 @@ fn album_tile<'a>(
     palette: ThemePalette,
     width: Length,
     height: f32,
+    shimmer_phase: f32,
+    decode_priority: u64,
 ) -> Element<'a, Message> {
-    let playable = item
-        .media
-        .as_ref()
-        .is_some_and(|media| is_video_kind(media.kind));
-    let thumbnail = item
-        .media
-        .as_ref()
+    let media = item.media.as_ref();
+    let playable = media.is_some_and(|media| is_video_kind(media.kind));
+    let thumbnail = media
         .and_then(|media| media.preview_path())
-        .and_then(style::cached_image_handle);
+        .and_then(|path| style::cached_image_handle_prioritized(path, decode_priority));
+    let loading = media.is_some_and(super::shimmer::preview_loading);
     let visual: Element<'a, Message> = if let Some(handle) = thumbnail {
         image(handle)
             .width(Fill)
@@ -159,7 +169,14 @@ fn album_tile<'a>(
             .border_radius(8.0)
             .into()
     } else {
-        media_skeleton(height, palette)
+        super::shimmer::media_skeleton(
+            Fill,
+            Length::Fixed(height),
+            palette,
+            shimmer_phase,
+            loading,
+            8.0,
+        )
     };
     let visual = if playable {
         with_video_overlay(visual, height)
@@ -185,8 +202,12 @@ fn media_preview<'a>(
     height: f32,
     palette: ThemePalette,
     on_press: Message,
+    shimmer_phase: f32,
+    decode_priority: u64,
 ) -> Option<Element<'a, Message>> {
-    let thumbnail = media.preview_path().and_then(style::cached_image_handle);
+    let thumbnail = media
+        .preview_path()
+        .and_then(|path| style::cached_image_handle_prioritized(path, decode_priority));
     let visual: Element<'a, Message> = if let Some(handle) = thumbnail {
         image(handle)
             .width(width)
@@ -197,7 +218,14 @@ fn media_preview<'a>(
     } else if matches!(media.kind, MediaKind::Audio | MediaKind::Voice) {
         return None;
     } else {
-        media_skeleton(height, palette)
+        super::shimmer::media_skeleton(
+            width,
+            Length::Fixed(height),
+            palette,
+            shimmer_phase,
+            super::shimmer::preview_loading(media),
+            8.0,
+        )
     };
     let preview = if is_video_kind(media.kind) {
         with_video_overlay(visual, height)
@@ -212,23 +240,6 @@ fn media_preview<'a>(
             .style(|_, _| button::Style::default())
             .into(),
     )
-}
-
-fn media_skeleton<'a>(height: f32, palette: ThemePalette) -> Element<'a, Message> {
-    let fill = if style::is_dark(&palette) {
-        Color::from_rgb(0.22, 0.26, 0.31)
-    } else {
-        Color::from_rgb(0.82, 0.84, 0.86)
-    };
-    container(space())
-        .width(Fill)
-        .height(Length::Fixed(height))
-        .style(move |_| {
-            container::Style::default()
-                .background(fill)
-                .border(iced::Border::default().rounded(8.0))
-        })
-        .into()
 }
 
 fn is_video_kind(kind: MediaKind) -> bool {
@@ -283,6 +294,8 @@ pub fn bubble_media_card<'a>(
     media: &'a MediaViewState,
     app: &'a App,
     palette: ThemePalette,
+    shimmer_phase: f32,
+    decode_priority: u64,
 ) -> Element<'a, Message> {
     let secondary = style::color(palette.colors.text_secondary);
     let accent = style::color(palette.colors.accent);
@@ -416,6 +429,8 @@ pub fn bubble_media_card<'a>(
             HERO_MEDIA_HEIGHT,
             palette,
             Message::PlayMedia(message_id),
+            shimmer_phase,
+            decode_priority,
         ) {
             card = card.push(preview);
         }
@@ -468,8 +483,15 @@ pub fn bubble_media_card<'a>(
     }
 
     let mut card = column![].spacing(6.0).width(Fill);
-    if let Some(preview) = media_preview(media, Fill, HERO_MEDIA_HEIGHT, palette, on_click.clone())
-    {
+    if let Some(preview) = media_preview(
+        media,
+        Fill,
+        HERO_MEDIA_HEIGHT,
+        palette,
+        on_click.clone(),
+        shimmer_phase,
+        decode_priority,
+    ) {
         card = card.push(preview);
     }
     card.push(

@@ -617,14 +617,34 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 let backend = self.backend.clone();
                 self.spawn_request(request_id, RequestKind::DownloadThumbnail, async move {
                     let target_str = target_path.to_string_lossy().into_owned();
-                    let size = backend
+                    match backend
                         .download_media_thumbnail(peer_id, message_id, target_str.clone())
-                        .await?;
-                    Ok(ActorReply::Thumbnail {
-                        peer_id,
-                        message_id,
-                        path: size.map(|_| target_str),
-                    })
+                        .await
+                    {
+                        Ok(size) => Ok(ActorReply::Thumbnail {
+                            peer_id,
+                            message_id,
+                            path: size.map(|_| target_str),
+                        }),
+                        Err(error) => {
+                            tracing::debug!(
+                                error = %error,
+                                "thumbnail download failed"
+                            );
+                            let retryable = !matches!(
+                                error,
+                                ApiError::Auth(_)
+                                    | ApiError::Permission(_)
+                                    | ApiError::NotFound(_)
+                                    | ApiError::Unsupported(_)
+                            );
+                            Ok(ActorReply::ThumbnailFailed {
+                                peer_id,
+                                message_id,
+                                retryable,
+                            })
+                        }
+                    }
                 });
             }
             Command::UploadFile { peer_id, path } => {

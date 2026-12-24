@@ -1,6 +1,7 @@
 //! Media placeholder, thumbnail, download progress, and save-button state.
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use tgx_core::api::{ApiError, Command, RequestId};
 use tgx_core::model::{Media, MediaId, MediaKind, Message, MessageId, PeerId};
@@ -30,6 +31,7 @@ pub struct MediaViewState {
     pub phase: MediaPhase,
     pub request_id: Option<RequestId>,
     pub thumbnail_path: Option<String>,
+    pub thumbnail_unavailable: bool,
 }
 
 impl MediaViewState {
@@ -47,6 +49,7 @@ impl MediaViewState {
             phase: MediaPhase::Placeholder,
             request_id: None,
             thumbnail_path: None,
+            thumbnail_unavailable: false,
         }
     }
 
@@ -125,11 +128,21 @@ impl MediaViewState {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ThumbnailRetry {
+    attempts: u8,
+    retry_after: Instant,
+}
+
+const MAX_THUMBNAIL_ATTEMPTS: u8 = 3;
+const THUMBNAIL_RETRY_BASE: Duration = Duration::from_millis(1200);
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MediaTracker {
     states: HashMap<MessageId, MediaViewState>,
     pending_downloads: HashMap<RequestId, MessageId>,
-    requested_thumbnails: HashSet<MessageId>,
+    requested_thumbnails: HashMap<MessageId, Option<RequestId>>,
+    thumbnail_retries: HashMap<MessageId, ThumbnailRetry>,
 }
 
 impl MediaTracker {
@@ -146,7 +159,9 @@ impl MediaTracker {
         self.states
             .retain(|message_id, _| media_ids.contains(message_id));
         self.requested_thumbnails
-            .retain(|message_id| media_ids.contains(message_id));
+            .retain(|message_id, _| media_ids.contains(message_id));
+        self.thumbnail_retries
+            .retain(|message_id, _| media_ids.contains(message_id));
         for message in messages {
             if let Some(media) = &message.media {
                 self.states
@@ -166,6 +181,7 @@ impl MediaTracker {
         } else {
             self.states.remove(&message.id);
             self.requested_thumbnails.remove(&message.id);
+            self.thumbnail_retries.remove(&message.id);
         }
     }
 
@@ -227,20 +243,70 @@ impl MediaTracker {
     }
 
     pub fn request_thumbnail(&mut self, message_id: MessageId) -> bool {
+        self.request_thumbnail_at(message_id, Instant::now())
+    }
+
+    pub fn request_thumbnail_at(&mut self, message_id: MessageId, now: Instant) -> bool {
         let Some(state) = self.states.get(&message_id) else {
             return false;
         };
-        if state.thumbnail_path().is_some() {
+        if state.thumbnail_path().is_some() || state.thumbnail_unavailable {
             return false;
         }
-        self.requested_thumbnails.insert(message_id)
+        if self.requested_thumbnails.contains_key(&message_id) {
+            return false;
+        }
+        if self
+            .thumbnail_retries
+            .get(&message_id)
+            .is_some_and(|retry| now < retry.retry_after)
+        {
+            return false;
+        }
+        self.requested_thumbnails.insert(message_id, None);
+        true
+    }
+
+    /// Attach the runtime request id once the command is queued so a stale
+    /// viewport request can be cancelled explicitly.
+    pub fn note_thumbnail_request(&mut self, message_id: MessageId, request_id: RequestId) {
+        if let Some(slot) = self.requested_thumbnails.get_mut(&message_id) {
+            *slot = Some(request_id);
+        }
+    }
+
+    pub fn cancel_thumbnail_request(&mut self, message_id: MessageId) -> Option<RequestId> {
+        self.requested_thumbnails.remove(&message_id).flatten()
+    }
+
+    /// Cancel requests for thumbnails no longer inside the visible window.
+    pub fn take_stale_thumbnail_requests(
+        &mut self,
+        keep: &HashSet<MessageId>,
+    ) -> Vec<(MessageId, Option<RequestId>)> {
+        let stale: Vec<(MessageId, Option<RequestId>)> = self
+            .requested_thumbnails
+            .iter()
+            .filter(|(message_id, _)| !keep.contains(message_id))
+            .map(|(message_id, request_id)| (*message_id, *request_id))
+            .collect();
+        for (message_id, _) in &stale {
+            self.requested_thumbnails.remove(message_id);
+        }
+        stale
+    }
+
+    pub fn take_all_thumbnail_requests(&mut self) -> Vec<(MessageId, Option<RequestId>)> {
+        self.requested_thumbnails.drain().collect()
     }
 
     pub fn on_thumbnail(&mut self, message_id: MessageId, path: String) -> bool {
         self.requested_thumbnails.remove(&message_id);
+        self.thumbnail_retries.remove(&message_id);
         let Some(state) = self.states.get_mut(&message_id) else {
             return false;
         };
+        state.thumbnail_unavailable = false;
         state.thumbnail_path = Some(path.clone());
         if matches!(
             state.phase,
@@ -249,6 +315,54 @@ impl MediaTracker {
             state.phase = MediaPhase::ThumbnailReady { path };
         }
         true
+    }
+
+    /// Clear the in-flight marker after a failed thumbnail fetch. Retryable
+    /// failures back off; permanent failures switch the skeleton to static.
+    pub fn on_thumbnail_failed(
+        &mut self,
+        message_id: MessageId,
+        request_id: Option<RequestId>,
+        retryable: bool,
+        now: Instant,
+    ) -> bool {
+        if let Some(Some(current)) = self.requested_thumbnails.get(&message_id) {
+            if request_id.is_some_and(|id| id != *current) {
+                return false;
+            }
+        }
+        self.requested_thumbnails.remove(&message_id);
+        let Some(state) = self.states.get_mut(&message_id) else {
+            return false;
+        };
+        if state.thumbnail_path().is_some() {
+            return false;
+        }
+        let was_unavailable = state.thumbnail_unavailable;
+        if !retryable {
+            state.thumbnail_unavailable = true;
+            self.thumbnail_retries.remove(&message_id);
+        } else {
+            let attempts = self
+                .thumbnail_retries
+                .get(&message_id)
+                .map_or(0, |retry| retry.attempts)
+                + 1;
+            if attempts >= MAX_THUMBNAIL_ATTEMPTS {
+                state.thumbnail_unavailable = true;
+                self.thumbnail_retries.remove(&message_id);
+            } else {
+                let backoff = THUMBNAIL_RETRY_BASE * u32::from(attempts);
+                self.thumbnail_retries.insert(
+                    message_id,
+                    ThumbnailRetry {
+                        attempts,
+                        retry_after: now + backoff,
+                    },
+                );
+            }
+        }
+        was_unavailable != state.thumbnail_unavailable
     }
 
     pub fn on_error(&mut self, request_id: RequestId, error: &ApiError) -> Option<MessageId> {
@@ -277,6 +391,7 @@ impl MediaTracker {
         self.states.remove(&message_id);
         self.pending_downloads.retain(|_, id| *id != message_id);
         self.requested_thumbnails.remove(&message_id);
+        self.thumbnail_retries.remove(&message_id);
     }
 }
 
@@ -369,6 +484,56 @@ mod tests {
         assert_eq!(downloaded.status_key(), MessageKey::MainMediaDownloaded);
         assert_eq!(downloaded.thumbnail_path(), Some("thumb.jpg"));
         assert_eq!(downloaded.preview_path(), Some("cache/photo.jpg"));
+    }
+
+    #[test]
+    fn failed_thumbnail_retries_with_backoff_then_settles() {
+        let msg = message(3, Some(media()));
+        let mut tracker = MediaTracker::new();
+        tracker.seed(std::slice::from_ref(&msg));
+        let now = Instant::now();
+
+        assert!(tracker.request_thumbnail_at(MessageId(3), now));
+        assert!(!tracker.request_thumbnail_at(MessageId(3), now));
+        assert!(!tracker.on_thumbnail_failed(MessageId(3), None, true, now));
+        assert!(!tracker.request_thumbnail_at(MessageId(3), now));
+
+        let retry_one = now + Duration::from_millis(1_300);
+        assert!(tracker.request_thumbnail_at(MessageId(3), retry_one));
+        tracker.note_thumbnail_request(MessageId(3), RequestId(9));
+        assert!(!tracker.on_thumbnail_failed(MessageId(3), Some(RequestId(9)), true, retry_one));
+        assert!(!tracker.request_thumbnail_at(MessageId(3), retry_one));
+
+        let retry_two = retry_one + Duration::from_millis(2_500);
+        assert!(tracker.request_thumbnail_at(MessageId(3), retry_two));
+        assert!(tracker.on_thumbnail_failed(MessageId(3), None, true, retry_two));
+        assert!(tracker.get(MessageId(3)).unwrap().thumbnail_unavailable);
+        assert!(!tracker.request_thumbnail_at(MessageId(3), retry_two + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn permanent_thumbnail_failure_disables_retries() {
+        let msg = message(4, Some(media()));
+        let mut tracker = MediaTracker::new();
+        tracker.seed(std::slice::from_ref(&msg));
+        let now = Instant::now();
+        assert!(tracker.request_thumbnail_at(MessageId(4), now));
+        assert!(tracker.on_thumbnail_failed(MessageId(4), None, false, now));
+        assert!(!tracker.request_thumbnail_at(MessageId(4), now + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn stale_thumbnail_requests_can_be_cancelled_and_requeued() {
+        let msg = message(5, Some(media()));
+        let mut tracker = MediaTracker::new();
+        tracker.seed(std::slice::from_ref(&msg));
+        let now = Instant::now();
+        assert!(tracker.request_thumbnail_at(MessageId(5), now));
+        tracker.note_thumbnail_request(MessageId(5), RequestId(11));
+        let keep = HashSet::from([MessageId(99)]);
+        let stale = tracker.take_stale_thumbnail_requests(&keep);
+        assert_eq!(stale, vec![(MessageId(5), Some(RequestId(11)))]);
+        assert!(tracker.request_thumbnail_at(MessageId(5), now));
     }
 
     #[test]

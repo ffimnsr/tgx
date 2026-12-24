@@ -431,7 +431,38 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 })
                 .await;
             }
-            (RequestKind::DownloadThumbnail, ActorReply::Thumbnail { path: None, .. }) => {}
+            (
+                RequestKind::DownloadThumbnail,
+                ActorReply::Thumbnail {
+                    peer_id,
+                    message_id,
+                    path: None,
+                },
+            ) => {
+                self.emit(Event::ThumbnailFailed {
+                    request_id,
+                    peer_id,
+                    message_id,
+                    retryable: false,
+                })
+                .await;
+            }
+            (
+                RequestKind::DownloadThumbnail,
+                ActorReply::ThumbnailFailed {
+                    peer_id,
+                    message_id,
+                    retryable,
+                },
+            ) => {
+                self.emit(Event::ThumbnailFailed {
+                    request_id,
+                    peer_id,
+                    message_id,
+                    retryable,
+                })
+                .await;
+            }
             (RequestKind::SendMedia, ActorReply::Sent(message)) => {
                 self.state.upsert_message(message.clone());
                 self.persist_message(&message).await;

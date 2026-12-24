@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 
 use iced::advanced::graphics::core::Bytes;
@@ -19,6 +19,9 @@ pub const AVATAR_MAX_DIM: u32 = 160;
 pub const THUMB_MAX_DIM: u32 = 800;
 pub const STICKER_MAX_DIM: u32 = 256;
 pub const VIEWER_MAX_DIM: u32 = 1600;
+pub const PRIORITY_VIEWER: u64 = 0;
+pub const PRIORITY_CHAT_BASE: u64 = 1;
+pub const PRIORITY_NORMAL: u64 = u32::MAX as u64;
 
 const DEFAULT_MAX_ENTRIES: usize = 512;
 const DEFAULT_MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -34,7 +37,8 @@ struct CacheKey {
 }
 
 enum CacheEntry {
-    Pending,
+    Queued,
+    Decoding,
     Ready { handle: Handle, byte_size: usize },
     Failed,
 }
@@ -100,11 +104,105 @@ impl CacheState {
 
 struct DecodeJob {
     key: CacheKey,
+    priority: u64,
+    order: u64,
+}
+
+struct DecodeQueueInner {
+    jobs: Vec<DecodeJob>,
+    next_order: u64,
+    capacity: usize,
+}
+
+struct DecodeQueue {
+    inner: Mutex<DecodeQueueInner>,
+    ready: Condvar,
+}
+
+enum QueuePush {
+    Enqueued,
+    Promoted,
+    Rejected,
+    Evicted(CacheKey),
+}
+
+impl DecodeQueue {
+    fn new(capacity: usize) -> Self {
+        Self {
+            inner: Mutex::new(DecodeQueueInner {
+                jobs: Vec::new(),
+                next_order: 1,
+                capacity: capacity.max(1),
+            }),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn enqueue_or_promote(&self, key: CacheKey, priority: u64) -> QueuePush {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let order = inner.next_order;
+        inner.next_order = inner.next_order.wrapping_add(1);
+        if let Some(job) = inner.jobs.iter_mut().find(|job| job.key == key) {
+            job.priority = priority;
+            job.order = order;
+            return QueuePush::Promoted;
+        }
+        if inner.jobs.len() >= inner.capacity {
+            let Some(worst) = inner.jobs.iter().enumerate().max_by(|(_, a), (_, b)| {
+                a.priority
+                    .cmp(&b.priority)
+                    .then_with(|| b.order.cmp(&a.order))
+            }) else {
+                return QueuePush::Rejected;
+            };
+            let candidate_better = priority < worst.1.priority
+                || (priority == worst.1.priority && order > worst.1.order);
+            if !candidate_better {
+                return QueuePush::Rejected;
+            }
+            let worst_index = worst.0;
+            let evicted = inner.jobs.swap_remove(worst_index).key;
+            inner.jobs.push(DecodeJob {
+                key,
+                priority,
+                order,
+            });
+            self.ready.notify_one();
+            return QueuePush::Evicted(evicted);
+        }
+        inner.jobs.push(DecodeJob {
+            key,
+            priority,
+            order,
+        });
+        self.ready.notify_one();
+        QueuePush::Enqueued
+    }
+
+    fn pop(&self) -> DecodeJob {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(index) = inner
+                .jobs
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| {
+                    a.priority
+                        .cmp(&b.priority)
+                        .then_with(|| b.order.cmp(&a.order))
+                })
+                .map(|(index, _)| index)
+            {
+                return inner.jobs.remove(index);
+            }
+            inner = self.ready.wait(inner).unwrap_or_else(|e| e.into_inner());
+        }
+    }
 }
 
 pub struct ImageCache {
     state: Arc<Mutex<CacheState>>,
-    tx: mpsc::SyncSender<DecodeJob>,
+    queue: Arc<DecodeQueue>,
     ready_tx: Arc<watch::Sender<u64>>,
 }
 
@@ -121,21 +219,20 @@ impl ImageCache {
         ready_tx: Arc<watch::Sender<u64>>,
     ) -> Self {
         let state = Arc::new(Mutex::new(CacheState::new(max_entries, max_bytes)));
-        let (tx, rx) = mpsc::sync_channel::<DecodeJob>(DECODE_QUEUE_CAPACITY);
-        let shared_rx = Arc::new(Mutex::new(rx));
+        let queue = Arc::new(DecodeQueue::new(DECODE_QUEUE_CAPACITY));
 
         for worker_idx in 0..DECODE_WORKERS {
-            let worker_rx = Arc::clone(&shared_rx);
+            let worker_queue = Arc::clone(&queue);
             let worker_state = Arc::clone(&state);
             let worker_notify = Arc::clone(&ready_tx);
             let _ = thread::Builder::new()
                 .name(format!("tgx-img-dec-{worker_idx}"))
-                .spawn(move || decode_worker_loop(worker_rx, worker_state, worker_notify));
+                .spawn(move || decode_worker_loop(worker_queue, worker_state, worker_notify));
         }
 
         Self {
             state,
-            tx,
+            queue,
             ready_tx,
         }
     }
@@ -143,6 +240,17 @@ impl ImageCache {
     /// Return a decoded handle if cached, or enqueue off-thread decoding and
     /// return `None` without touching the filesystem on the UI thread.
     pub fn get_or_queue(&self, path: &str, max_dim: u32) -> Option<Handle> {
+        self.get_or_queue_prioritized(path, max_dim, PRIORITY_NORMAL)
+    }
+
+    /// Queue a decode with an explicit priority. Lower values run first, so
+    /// viewport-center media outranks overscan and stale scroll positions.
+    pub fn get_or_queue_prioritized(
+        &self,
+        path: &str,
+        max_dim: u32,
+        priority: u64,
+    ) -> Option<Handle> {
         if path.is_empty() {
             return None;
         }
@@ -150,37 +258,68 @@ impl ImageCache {
             path: PathBuf::from(path),
             max_dim: max_dim.max(16),
         };
-        let mut should_enqueue = false;
-        let result = {
-            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            match guard.entries.get(&key) {
-                Some(CacheEntry::Ready { handle, .. }) => {
-                    let handle = handle.clone();
-                    guard.touch_lru(&key);
-                    Some(handle)
-                }
-                Some(CacheEntry::Pending | CacheEntry::Failed) => None,
-                None => {
-                    guard.entries.insert(key.clone(), CacheEntry::Pending);
-                    should_enqueue = true;
-                    None
-                }
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let action = match guard.entries.get(&key) {
+            Some(CacheEntry::Ready { handle, .. }) => {
+                let handle = handle.clone();
+                guard.touch_lru(&key);
+                return Some(handle);
+            }
+            Some(CacheEntry::Queued) => Some(()),
+            Some(CacheEntry::Decoding | CacheEntry::Failed) => None,
+            None => {
+                guard.entries.insert(key.clone(), CacheEntry::Queued);
+                Some(())
             }
         };
-        if should_enqueue && self.tx.try_send(DecodeJob { key: key.clone() }).is_err() {
-            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if matches!(guard.entries.get(&key), Some(CacheEntry::Pending)) {
-                guard.entries.remove(&key);
+        action?;
+        match self.queue.enqueue_or_promote(key.clone(), priority) {
+            QueuePush::Enqueued | QueuePush::Promoted => {}
+            QueuePush::Rejected => {
+                if matches!(guard.entries.get(&key), Some(CacheEntry::Queued)) {
+                    guard.entries.remove(&key);
+                }
+            }
+            QueuePush::Evicted(evicted) => {
+                if matches!(guard.entries.get(&evicted), Some(CacheEntry::Queued)) {
+                    guard.entries.remove(&evicted);
+                }
             }
         }
-        result
+        None
     }
 
-    /// Like [`Self::get_or_queue`], but when the requested resolution is not
-    /// ready yet, return any cached resolution for the same path as an instant
-    /// placeholder while the requested decode runs off-thread.
-    pub fn get_or_queue_with_fallback(&self, path: &str, max_dim: u32) -> Option<Handle> {
-        if let Some(handle) = self.get_or_queue(path, max_dim) {
+    pub fn is_ready(&self, path: &str, max_dim: u32) -> bool {
+        if path.is_empty() {
+            return false;
+        }
+        let key = CacheKey {
+            path: PathBuf::from(path),
+            max_dim: max_dim.max(16),
+        };
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        matches!(guard.entries.get(&key), Some(CacheEntry::Ready { .. }))
+    }
+
+    pub fn is_failed(&self, path: &str, max_dim: u32) -> bool {
+        if path.is_empty() {
+            return false;
+        }
+        let key = CacheKey {
+            path: PathBuf::from(path),
+            max_dim: max_dim.max(16),
+        };
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        matches!(guard.entries.get(&key), Some(CacheEntry::Failed))
+    }
+
+    pub fn get_or_queue_with_fallback_prioritized(
+        &self,
+        path: &str,
+        max_dim: u32,
+        priority: u64,
+    ) -> Option<Handle> {
+        if let Some(handle) = self.get_or_queue_prioritized(path, max_dim, priority) {
             return Some(handle);
         }
         self.cached_any_size(path)
@@ -307,18 +446,25 @@ pub fn clear_image_caches() {
 }
 
 fn decode_worker_loop(
-    rx: Arc<Mutex<mpsc::Receiver<DecodeJob>>>,
+    queue: Arc<DecodeQueue>,
     state: Arc<Mutex<CacheState>>,
     notify: Arc<watch::Sender<u64>>,
 ) {
     loop {
-        let job = {
-            let guard = rx.lock().unwrap_or_else(|e| e.into_inner());
-            guard.recv()
+        let job = queue.pop();
+        let should_decode = {
+            let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+            match guard.entries.get(&job.key) {
+                Some(CacheEntry::Queued) => {
+                    guard.entries.insert(job.key.clone(), CacheEntry::Decoding);
+                    true
+                }
+                _ => false,
+            }
         };
-        let Ok(job) = job else {
-            break;
-        };
+        if !should_decode {
+            continue;
+        }
         match decode_and_scale(&job.key.path, job.key.max_dim) {
             Some((width, height, rgba)) => {
                 let byte_size = rgba.len();
@@ -375,6 +521,51 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         panic!("timed out waiting for off-thread decode of {path}");
+    }
+
+    fn queue_key(path: &str) -> CacheKey {
+        CacheKey {
+            path: PathBuf::from(path),
+            max_dim: 64,
+        }
+    }
+
+    #[test]
+    fn priority_queue_runs_center_first_and_evicts_stale_work() {
+        let queue = DecodeQueue::new(2);
+        assert!(matches!(
+            queue.enqueue_or_promote(queue_key("stale"), 200),
+            QueuePush::Enqueued
+        ));
+        assert!(matches!(
+            queue.enqueue_or_promote(queue_key("center"), 1),
+            QueuePush::Enqueued
+        ));
+        assert!(matches!(
+            queue.enqueue_or_promote(queue_key("near"), 5),
+            QueuePush::Evicted(evicted) if evicted == queue_key("stale")
+        ));
+        assert!(matches!(
+            queue.enqueue_or_promote(queue_key("center"), 1),
+            QueuePush::Promoted
+        ));
+        assert_eq!(queue.pop().key, queue_key("center"));
+        assert_eq!(queue.pop().key, queue_key("near"));
+    }
+
+    #[test]
+    fn newer_center_request_wins_priority_tie() {
+        let queue = DecodeQueue::new(4);
+        assert!(matches!(
+            queue.enqueue_or_promote(queue_key("old-center"), 1),
+            QueuePush::Enqueued
+        ));
+        assert!(matches!(
+            queue.enqueue_or_promote(queue_key("new-center"), 1),
+            QueuePush::Enqueued
+        ));
+        assert_eq!(queue.pop().key, queue_key("new-center"));
+        assert_eq!(queue.pop().key, queue_key("old-center"));
     }
 
     #[test]
@@ -453,13 +644,13 @@ mod tests {
 
         let small = wait_ready(&cache, &p_str, 64);
         let placeholder = cache
-            .get_or_queue_with_fallback(&p_str, 256)
+            .get_or_queue_with_fallback_prioritized(&p_str, 256, PRIORITY_NORMAL)
             .expect("cached lower-resolution handle");
         assert_eq!(placeholder.id(), small.id());
 
         let large = wait_ready(&cache, &p_str, 256);
         let resolved = cache
-            .get_or_queue_with_fallback(&p_str, 256)
+            .get_or_queue_with_fallback_prioritized(&p_str, 256, PRIORITY_NORMAL)
             .expect("high-resolution handle");
         assert_eq!(resolved.id(), large.id());
     }

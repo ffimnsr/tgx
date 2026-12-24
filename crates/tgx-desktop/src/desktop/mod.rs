@@ -10,10 +10,12 @@ mod interactions;
 mod message;
 mod scroll_sync;
 mod scroll_sync_helpers;
+mod shimmer;
 mod streaming;
 mod style;
 mod subscriptions;
 mod tasks;
+mod thumbnail_scheduler;
 mod view;
 mod views_auth;
 mod views_bots;
@@ -46,7 +48,7 @@ use iced::keyboard::{Event as KeyEvent, Key};
 use iced::{Subscription, Task, Theme};
 
 use tgx_core::api::Command;
-use tgx_core::model::{AccountId, MediaKind, MessageId, PeerId};
+use tgx_core::model::{AccountId, MessageId, PeerId};
 use tgx_core::session::{resolve_config_path, resolve_session_path};
 use tgx_store::paths::{database_path, media_cache_dir};
 
@@ -58,7 +60,6 @@ use tgx_desktop::{App, KeyAction, Screen};
 use view::view;
 
 const HOUSEKEEPING_INTERVAL: Duration = Duration::from_millis(250);
-const MAX_THUMBNAIL_REQUESTS_PER_TICK: usize = 4;
 const MIN_WINDOW_WIDTH: u32 = 480;
 const MIN_WINDOW_HEIGHT: u32 = 360;
 const MESSAGE_OVERSCAN: usize = 5;
@@ -114,6 +115,7 @@ pub struct Desktop {
     pub(crate) applied_scroll_offset: f32,
     pub(crate) programmatic_scroll_targets: Vec<f32>,
     pub(crate) scroll_thumb_deadline: Option<Instant>,
+    pub(crate) shimmer_frame: u32,
     last_chat: Option<PeerId>,
     last_first_message: Option<MessageId>,
     last_screen: Option<Screen>,
@@ -164,6 +166,7 @@ impl Desktop {
             applied_scroll_offset: 0.0,
             programmatic_scroll_targets: Vec::new(),
             scroll_thumb_deadline: None,
+            shimmer_frame: 0,
             last_chat: None,
             last_first_message: None,
             last_screen: None,
@@ -211,6 +214,9 @@ impl Desktop {
         subs.push(subscriptions::decoded_images());
         if self.needs_housekeeping_tick() {
             subs.push(iced::time::every(HOUSEKEEPING_INTERVAL).map(|_| Message::Tick));
+        }
+        if self.needs_shimmer_tick() {
+            subs.push(iced::time::every(shimmer::TICK_INTERVAL).map(|_| Message::ShimmerTick));
         }
         let input_and_window = iced::event::listen_with(|event, _status, _window| match event {
             iced::Event::Window(iced::window::Event::Resized(size)) => Some(
@@ -327,6 +333,10 @@ impl Desktop {
                 Task::none()
             }
             Message::ImageDecoded => Task::none(),
+            Message::ShimmerTick => {
+                self.advance_shimmer();
+                Task::none()
+            }
             Message::ChatCacheHydrated {
                 peer_id,
                 messages,
@@ -529,9 +539,7 @@ impl Desktop {
             self.sync_message_scroll();
             tasks.push(self.message_scroll_task());
             if self.scroll_thumb_deadline.is_none() {
-                for command in self.visible_media_thumbnail_commands() {
-                    tasks.push(self.dispatch_command(command));
-                }
+                tasks.push(self.media_thumbnail_task());
             }
         }
 
@@ -743,9 +751,7 @@ impl Desktop {
             .into_iter()
             .map(|command| self.dispatch_command(command))
             .collect();
-        for command in self.visible_media_thumbnail_commands() {
-            command_tasks.push(self.dispatch_command(command));
-        }
+        command_tasks.push(self.media_thumbnail_task());
         let command_task = Task::batch(command_tasks);
         let runtime_task = self.ensure_runtime(next_screen);
         let scroll_task = self.message_scroll_task();
@@ -789,68 +795,6 @@ impl Desktop {
             },
             Message::RuntimeReady,
         )
-    }
-
-    fn visible_media_thumbnail_commands(&mut self) -> Vec<Command> {
-        if let Some(app) = self.app.as_ref() {
-            if app.screen != Screen::Main {
-                return Vec::new();
-            }
-        } else {
-            return Vec::new();
-        }
-        let range = self.message_scroll.visible_range();
-        let mut candidates = Vec::new();
-        if let Some(items) = self.message_items.get(range.start..range.end) {
-            for item in items {
-                let mut push_bubble = |bubble: &tgx_desktop::message_list::MessageBubble| {
-                    let Some(media) = &bubble.media else {
-                        return;
-                    };
-                    if media.thumbnail_path().is_some() {
-                        return;
-                    }
-                    if matches!(
-                        media.kind,
-                        MediaKind::Photo
-                            | MediaKind::Video
-                            | MediaKind::Animation
-                            | MediaKind::VideoNote
-                            | MediaKind::Sticker
-                    ) {
-                        candidates.push(bubble.message_id);
-                    }
-                };
-                match item {
-                    MessageListItem::Message(bubble) => push_bubble(bubble),
-                    MessageListItem::Album { bubbles, .. } => {
-                        for bubble in bubbles {
-                            push_bubble(bubble);
-                        }
-                    }
-                    MessageListItem::DateSeparator { .. } | MessageListItem::Service { .. } => {}
-                }
-            }
-        }
-        let Some(app) = self.app.as_mut() else {
-            return Vec::new();
-        };
-        let Some(peer_id) = app.main.chat_pane.peer_id else {
-            return Vec::new();
-        };
-        let mut commands = Vec::new();
-        for message_id in candidates {
-            if commands.len() >= MAX_THUMBNAIL_REQUESTS_PER_TICK {
-                break;
-            }
-            if app.main.chat_pane.media.request_thumbnail(message_id) {
-                commands.push(Command::DownloadThumbnail {
-                    peer_id,
-                    message_id,
-                });
-            }
-        }
-        commands
     }
 
     pub(crate) fn app(&self) -> Option<&App> {

@@ -51,6 +51,7 @@ fn jump_to_message_scrolls_desktop_virtual_list_and_keeps_target_until_user_scro
         applied_scroll_offset: 0.0,
         programmatic_scroll_targets: Vec::new(),
         scroll_thumb_deadline: None,
+        shimmer_frame: 0,
         last_chat: None,
         last_first_message: None,
         last_screen: Some(Screen::Main),

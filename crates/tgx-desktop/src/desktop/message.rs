@@ -25,6 +25,7 @@ pub enum Message {
     RuntimeEvents(Vec<Event>),
     VideoFrameReady,
     ImageDecoded,
+    ShimmerTick,
     ChatCacheHydrated {
         peer_id: PeerId,
         messages: Option<Vec<CoreMessage>>,

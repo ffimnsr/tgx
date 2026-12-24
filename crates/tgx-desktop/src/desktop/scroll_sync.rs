@@ -89,6 +89,7 @@ impl Desktop {
             app.main.chat_pane.jump_target = None;
         }
         self.scroll_thumb_deadline = Some(Instant::now() + SCROLL_THUMB_DEBOUNCE);
+        self.cancel_stale_thumbnail_requests();
 
         let scrolling_up = offset < prev_offset;
         let scrolling_down = offset > prev_offset;
@@ -626,6 +627,7 @@ mod tests {
             applied_scroll_offset: 0.0,
             programmatic_scroll_targets: Vec::new(),
             scroll_thumb_deadline: None,
+            shimmer_frame: 0,
             last_chat: None,
             last_first_message: None,
             last_screen: Some(Screen::Main),

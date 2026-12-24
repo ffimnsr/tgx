@@ -80,15 +80,32 @@ pub(crate) fn select_thumbnail(thumbs: Vec<PhotoSize>) -> Option<PhotoSize> {
     Some(candidates.swap_remove(index))
 }
 
-fn extract_message_thumbnail(message: &grammers_client::message::Message) -> Option<PhotoSize> {
-    let media = message.media()?;
+fn ranked_thumbnail_candidates(thumbs: Vec<PhotoSize>) -> Vec<PhotoSize> {
+    let mut remaining = thumbs;
+    let mut ordered = Vec::new();
+    while let Some(next) = select_thumbnail(remaining.clone()) {
+        let Some(index) = remaining.iter().position(|candidate| candidate == &next) else {
+            break;
+        };
+        ordered.push(remaining.remove(index));
+    }
+    if let Some(primary_dim) = ordered.first().and_then(thumb_max_dim) {
+        ordered.retain(|thumb| thumb_max_dim(thumb).is_none_or(|dim| dim <= primary_dim));
+    }
+    ordered
+}
+
+fn extract_message_thumbnails(message: &grammers_client::message::Message) -> Vec<PhotoSize> {
+    let Some(media) = message.media() else {
+        return Vec::new();
+    };
     let thumbs = match media {
         grammers_client::media::Media::Photo(photo) => photo.thumbs(),
         grammers_client::media::Media::Document(document) => document.thumbs(),
         grammers_client::media::Media::Sticker(sticker) => sticker.document.thumbs(),
         _ => Vec::new(),
     };
-    select_thumbnail(thumbs)
+    ranked_thumbnail_candidates(thumbs)
 }
 
 impl GrammersBackend {
@@ -97,7 +114,7 @@ impl GrammersBackend {
         peer_id: PeerId,
         message: &grammers_client::message::Message,
     ) {
-        let Some(thumb) = extract_message_thumbnail(message) else {
+        let Some(thumb) = extract_message_thumbnails(message).into_iter().next() else {
             return;
         };
         if let Ok(mut cache) = self.inner.thumb_cache.lock() {
@@ -139,7 +156,12 @@ impl GrammersBackend {
 
         if let Some(thumb) = cached {
             match write_thumbnail(&client, &thumb, target_path).await {
-                Ok(size) => return Ok(size),
+                Ok(Some(size)) => return Ok(Some(size)),
+                Ok(None) => {
+                    if let Ok(mut cache) = self.inner.thumb_cache.lock() {
+                        cache.remove(&key);
+                    }
+                }
                 Err(error) if is_thumb_ref_stale(&error) => {
                     if let Ok(mut cache) = self.inner.thumb_cache.lock() {
                         cache.remove(&key);
@@ -157,16 +179,35 @@ impl GrammersBackend {
         let Some(message) = messages.into_iter().flatten().next() else {
             return Ok(None);
         };
-        let Some(thumb) = extract_message_thumbnail(&message) else {
+        let candidates = extract_message_thumbnails(&message);
+        if candidates.is_empty() {
             return Ok(None);
-        };
-        if let Ok(mut cache) = self.inner.thumb_cache.lock() {
-            if cache.len() >= MAX_CACHED_THUMB_LOCATIONS {
-                cache.clear();
-            }
-            cache.insert(key, thumb.clone());
         }
-        write_thumbnail(&client, &thumb, target_path).await
+        let mut last_error = None;
+        for thumb in candidates {
+            match write_thumbnail(&client, &thumb, target_path).await {
+                Ok(Some(size)) => {
+                    if let Ok(mut cache) = self.inner.thumb_cache.lock() {
+                        if cache.len() >= MAX_CACHED_THUMB_LOCATIONS {
+                            cache.clear();
+                        }
+                        cache.insert(key, thumb);
+                    }
+                    return Ok(Some(size));
+                }
+                Ok(None) => {
+                    last_error = Some(ApiError::Media(
+                        "thumbnail download produced an empty file".to_string(),
+                    ));
+                }
+                Err(error) => {
+                    last_error = Some(error);
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| {
+            ApiError::Media("thumbnail download produced an empty file".to_string())
+        }))
     }
 }
 

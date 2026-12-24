@@ -217,6 +217,12 @@ pub enum Event {
         message_id: MessageId,
         path: String,
     },
+    ThumbnailFailed {
+        request_id: RequestId,
+        peer_id: PeerId,
+        message_id: MessageId,
+        retryable: bool,
+    },
 
     // Tools: translation, Instant View, stickers
     MessagesTranslated {

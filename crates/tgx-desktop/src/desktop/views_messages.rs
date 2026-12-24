@@ -402,11 +402,26 @@ pub(super) fn message_item<'a>(
                 .into()
         }
         Some(MessageListItem::Message(bubble)) => {
-            bubble_row(state, bubble, app, palette, show_sender)
+            let shimmer_phase = state.shimmer_phase();
+            let decode_priority = state.media_decode_priority(index);
+            bubble_row(
+                state,
+                bubble,
+                app,
+                palette,
+                show_sender,
+                shimmer_phase,
+                decode_priority,
+            )
         }
-        Some(MessageListItem::Album { bubbles, .. }) => {
-            album_row(bubbles, app, palette, show_sender)
-        }
+        Some(MessageListItem::Album { bubbles, .. }) => album_row(
+            bubbles,
+            app,
+            palette,
+            show_sender,
+            state.shimmer_phase(),
+            state.media_decode_priority(index),
+        ),
         None => space().into(),
     }
 }
@@ -417,6 +432,8 @@ fn bubble_row<'a>(
     app: &'a App,
     palette: ThemePalette,
     show_sender: bool,
+    shimmer_phase: f32,
+    decode_priority: u64,
 ) -> Element<'a, Message> {
     let outbound = bubble.header.outbound;
     let accent = style::color(palette.colors.accent);
@@ -489,7 +506,11 @@ fn bubble_row<'a>(
     if let Some(media) = &bubble.media {
         if is_sticker {
             if let Some(handle) = media.thumbnail_path().and_then(|path| {
-                style::cached_image_handle_sized(path, super::image_cache::STICKER_MAX_DIM)
+                style::cached_image_handle_sized_prioritized(
+                    path,
+                    super::image_cache::STICKER_MAX_DIM,
+                    decode_priority,
+                )
             }) {
                 content = content.push(
                     container(
@@ -501,6 +522,19 @@ fn bubble_row<'a>(
                     .padding(Padding::from([2.0, 0.0])),
                 );
                 sticker_image_rendered = true;
+            } else if super::shimmer::preview_loading(media) {
+                content = content.push(
+                    container(super::shimmer::media_skeleton(
+                        Length::Fixed(190.0),
+                        Length::Fixed(190.0),
+                        palette,
+                        shimmer_phase,
+                        true,
+                        8.0,
+                    ))
+                    .padding(Padding::from([2.0, 0.0])),
+                );
+                sticker_image_rendered = true;
             }
         } else {
             content = content.push(bubble_media_card(
@@ -509,6 +543,8 @@ fn bubble_row<'a>(
                 media,
                 app,
                 palette,
+                shimmer_phase,
+                decode_priority,
             ));
         }
     }

@@ -54,6 +54,7 @@ impl App {
             Event::ThumbnailReady { path, .. } => {
                 effects.invalidated_images.push(path.clone());
             }
+            Event::ThumbnailFailed { .. } => {}
             Event::DownloadFinished {
                 path: Some(path), ..
             } => {

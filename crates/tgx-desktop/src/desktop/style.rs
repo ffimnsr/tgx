@@ -273,19 +273,27 @@ pub fn avatar_circle(bg_hex: u32, size: f32) -> container::Style {
 
 /// Cached raster image handle for a local path, decoded and downscaled
 /// off-thread by [`super::image_cache::ImageCache`] without blocking `view()`.
-pub fn cached_image_handle(path: &str) -> Option<image::Handle> {
-    cached_image_handle_sized(path, super::image_cache::THUMB_MAX_DIM)
+pub fn cached_image_handle_prioritized(path: &str, priority: u64) -> Option<image::Handle> {
+    cached_image_handle_sized_prioritized(path, super::image_cache::THUMB_MAX_DIM, priority)
 }
 
-/// Cached raster image handle bounded to `max_dim` on its longest edge.
-pub fn cached_image_handle_sized(path: &str, max_dim: u32) -> Option<image::Handle> {
-    super::image_cache::global_image_cache().get_or_queue(path, max_dim)
+pub fn cached_image_handle_sized_prioritized(
+    path: &str,
+    max_dim: u32,
+    priority: u64,
+) -> Option<image::Handle> {
+    super::image_cache::global_image_cache().get_or_queue_prioritized(path, max_dim, priority)
 }
 
 /// Cached raster handle bounded to `max_dim`, falling back to an already
 /// decoded lower resolution of the same path while the requested size decodes.
-pub fn cached_image_handle_with_fallback(path: &str, max_dim: u32) -> Option<image::Handle> {
-    super::image_cache::global_image_cache().get_or_queue_with_fallback(path, max_dim)
+pub fn cached_image_handle_with_fallback_prioritized(
+    path: &str,
+    max_dim: u32,
+    priority: u64,
+) -> Option<image::Handle> {
+    super::image_cache::global_image_cache()
+        .get_or_queue_with_fallback_prioritized(path, max_dim, priority)
 }
 
 pub fn avatar_widget<'a, M: 'a>(

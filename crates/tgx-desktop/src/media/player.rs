@@ -145,6 +145,15 @@ fn extract_rgba_bytes(raw: &[u8], width: u32, height: u32, stride: usize) -> Opt
     (rgba.len() == total).then(|| Bytes::from(rgba))
 }
 
+fn video_frame_caps() -> gst::Caps {
+    gst::Caps::builder("video/x-raw")
+        .field("format", "RGBA")
+        .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
+        .field("width", gst::IntRange::new(1, MAX_VIDEO_FRAME_WIDTH))
+        .field("height", gst::IntRange::new(1, MAX_VIDEO_FRAME_HEIGHT))
+        .build()
+}
+
 fn build_video_sink(appsink: &gst_app::AppSink) -> gst::Element {
     let bin = gst::Bin::new();
     let Ok(convert) = gst::ElementFactory::make("videoconvert").build() else {
@@ -153,11 +162,7 @@ fn build_video_sink(appsink: &gst_app::AppSink) -> gst::Element {
     let Ok(scale) = gst::ElementFactory::make("videoscale").build() else {
         return appsink.clone().upcast();
     };
-    let caps = gst::Caps::builder("video/x-raw")
-        .field("format", "RGBA")
-        .field("width", gst::IntRange::new(1, MAX_VIDEO_FRAME_WIDTH))
-        .field("height", gst::IntRange::new(1, MAX_VIDEO_FRAME_HEIGHT))
-        .build();
+    let caps = video_frame_caps();
     let Ok(capsfilter) = gst::ElementFactory::make("capsfilter")
         .property("caps", &caps)
         .build()
@@ -203,11 +208,7 @@ impl GstPipelineHandle {
             let (tx, rx) = watch::channel(0u64);
             frame_rx = Some(rx);
             let appsink = gst_app::AppSink::builder()
-                .caps(
-                    &gst_video::VideoCapsBuilder::new()
-                        .format(gst_video::VideoFormat::Rgba)
-                        .build(),
-                )
+                .caps(&video_frame_caps())
                 .drop(true)
                 .max_buffers(2)
                 .sync(true)
@@ -795,6 +796,21 @@ mod tests {
         assert_eq!(ctrl.snapshot().status, PlaybackStatus::Idle);
         assert_eq!(format_media_time(65.0), "01:05");
         assert_eq!(format_media_time(3661.0), "1:01:01");
+    }
+
+    #[test]
+    fn video_frame_caps_enforce_square_pixel_aspect() {
+        ensure_gst_initialized().expect("GStreamer init");
+        let caps = video_frame_caps();
+        let structure = caps.structure(0).expect("caps structure");
+        let par: gst::Fraction = structure
+            .get("pixel-aspect-ratio")
+            .expect("pixel aspect ratio");
+        assert_eq!(par, gst::Fraction::new(1, 1));
+        let width: gst::IntRange<i32> = structure.get("width").expect("width range");
+        assert_eq!(width.max(), MAX_VIDEO_FRAME_WIDTH);
+        let height: gst::IntRange<i32> = structure.get("height").expect("height range");
+        assert_eq!(height.max(), MAX_VIDEO_FRAME_HEIGHT);
     }
 
     #[test]

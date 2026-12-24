@@ -101,9 +101,7 @@ impl Desktop {
             self.sync_message_scroll();
             tasks.push(self.message_scroll_task());
             if self.scroll_thumb_deadline.is_none() {
-                for command in self.visible_media_thumbnail_commands() {
-                    tasks.push(self.dispatch_command(command));
-                }
+                tasks.push(self.media_thumbnail_task());
             }
         }
 
@@ -158,6 +156,7 @@ impl Desktop {
         }
 
         // Snapshot outgoing chat messages into the 64-chat LRU cache before switching.
+        self.cancel_all_thumbnail_requests();
         if let Some(app) = self.app.as_ref() {
             if let Some(prev_peer) = app.main.chat_pane.peer_id {
                 if !app.main.chat_pane.messages.is_empty() {
@@ -334,9 +333,7 @@ impl Desktop {
             if let Some(task) = self.scan_disk_thumbnails_for_active_chat(peer_id) {
                 tasks.push(task);
             }
-            for cmd in self.visible_media_thumbnail_commands() {
-                tasks.push(self.dispatch_command(cmd));
-            }
+            tasks.push(self.media_thumbnail_task());
             return Task::batch(tasks);
         }
         Task::none()
@@ -395,9 +392,7 @@ impl Desktop {
         if synced {
             self.sync_message_scroll();
             let mut tasks = vec![self.message_scroll_task()];
-            for cmd in self.visible_media_thumbnail_commands() {
-                tasks.push(self.dispatch_command(cmd));
-            }
+            tasks.push(self.media_thumbnail_task());
             return Task::batch(tasks);
         }
         Task::none()
@@ -422,6 +417,7 @@ impl Desktop {
                     matches!(
                         m.kind,
                         MediaKind::Photo
+                            | MediaKind::Document
                             | MediaKind::Video
                             | MediaKind::Animation
                             | MediaKind::VideoNote

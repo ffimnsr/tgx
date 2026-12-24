@@ -1,6 +1,7 @@
 use super::*;
 use iced::widget::button;
 use iced::{Background, Color};
+use tgx_core::model::MediaKind;
 use tgx_desktop::menu::SettingsSection;
 use tgx_desktop::theme::{ResolvedTheme, ThemeMode, ThemePalette};
 
@@ -48,6 +49,7 @@ fn ui_overlays_and_escape_stack_unwinds_in_tdesktop_order() {
         applied_scroll_offset: 0.0,
         programmatic_scroll_targets: Vec::new(),
         scroll_thumb_deadline: None,
+        shimmer_frame: 0,
         last_chat: None,
         last_first_message: None,
         last_screen: None,
@@ -203,6 +205,7 @@ fn switching_chat_keeps_app_mounted_without_splash() {
         applied_scroll_offset: 0.0,
         programmatic_scroll_targets: Vec::new(),
         scroll_thumb_deadline: None,
+        shimmer_frame: 0,
         last_chat: None,
         last_first_message: None,
         last_screen: Some(Screen::Main),
@@ -272,6 +275,7 @@ fn message_context_menu_select_text_and_multi_selection_work() {
         applied_scroll_offset: 0.0,
         programmatic_scroll_targets: Vec::new(),
         scroll_thumb_deadline: None,
+        shimmer_frame: 0,
         last_chat: None,
         last_first_message: None,
         last_screen: Some(Screen::Main),
@@ -375,6 +379,7 @@ fn visible_media_queues_thumbnail_once() {
         applied_scroll_offset: 0.0,
         programmatic_scroll_targets: Vec::new(),
         scroll_thumb_deadline: None,
+        shimmer_frame: 0,
         last_chat: None,
         last_first_message: None,
         last_screen: Some(Screen::Main),
@@ -461,6 +466,7 @@ fn media_thumbnail_event_patches_bubble_without_full_rebuild() {
         applied_scroll_offset: 0.0,
         programmatic_scroll_targets: Vec::new(),
         scroll_thumb_deadline: None,
+        shimmer_frame: 0,
         last_chat: None,
         last_first_message: None,
         last_screen: Some(Screen::Main),
@@ -617,6 +623,7 @@ fn runtime_events_batch_syncs_messages_even_alongside_stream_chunks() {
         applied_scroll_offset: 0.0,
         programmatic_scroll_targets: Vec::new(),
         scroll_thumb_deadline: None,
+        shimmer_frame: 0,
         last_chat: None,
         last_first_message: None,
         last_screen: Some(Screen::Main),
@@ -729,6 +736,7 @@ fn long_chat_sliding_window_trims_far_end_and_jump_to_bottom_resets() {
         applied_scroll_offset: 0.0,
         programmatic_scroll_targets: Vec::new(),
         scroll_thumb_deadline: None,
+        shimmer_frame: 0,
         last_chat: None,
         last_first_message: None,
         last_screen: Some(Screen::Main),
@@ -859,6 +867,7 @@ fn prewarmed_chat_opens_instantly_and_reclick_keeps_messages() {
         applied_scroll_offset: 0.0,
         programmatic_scroll_targets: Vec::new(),
         scroll_thumb_deadline: None,
+        shimmer_frame: 0,
         last_chat: None,
         last_first_message: None,
         last_screen: Some(Screen::Main),

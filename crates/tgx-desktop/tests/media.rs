@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use tempfile::TempDir;
-use tgx_core::api::{Command, Event};
+use tgx_core::api::{ApiError, Command, Event};
 use tgx_core::config::{write_config, AppConfig};
 use tgx_core::model::{
     AccountId, Media, MediaId, MediaKind, Message, MessageId, PeerId, SendState,
@@ -288,6 +288,69 @@ async fn runtime_media_download_and_upload_are_wired_with_fake_backend() {
 
     runtime.shutdown().await.unwrap();
     let _ = store.shutdown().await;
+}
+
+#[tokio::test]
+async fn thumbnail_failures_emit_retryable_and_permanent_events() {
+    let dir = TempDir::new().unwrap();
+    let fake = FakeBackend::new("1");
+    let mut runtime_config = RuntimeConfig::new(AccountId("1".into()));
+    runtime_config.media_cache_root = dir.path().join("runtime-media");
+    let runtime = spawn_runtime(fake.clone(), None, runtime_config);
+
+    fake.push_thumbnail(Err(ApiError::Network("offline".into())));
+    runtime
+        .send(Command::DownloadThumbnail {
+            peer_id: PeerId(10),
+            message_id: MessageId(1),
+        })
+        .await
+        .unwrap();
+    let mut retryable = None;
+    for _ in 0..400 {
+        if let Some(Event::ThumbnailFailed {
+            peer_id,
+            message_id,
+            retryable: value,
+            ..
+        }) = runtime.try_recv_event().await.unwrap()
+        {
+            if message_id == MessageId(1) {
+                assert_eq!(peer_id, PeerId(10));
+                retryable = Some(value);
+                break;
+            }
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(retryable, Some(true));
+
+    fake.push_thumbnail(Ok(None));
+    runtime
+        .send(Command::DownloadThumbnail {
+            peer_id: PeerId(10),
+            message_id: MessageId(2),
+        })
+        .await
+        .unwrap();
+    let mut retryable = None;
+    for _ in 0..400 {
+        if let Some(Event::ThumbnailFailed {
+            message_id,
+            retryable: value,
+            ..
+        }) = runtime.try_recv_event().await.unwrap()
+        {
+            if message_id == MessageId(2) {
+                retryable = Some(value);
+                break;
+            }
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(retryable, Some(false));
+
+    runtime.shutdown().await.unwrap();
 }
 
 #[test]
