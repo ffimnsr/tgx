@@ -66,15 +66,20 @@ impl MediaViewState {
             })
     }
 
-    /// Path used to render image previews. A fully downloaded photo is preferred
-    /// over its thumbnail so placeholder-only bubbles show the image afterwards.
+    /// Path used to render image previews. Keep the cached thumbnail when
+    /// available so opening/downloading the full photo does not swap the inline
+    /// preview path and trigger a reload. Placeholder-only bubbles still fall
+    /// back to the downloaded photo.
     pub fn preview_path(&self) -> Option<&str> {
+        if let Some(thumbnail) = self.thumbnail_path() {
+            return Some(thumbnail);
+        }
         if self.kind == MediaKind::Photo {
             if let MediaPhase::Downloaded { path } = &self.phase {
                 return Some(path);
             }
         }
-        self.thumbnail_path()
+        None
     }
 
     pub fn progress(&self) -> Option<f32> {
@@ -532,7 +537,13 @@ mod tests {
         assert_eq!(downloaded.action_key(), MessageKey::MainMediaSave);
         assert_eq!(downloaded.status_key(), MessageKey::MainMediaDownloaded);
         assert_eq!(downloaded.thumbnail_path(), Some("thumb.jpg"));
-        assert_eq!(downloaded.preview_path(), Some("cache/photo.jpg"));
+        assert_eq!(downloaded.preview_path(), Some("thumb.jpg"));
+
+        let mut placeholder_only = MediaViewState::from_media(&media());
+        placeholder_only.phase = MediaPhase::Downloaded {
+            path: "cache/photo.jpg".into(),
+        };
+        assert_eq!(placeholder_only.preview_path(), Some("cache/photo.jpg"));
     }
 
     #[test]

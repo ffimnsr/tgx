@@ -370,8 +370,9 @@ This section tracks the `tgx-desktop` work. Items are grouped by plan phase and 
 - [ ] **TD-409** Mini apps and embedded web views.
 - [x] **TD-418** Message translation and Instant View. **Done:** `messages.translateText` + `messages.getWebPage` adapters, normalized translation/Instant View models, runtime/fake wiring, per-message translation with original toggle, native Instant View block reader modal, URL detection from message entities/text, and runtime/desktop tests.
 - [x] **TD-420** Full sticker/emoji picker and advanced autocomplete. **Done:** emoji catalog with categories/search/recent, installed sticker catalog (`messages.getAllStickers`/`getStickerSet`/`getRecentStickers`), sticker sending (`messages.sendMedia`), picker panel with emoji/sticker tabs and sticker search, unified `/command`, `@mention`, and `:emoji:` autocomplete popup with Tab/arrow/click selection, and runtime/desktop tests.
-- [ ] **TD-403** Voice message recording and waveform rendering.
 
+## DEFERRED TASK BACKLOG No need to implement any of these item below.
+- [ ] **TD-403** Voice message recording and waveform rendering.
 - [ ] **TD-405** Calls, group calls, screen sharing, and WebRTC.
 - [ ] **TD-406** Secret chats and end-to-end encryption.
 - [ ] **TD-407** Stories.

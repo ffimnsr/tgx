@@ -9,6 +9,14 @@ use tgx_desktop::window::WindowState;
 
 use desktop::Desktop;
 
+const APP_ICON_BYTES: &[u8] = include_bytes!("../assets/tgx.png");
+
+fn app_icon() -> Option<iced::window::Icon> {
+    let decoded = image::load_from_memory(APP_ICON_BYTES).ok()?.into_rgba8();
+    let (width, height) = decoded.dimensions();
+    iced::window::icon::from_rgba(decoded.into_raw(), width, height).ok()
+}
+
 fn main() -> iced::Result {
     let _ = dotenvy::dotenv();
     tgx_desktop::fonts::prepare_font_system();
@@ -24,8 +32,24 @@ fn main() -> iced::Result {
         .window(iced::window::Settings {
             size: iced::Size::new(window_state.width as f32, window_state.height as f32),
             min_size: Some(iced::Size::new(min_width as f32, min_height as f32)),
+            icon: app_icon(),
+            #[cfg(target_os = "linux")]
+            platform_specific: iced::window::settings::PlatformSpecific {
+                application_id: "tgx".to_string(),
+                ..Default::default()
+            },
             ..Default::default()
         })
         .exit_on_close_request(false)
         .run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_app_icon_decodes_to_window_icon() {
+        assert!(app_icon().is_some());
+    }
 }
