@@ -91,14 +91,8 @@ impl PersistQueue {
         self.send(PersistJob::Peer(peer_record(peer)));
     }
 
-    pub(super) fn enqueue_dialog(&self, dialog: &Dialog) {
-        self.send(PersistJob::Dialog(dialog_record(dialog)));
-    }
-
-    pub(super) fn enqueue_dialog_preview(&self, dialog: &Dialog, preview: &str) {
-        let mut record = dialog_record(dialog);
-        record.last_message_preview = Some(preview.to_string());
-        self.send(PersistJob::Dialog(record));
+    pub(super) fn enqueue_dialog(&self, dialog: &Dialog, preview: Option<&str>) {
+        self.send(PersistJob::Dialog(dialog_record(dialog, preview)));
     }
 
     pub(super) async fn close(&mut self) {
@@ -153,6 +147,16 @@ fn message_record(message: &Message) -> Option<NewMessage> {
 }
 
 impl<B: RuntimeBackend> RuntimeActor<B> {
+    /// Persist a dialog together with its current cached preview.
+    pub(super) fn persist_dialog(&self, dialog: &Dialog) {
+        let preview = self
+            .state
+            .dialog_previews
+            .get(&dialog.peer_id)
+            .map(String::as_str);
+        self.persist.enqueue_dialog(dialog, preview);
+    }
+
     fn dialog_from_message(&self, message: &Message) -> Option<(Dialog, Peer)> {
         let peer = self.state.peers.get(&message.peer_id)?.clone();
         let unread = if message.outbound || self.state.active_peer == Some(message.peer_id) {
@@ -218,8 +222,10 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                             self.state
                                 .unread
                                 .insert(dialog.peer_id, dialog.unread_count);
+                            self.state
+                                .set_dialog_preview(dialog.peer_id, message.preview_line());
                             self.persist.enqueue_peer(&peer);
-                            self.persist.enqueue_dialog(&dialog);
+                            self.persist_dialog(&dialog);
                             self.emit(Event::DialogsLoaded {
                                 request_id: RequestId(0),
                                 dialogs: vec![dialog],
@@ -249,11 +255,15 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                             }
                         }
                     }
+                    if updated_dialog.is_some() {
+                        self.state
+                            .set_dialog_preview(message.peer_id, message.preview_line());
+                    }
                     if let Some(count) = unread_changed {
                         self.state.update_unread(message.peer_id, count);
                     }
                     if let Some(dialog) = &updated_dialog {
-                        self.persist.enqueue_dialog(dialog);
+                        self.persist_dialog(dialog);
                     }
                     if let Some(unread_count) = unread_changed {
                         self.emit(Event::UnreadChanged {
@@ -269,6 +279,21 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             BackendUpdate::MessageEdited(message) => {
                 if self.state.upsert_message(message.clone()) {
                     self.persist.enqueue_message(&message);
+                    let is_last = self
+                        .state
+                        .dialogs
+                        .get(&message.peer_id)
+                        .and_then(|dialog| dialog.last_message_id)
+                        == Some(message.id);
+                    if is_last
+                        && self
+                            .state
+                            .set_dialog_preview(message.peer_id, message.preview_line())
+                    {
+                        if let Some(dialog) = self.state.dialogs.get(&message.peer_id).cloned() {
+                            self.persist_dialog(&dialog);
+                        }
+                    }
                     self.emit(Event::MessageEdited { message }).await;
                 }
             }
@@ -304,7 +329,8 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                         }
                     });
                     if let Some(dialog) = dialog_update {
-                        self.persist.enqueue_dialog(&dialog);
+                        self.state.set_dialog_preview(peer, None);
+                        self.persist_dialog(&dialog);
                     }
                     self.emit(Event::MessageDeleted {
                         peer_id: peer,
@@ -340,7 +366,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 let unread_changed = self.state.update_unread(peer_id, unread);
                 if unread_changed || max_changed {
                     if let Some(dialog) = self.state.dialogs.get(&peer_id).cloned() {
-                        self.persist.enqueue_dialog(&dialog);
+                        self.persist_dialog(&dialog);
                     }
                 }
                 if unread_changed {
@@ -403,8 +429,10 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 }
             }
             BackendUpdate::DialogPreview { peer_id, preview } => {
+                self.state
+                    .set_dialog_preview(peer_id, Some(preview.clone()));
                 if let Some(dialog) = self.state.dialogs.get(&peer_id).cloned() {
-                    self.persist.enqueue_dialog_preview(&dialog, &preview);
+                    self.persist_dialog(&dialog);
                 }
                 self.emit(Event::DialogPreviewUpdated { peer_id, preview })
                     .await;
@@ -416,16 +444,17 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             } => {
                 let changed_peers = self.state.merge_peers(&peers);
                 let changed_dialogs = self.state.merge_dialogs(&dialogs);
+                for (peer_id, preview) in &previews {
+                    self.state
+                        .set_dialog_preview(*peer_id, Some(preview.clone()));
+                }
                 for peer in &changed_peers {
                     self.persist.enqueue_peer(peer);
                 }
                 for dialog in &changed_dialogs {
-                    self.persist.enqueue_dialog(dialog);
+                    self.persist_dialog(dialog);
                 }
                 for (peer_id, preview) in previews {
-                    if let Some(dialog) = self.state.dialogs.get(&peer_id).cloned() {
-                        self.persist.enqueue_dialog_preview(&dialog, &preview);
-                    }
                     self.emit(Event::DialogPreviewUpdated { peer_id, preview })
                         .await;
                 }
@@ -565,7 +594,17 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         }
         let batch = tgx_store::actor::PersistBatch {
             peers: peers.iter().map(peer_record).collect(),
-            dialogs: dialogs.iter().map(dialog_record).collect(),
+            dialogs: dialogs
+                .iter()
+                .map(|dialog| {
+                    let preview = self
+                        .state
+                        .dialog_previews
+                        .get(&dialog.peer_id)
+                        .map(String::as_str);
+                    dialog_record(dialog, preview)
+                })
+                .collect(),
             ..Default::default()
         };
         if let Err(error) = store.persist_batch(batch).await {
@@ -599,6 +638,6 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         let unread = self.state.unread.get(&peer_id).copied().unwrap_or(0);
         let mut updated = dialog.clone();
         updated.unread_count = unread;
-        self.persist.enqueue_dialog(&updated);
+        self.persist_dialog(&updated);
     }
 }

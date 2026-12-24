@@ -31,6 +31,7 @@ pub(crate) struct RuntimeState {
     pub auth_state: AuthState,
     pub connection: ConnectionState,
     pub dialogs: HashMap<PeerId, Dialog>,
+    pub dialog_previews: HashMap<PeerId, String>,
     pub messages: HashMap<(PeerId, MessageId), Message>,
     pub peers: HashMap<PeerId, Peer>,
     pub folders: Vec<Folder>,
@@ -55,6 +56,7 @@ impl RuntimeState {
             auth_state: AuthState::LoggedOut,
             connection: ConnectionState::Disconnected,
             dialogs: HashMap::new(),
+            dialog_previews: HashMap::new(),
             messages: HashMap::new(),
             peers: HashMap::new(),
             folders: Vec::new(),
@@ -105,6 +107,21 @@ impl RuntimeState {
             if self.dialogs.get(&dialog.peer_id) != Some(&merged) {
                 self.dialogs.insert(merged.peer_id, merged.clone());
                 changed.push(merged);
+            }
+        }
+        changed
+    }
+
+    /// Store the latest preview for a dialog; empty previews clear the cached value.
+    pub fn set_dialog_preview(&mut self, peer_id: PeerId, preview: Option<String>) -> bool {
+        let next = preview.filter(|preview| !preview.is_empty());
+        let changed = self.dialog_previews.get(&peer_id).map(String::as_str) != next.as_deref();
+        match next {
+            Some(preview) => {
+                self.dialog_previews.insert(peer_id, preview);
+            }
+            None => {
+                self.dialog_previews.remove(&peer_id);
             }
         }
         changed

@@ -1,5 +1,5 @@
 use super::*;
-use tgx_core::model::{FolderRule, PeerKind};
+use tgx_core::model::{FolderRule, Media, MediaId, MediaKind, PeerKind};
 
 fn peer(id: i64, name: &str) -> Peer {
     Peer {
@@ -111,6 +111,53 @@ fn event_driven_ordering_updates_without_full_rebuild() {
     }));
     assert_eq!(list.row(PeerId(11)).unwrap().unread_count, 0);
     assert_eq!(list.full_sorts, 1);
+}
+
+#[test]
+fn media_and_service_messages_keep_chat_preview_text() {
+    let mut list = ChatListState::new();
+    list.apply_dialogs(
+        vec![dialog(10, 0, 100), dialog(11, 0, 90)],
+        vec![peer(10, "A"), peer(11, "B")],
+    );
+
+    let mut photo = message(101, 10, "");
+    photo.media = Some(Media {
+        id: MediaId("photo:1".to_string()),
+        kind: MediaKind::Photo,
+        mime_type: None,
+        size: None,
+        file_name: None,
+        width: None,
+        height: None,
+        duration: None,
+        downloadable: true,
+    });
+    assert!(list.apply_event(&Event::MessageUpserted { message: photo }));
+    assert_eq!(list.row(PeerId(10)).unwrap().last_message, "Photo");
+
+    let mut service = message(102, 11, "");
+    service.service = Some("Ada pinned a message".to_string());
+    assert!(list.apply_event(&Event::MessageUpserted { message: service }));
+    assert_eq!(
+        list.row(PeerId(11)).unwrap().last_message,
+        "Ada pinned a message"
+    );
+
+    let mut older = message(100, 10, "");
+    older.media = Some(Media {
+        id: MediaId("photo:2".to_string()),
+        kind: MediaKind::Photo,
+        mime_type: None,
+        size: None,
+        file_name: None,
+        width: None,
+        height: None,
+        duration: None,
+        downloadable: true,
+    });
+    assert!(!list.apply_event(&Event::MessageUpserted { message: older }));
+    assert_eq!(list.row(PeerId(10)).unwrap().last_message, "Photo");
 }
 
 #[test]

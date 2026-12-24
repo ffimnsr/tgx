@@ -793,7 +793,14 @@ pub fn download_file_name(media: Option<&Media>, peer_id: PeerId, message_id: Me
         MediaKind::Animation => format!("animation_{}_{}", peer_id.0, message_id.0),
         MediaKind::Voice => format!("voice_{}_{}", peer_id.0, message_id.0),
         MediaKind::VideoNote => format!("videonote_{}_{}", peer_id.0, message_id.0),
-        MediaKind::Document | MediaKind::Unknown => {
+        MediaKind::Document
+        | MediaKind::Link
+        | MediaKind::Contact
+        | MediaKind::Poll
+        | MediaKind::Location
+        | MediaKind::Venue
+        | MediaKind::Dice
+        | MediaKind::Unknown => {
             format!("document_{}_{}", peer_id.0, message_id.0)
         }
     };
@@ -803,7 +810,14 @@ pub fn download_file_name(media: Option<&Media>, peer_id: PeerId, message_id: Me
         MediaKind::Audio => ".mp3",
         MediaKind::Voice => ".ogg",
         MediaKind::Sticker => ".webp",
-        MediaKind::Document | MediaKind::Unknown => "",
+        MediaKind::Document
+        | MediaKind::Link
+        | MediaKind::Contact
+        | MediaKind::Poll
+        | MediaKind::Location
+        | MediaKind::Venue
+        | MediaKind::Dice
+        | MediaKind::Unknown => "",
     };
     let final_ext = if extension.is_empty() {
         fallback_ext

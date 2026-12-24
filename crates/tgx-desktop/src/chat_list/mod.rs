@@ -510,12 +510,14 @@ impl ChatListState {
         };
         let mut changed = false;
         let mut reorder = false;
+        let mut is_latest = message.id.0 <= 0;
         if message.id.0 > 0 {
             let newer = dialog
                 .last_message_id
                 .map(|id| message.id >= id)
                 .unwrap_or(true);
             if newer {
+                is_latest = true;
                 if dialog.last_message_id != Some(message.id) {
                     dialog.last_message_id = Some(message.id);
                     changed = true;
@@ -531,14 +533,17 @@ impl ChatListState {
                 }
             }
         }
-        let preview_changed = self
-            .previews
-            .get(&message.peer_id)
-            .map(|preview| preview != &message.text)
-            .unwrap_or(true);
-        if preview_changed {
-            self.previews.insert(message.peer_id, message.text.clone());
-            changed = true;
+        if is_latest {
+            let preview = message.preview_line().unwrap_or_default();
+            let preview_changed = self
+                .previews
+                .get(&message.peer_id)
+                .map(|existing| existing != &preview)
+                .unwrap_or(true);
+            if preview_changed {
+                self.previews.insert(message.peer_id, preview);
+                changed = true;
+            }
         }
         if reorder {
             self.reorder_peer(message.peer_id);
@@ -555,10 +560,11 @@ impl ChatListState {
         if !is_last {
             return false;
         }
-        if self.previews.get(&message.peer_id) == Some(&message.text) {
+        let preview = message.preview_line().unwrap_or_default();
+        if self.previews.get(&message.peer_id) == Some(&preview) {
             return false;
         }
-        self.previews.insert(message.peer_id, message.text.clone());
+        self.previews.insert(message.peer_id, preview);
         true
     }
 

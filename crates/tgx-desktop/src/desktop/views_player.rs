@@ -250,20 +250,6 @@ fn is_video_kind(kind: MediaKind) -> bool {
     )
 }
 
-fn media_kind_label(kind: MediaKind) -> &'static str {
-    match kind {
-        MediaKind::Photo => "Photo",
-        MediaKind::Video => "Video",
-        MediaKind::Audio => "Audio",
-        MediaKind::Document => "Document",
-        MediaKind::Sticker => "Sticker",
-        MediaKind::Animation => "Animation",
-        MediaKind::Voice => "Voice message",
-        MediaKind::VideoNote => "Video note",
-        MediaKind::Unknown => "Media",
-    }
-}
-
 fn with_video_overlay<'a>(visual: Element<'a, Message>, height: f32) -> Element<'a, Message> {
     let play = container(
         text("▶")
@@ -466,7 +452,7 @@ pub fn bubble_media_card<'a>(
     let title = media
         .file_name
         .clone()
-        .unwrap_or_else(|| format!("{} #{}", media_kind_label(media.kind), message_id.0));
+        .unwrap_or_else(|| format!("{} #{}", media.kind.label(), message_id.0));
 
     let mut sub = format_size(media.size);
     if let Some(progress) = media.progress() {

@@ -31,6 +31,28 @@ pub struct MessageComments {
     pub count: u32,
 }
 
+impl Message {
+    /// One-line chat-list preview: message text, media label, or service text.
+    pub fn preview_line(&self) -> Option<String> {
+        let text = self.text.trim();
+        if !text.is_empty() {
+            return Some(first_line(text));
+        }
+        if let Some(media) = &self.media {
+            return Some(media.kind.label().to_string());
+        }
+        let service = self.service.as_deref()?.trim();
+        if service.is_empty() {
+            return None;
+        }
+        Some(first_line(service))
+    }
+}
+
+fn first_line(text: &str) -> String {
+    text.lines().next().unwrap_or(text).to_string()
+}
+
 /// Protocol-independent message model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
@@ -65,4 +87,70 @@ pub struct Message {
     pub send_state: SendState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_id: Option<LocalMessageId>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{MediaId, MediaKind};
+
+    fn message(text: &str) -> Message {
+        Message {
+            id: MessageId(1),
+            peer_id: PeerId(1),
+            sender_id: None,
+            date: 0,
+            edit_date: None,
+            text: text.to_string(),
+            entities: Vec::new(),
+            media: None,
+            reply_to_message_id: None,
+            grouped_id: None,
+            forward_from: None,
+            outbound: false,
+            service: None,
+            reactions: Vec::new(),
+            comments: None,
+            send_state: SendState::Sent,
+            local_id: None,
+        }
+    }
+
+    fn media(kind: MediaKind) -> Media {
+        Media {
+            id: MediaId("m-1".to_string()),
+            kind,
+            mime_type: None,
+            size: None,
+            file_name: None,
+            width: None,
+            height: None,
+            duration: None,
+            downloadable: true,
+        }
+    }
+
+    #[test]
+    fn preview_line_prefers_first_text_line() {
+        assert_eq!(
+            message("  hello\nsecond line").preview_line().as_deref(),
+            Some("hello")
+        );
+    }
+
+    #[test]
+    fn preview_line_falls_back_to_media_then_service() {
+        let mut photo = message("  \n");
+        photo.media = Some(media(MediaKind::Photo));
+        assert_eq!(photo.preview_line().as_deref(), Some("Photo"));
+
+        let mut service = message("");
+        service.service = Some("Ada pinned a message\nextra".to_string());
+        assert_eq!(
+            service.preview_line().as_deref(),
+            Some("Ada pinned a message")
+        );
+
+        assert_eq!(message("  ").preview_line(), None);
+    }
 }

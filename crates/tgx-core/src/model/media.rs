@@ -13,8 +13,36 @@ pub enum MediaKind {
     Animation,
     Voice,
     VideoNote,
+    Link,
+    Contact,
+    Poll,
+    Location,
+    Venue,
+    Dice,
     #[default]
     Unknown,
+}
+
+impl MediaKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Photo => "Photo",
+            Self::Video => "Video",
+            Self::Audio => "Audio",
+            Self::Document => "Document",
+            Self::Sticker => "Sticker",
+            Self::Animation => "Animation",
+            Self::Voice => "Voice message",
+            Self::VideoNote => "Video note",
+            Self::Link => "Link",
+            Self::Contact => "Contact",
+            Self::Poll => "Poll",
+            Self::Location => "Location",
+            Self::Venue => "Venue",
+            Self::Dice => "Dice",
+            Self::Unknown => "Media",
+        }
+    }
 }
 
 /// Protocol-independent media metadata.

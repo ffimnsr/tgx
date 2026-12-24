@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn dialog_record(dialog: &Dialog) -> DialogRecord {
+pub(super) fn dialog_record(dialog: &Dialog, preview: Option<&str>) -> DialogRecord {
     DialogRecord {
         peer_id: dialog.peer_id.0,
         folder_id: dialog.folder_id.map(|id| id.0 as i64).unwrap_or(0),
@@ -10,7 +10,7 @@ pub(super) fn dialog_record(dialog: &Dialog) -> DialogRecord {
         unread_mention_count: 0,
         unread_reactions_count: 0,
         last_message_id: dialog.last_message_id.map(|id| id.0 as i64),
-        last_message_preview: None,
+        last_message_preview: preview.map(str::to_string),
     }
 }
 

@@ -135,28 +135,7 @@ pub(crate) fn convert_dialog(dialog: &grammers_client::peer::Dialog) -> Dialog {
 
 pub(crate) fn dialog_preview(dialog: &grammers_client::peer::Dialog) -> Option<String> {
     let message = dialog.last_message.as_ref()?;
-    let text = message.text().trim();
-    if !text.is_empty() {
-        return Some(text.lines().next().unwrap_or(text).to_string());
-    }
-    if let Some(media) = message.media() {
-        let label = match media {
-            GrammersMedia::Photo(_) => "Photo",
-            GrammersMedia::Document(_) => "Document",
-            GrammersMedia::Sticker(_) => "Sticker",
-            GrammersMedia::Contact(_) => "Contact",
-            GrammersMedia::Poll(_) => "Poll",
-            GrammersMedia::Geo(_) | GrammersMedia::GeoLive(_) => "Location",
-            GrammersMedia::Venue(_) => "Venue",
-            GrammersMedia::Dice(_) => "Dice",
-            GrammersMedia::WebPage(_) => "Link",
-            _ => "Media",
-        };
-        return Some(label.to_string());
-    }
-    message
-        .action()
-        .map(|action| crate::service_text::render_service_action(message, action))
+    convert_message(message).preview_line()
 }
 
 pub(crate) fn convert_message(message: &grammers_client::message::Message) -> Message {
@@ -343,17 +322,28 @@ pub(crate) fn convert_media(media: &GrammersMedia) -> Option<Media> {
         | GrammersMedia::Dice(_)
         | GrammersMedia::Venue(_)
         | GrammersMedia::GeoLive(_)
-        | GrammersMedia::WebPage(_) => Some(Media {
-            id: MediaId("grammers".to_string()),
-            kind: MediaKind::Document,
-            mime_type: None,
-            size: None,
-            file_name: None,
-            width: None,
-            height: None,
-            duration: None,
-            downloadable: true,
-        }),
+        | GrammersMedia::WebPage(_) => {
+            let kind = match media {
+                GrammersMedia::Contact(_) => MediaKind::Contact,
+                GrammersMedia::Poll(_) => MediaKind::Poll,
+                GrammersMedia::Geo(_) | GrammersMedia::GeoLive(_) => MediaKind::Location,
+                GrammersMedia::Dice(_) => MediaKind::Dice,
+                GrammersMedia::Venue(_) => MediaKind::Venue,
+                GrammersMedia::WebPage(_) => MediaKind::Link,
+                _ => MediaKind::Unknown,
+            };
+            Some(Media {
+                id: MediaId("grammers".to_string()),
+                kind,
+                mime_type: None,
+                size: None,
+                file_name: None,
+                width: None,
+                height: None,
+                duration: None,
+                downloadable: true,
+            })
+        }
         _ => Some(Media {
             id: MediaId("grammers".to_string()),
             kind: MediaKind::Unknown,

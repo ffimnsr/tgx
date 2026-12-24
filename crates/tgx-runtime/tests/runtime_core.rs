@@ -8,7 +8,8 @@ use tgx_core::api::{
     COMMAND_CHANNEL_CAPACITY, EVENT_CHANNEL_CAPACITY,
 };
 use tgx_core::model::{
-    AccountId, FolderId, MessageId, MessageReaction, NewsPosition, PeerId, ReactionKind, SendState,
+    AccountId, FolderId, Media, MediaId, MediaKind, MessageId, MessageReaction, NewsPosition,
+    PeerId, ReactionKind, SendState,
 };
 use tgx_core::session::SessionOptions;
 use tgx_runtime::backend::{BackendUpdate, DialogPage, HistoryPage, UpdateCursor, UpdateEnvelope};
@@ -334,6 +335,78 @@ async fn live_updates_create_dialog_track_unread_and_fallback_delete() {
             message_id: MessageId(2),
         }
     ));
+    handle.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn live_media_preview_persists_across_dialog_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = temp_store(dir.path(), "preview");
+    let fake = FakeBackend::new("1");
+    let handle = spawn_runtime(fake.clone(), Some(store.clone()), config("1"));
+    handle.barrier().await.unwrap();
+
+    fake.send_update(UpdateEnvelope {
+        cursor: None,
+        payload: BackendUpdate::PeerUpdated(peer(10, "A")),
+    })
+    .await
+    .unwrap();
+    let mut photo = message(10, 1, "");
+    photo.media = Some(Media {
+        id: MediaId("photo:1".to_string()),
+        kind: MediaKind::Photo,
+        mime_type: None,
+        size: None,
+        file_name: None,
+        width: None,
+        height: None,
+        duration: None,
+        downloadable: true,
+    });
+    fake.send_update(UpdateEnvelope {
+        cursor: None,
+        payload: BackendUpdate::MessageUpsert(photo),
+    })
+    .await
+    .unwrap();
+    recv_matching(&handle, |event| {
+        matches!(event, Event::MessageUpserted { .. })
+    })
+    .await;
+
+    fake.send_update(UpdateEnvelope {
+        cursor: None,
+        payload: BackendUpdate::ReadInbox {
+            peer_id: PeerId(10),
+            max_message_id: MessageId(1),
+            unread_count: Some(0),
+        },
+    })
+    .await
+    .unwrap();
+    recv_matching(&handle, |event| {
+        matches!(event, Event::UnreadChanged { .. })
+    })
+    .await;
+
+    let stored = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let dialogs = store.list_dialogs(None).await.unwrap();
+            if let Some(dialog) = dialogs.iter().find(|dialog| dialog.peer_id == 10) {
+                if dialog.last_message_preview.as_deref() == Some("Photo")
+                    && dialog.unread_count == 0
+                    && dialog.last_message_id == Some(1)
+                {
+                    return dialog.clone();
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("dialog preview persisted");
+    assert_eq!(stored.last_message_preview.as_deref(), Some("Photo"));
     handle.shutdown().await.unwrap();
 }
 
