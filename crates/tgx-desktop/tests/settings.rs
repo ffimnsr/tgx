@@ -45,6 +45,7 @@ fn peer(id: i64, username: &str, name: &str) -> Peer {
         display_name: name.into(),
         phone: None,
         avatar_ref: None,
+        send_permissions: None,
     }
 }
 

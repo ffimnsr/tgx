@@ -22,6 +22,7 @@ It signs in as your normal Telegram account and can download media from chats, c
 - Supports grouped-message and album downloads
 - Supports optional reply/comment-thread media downloads with `--include-comments`
 - Desktop app shows channel post comment counts and opens the linked comment thread with media previews, paging, and media viewing/download
+- Desktop composer respects Telegram posting permissions: broadcast channels are read-only unless the account can post, and groups honor membership and send restrictions
 - Supports media selection with `--media-variant`
 - Supports templated filenames and output subdirectories
 - Supports metadata, caption, and hashing sidecars for downloaded files

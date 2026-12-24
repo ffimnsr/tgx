@@ -112,7 +112,7 @@ stable.
 |--------|-----------|
 | `app.rs` | Root `App`, `Screen` boot/config/intro/auth/main/recovery state machine, runtime/store wiring, logout/session-revoked transitions, view models |
 | `main_shell.rs` | `App` main-shell wiring: cached chat list hydration, chat/folder selection, drafts/outbox/upload queue, message actions, read receipts, shortcuts, menu routing, window state, theme OS events, recovery actions |
-| `main_state.rs` | `MainState` layout/navigation/panes, narrow back stack, overlay/menu/shortcut dispatch, runtime event application, chat pane history/composer state |
+| `main_state.rs` | `MainState` layout/navigation/panes, narrow back stack, overlay/menu/shortcut dispatch, runtime event application, chat pane history/composer state, effective send-permission sync |
 | `layout.rs` | Responsive wide/medium/narrow breakpoints and pane placement plans |
 | `overlay.rs` | `OverlayStack` modals/layers with focus trapping and Esc close |
 | `banner.rs` | Connection/flood-wait banner state driven by runtime events |
@@ -125,7 +125,7 @@ stable.
 | `chat_list/` | Chat list state (`mod.rs`), row/folder view models and context actions (`rows.rs`), virtualization range math (`virtualize.rs`), debounced local search (`search.rs`) |
 | `comments.rs` | Channel post comment-thread state, page loading, older-page paging, and active comments/chat media resolution |
 | `message_list/` | History reducer/pagination/actions (`mod.rs`), virtualized list (`virtualize.rs`), bubble rows/grouping (`rows.rs`), rich text/links (`rich_text.rs`), media states (`media.rs`), actions (`actions.rs`), selection (`selection.rs`), read debounce (`read.rs`), accessibility (`accessibility.rs`), 10k perf fixture (`perf.rs`) |
-| `composer/` | Composer state/send plan (`mod.rs`), keyboard/IME (`keyboard.rs`), drafts (`draft.rs`), outbox reconciliation (`outbox.rs`), send boundary (`send_boundary.rs`), attachments (`attachments.rs`), upload queue (`upload.rs`), typing debounce (`typing.rs`) |
+| `composer/` | Composer state/send plan (`mod.rs`), posting-permission gating (`ChatSendPermissions`), keyboard/IME (`keyboard.rs`), drafts (`draft.rs`), outbox reconciliation (`outbox.rs`), send boundary (`send_boundary.rs`), attachments (`attachments.rs`), upload queue (`upload.rs`), typing debounce (`typing.rs`) |
 | `media/` | Cache/LRU/path safety (`cache.rs`), off-thread decode and limits (`decode.rs`), photo viewer (`viewer.rs`), resumable download engine (`transfer.rs`), upload pipeline (`upload.rs`), security classification (`security.rs`), large-file fixture (`perf.rs`) |
 | `media_shell.rs` | App media cache, thumbnail, viewer, save-copy, and clear-cache wiring |
 | `settings/` | Settings section/row registry, search, navigation history (`mod.rs`), profile editor (`profile.rs`), appearance (`appearance.rs`), persisted storage/passcode entry (`persistence.rs`) |

@@ -314,6 +314,7 @@ mod tests {
                     display_name: "Alice".into(),
                     phone: None,
                     avatar_ref: None,
+                    send_permissions: None,
                 },
                 role: ChatMemberRole::Administrator,
                 rank: Some("Mod".into()),

@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use tgx_core::api::{Command, ConnectionState, Event, HistoryDirection};
-use tgx_core::model::{FolderId, Message, MessageId, PeerId};
+use tgx_core::model::{ChatSendPermissions, FolderId, Message, MessageId, Peer, PeerId};
 use tgx_core::session::unix_timestamp;
 
 use crate::banner::ConnectionBanner;
@@ -225,6 +225,21 @@ impl MainState {
         }
     }
 
+    pub fn active_send_permissions(&self) -> ChatSendPermissions {
+        let Some(peer_id) = self.chat_pane.peer_id else {
+            return ChatSendPermissions::allow_all();
+        };
+        self.chat_list
+            .peer(peer_id)
+            .map(Peer::effective_send_permissions)
+            .unwrap_or_else(ChatSendPermissions::allow_all)
+    }
+
+    fn sync_composer_permissions(&mut self) {
+        let permissions = self.active_send_permissions();
+        self.composer.set_send_permissions(permissions);
+    }
+
     pub fn open_chat(&mut self, peer_id: PeerId) {
         self.comments = None;
         if self
@@ -250,6 +265,7 @@ impl MainState {
         }
         self.header.load(peer_id, peer.as_ref(), dialog.as_ref());
         self.composer.select_peer(peer_id);
+        self.sync_composer_permissions();
         self.tools.autocomplete.clear();
         self.tools.close_picker();
         self.focus = MainFocus::Composer;
@@ -619,6 +635,7 @@ impl MainState {
             }
             _ => {}
         }
+        self.sync_composer_permissions();
         self.resolve_pending_search_jump();
         self.refresh_screens();
         commands

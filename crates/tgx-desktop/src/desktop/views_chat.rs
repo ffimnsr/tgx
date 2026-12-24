@@ -183,7 +183,11 @@ pub fn chat_pane<'a>(
 
     pane = pane.push(canvas);
     pane = pane.push(style::divider_h(palette));
-    pane = pane.push(composer_area(app, palette));
+    if app.main.active_send_permissions().can_send_anything() {
+        pane = pane.push(composer_area(app, palette));
+    } else {
+        pane = pane.push(read_only_footer(app, palette));
+    }
 
     pane.into()
 }
@@ -382,9 +386,31 @@ fn in_chat_search_bar<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
         .into()
 }
 
+fn read_only_footer<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> {
+    let secondary = style::color(palette.colors.text_secondary);
+    let channel_read_only = app
+        .main
+        .chat_pane
+        .peer_id
+        .and_then(|peer_id| app.main.chat_list.peer(peer_id))
+        .is_some_and(|peer| peer.kind == PeerKind::Channel);
+    let key = if channel_read_only {
+        MessageKey::ComposerChannelReadOnly
+    } else {
+        MessageKey::ComposerRestricted
+    };
+    container(text(app.label(key)).size(12).color(secondary))
+        .padding(Padding::from([12.0, 16.0]))
+        .width(Fill)
+        .center_x(Fill)
+        .style(move |_| style::surface(&palette))
+        .into()
+}
+
 fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> {
     let accent = style::color(palette.colors.accent);
     let secondary = style::color(palette.colors.text_secondary);
+    let permissions = app.main.composer.send_permissions;
     let mut stack_col = Column::new().width(Fill);
 
     if let Some(reply_id) = app.main.composer.reply_to {
@@ -498,7 +524,11 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
     let send_enabled = send_state == SendButtonState::Enabled;
 
     let attach_btn = button(icon(Icon::Attach, 20.0, secondary))
-        .on_press(Message::PickAttachment)
+        .on_press_maybe(
+            permissions
+                .can_send_media
+                .then_some(Message::PickAttachment),
+        )
         .padding(10.0)
         .style(move |_, status| style::icon_button(&palette, status));
 
@@ -538,16 +568,19 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
         .padding(8.0)
         .style(move |_, status| style::icon_button(&palette, status));
 
-    let input = text_input(
+    let mut input = text_input(
         &app.label(MessageKey::ComposerPlaceholder),
         &app.main.composer.text,
     )
-    .on_input(Message::ComposerInput)
-    .on_submit(Message::SendComposer)
     .padding(Padding::from([12.0, 6.0]))
     .size(palette.font_body as f32)
     .style(move |_, status| style::composer_input(&palette, status))
     .width(Fill);
+    if permissions.can_send_text {
+        input = input
+            .on_input(Message::ComposerInput)
+            .on_submit(Message::SendComposer);
+    }
 
     let send_tint = if send_enabled { accent } else { secondary };
     let send_btn = button(icon(Icon::Send, 20.0, send_tint))

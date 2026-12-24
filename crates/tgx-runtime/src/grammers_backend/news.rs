@@ -224,6 +224,7 @@ fn convert_post(raw: &tl::enums::Message, peers: &HashMap<PeerId, Peer>) -> Opti
         display_name: format!("Channel {}", peer_id.0),
         phone: None,
         avatar_ref: None,
+        send_permissions: None,
     });
     Some(NewsPost { peer, message })
 }

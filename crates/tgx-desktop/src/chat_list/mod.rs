@@ -87,8 +87,13 @@ impl Default for ChatListState {
 }
 
 fn merge_peer_avatar(existing: Option<&Peer>, mut peer: Peer) -> Peer {
-    if peer.avatar_ref.is_none() {
-        peer.avatar_ref = existing.and_then(|existing| existing.avatar_ref.clone());
+    if let Some(existing) = existing {
+        if peer.avatar_ref.is_none() {
+            peer.avatar_ref = existing.avatar_ref.clone();
+        }
+        if peer.send_permissions.is_none() {
+            peer.send_permissions = existing.send_permissions;
+        }
     }
     peer
 }

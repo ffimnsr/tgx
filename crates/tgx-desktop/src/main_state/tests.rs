@@ -3,7 +3,7 @@ use crate::chat_list::{ChatListState, ChatRow};
 use crate::i18n::MessageKey;
 use crate::overlay::OverlayKind;
 use crate::shortcuts::{Key, KeyChord, SendBehavior, ShortcutMap};
-use tgx_core::model::{Dialog, Peer, PeerKind};
+use tgx_core::model::{ChatSendPermissions, Dialog, Peer, PeerKind};
 
 fn dialog(id: i64) -> Dialog {
     Dialog {
@@ -28,6 +28,7 @@ fn peer(id: i64, name: &str) -> Peer {
         display_name: name.to_string(),
         phone: None,
         avatar_ref: None,
+        send_permissions: None,
     }
 }
 
@@ -196,6 +197,44 @@ fn connection_events_update_banner_and_refresh_on_reconnect() {
     });
     assert_eq!(commands, vec![Command::RefreshDialogs]);
     assert!(!state.banner.visible());
+}
+
+#[test]
+fn channel_and_group_permissions_gate_composer_and_live_updates_refresh_it() {
+    let mut state = MainState::new(1400);
+    let mut channel = peer(10, "Channel");
+    channel.kind = PeerKind::Channel;
+    channel.send_permissions = Some(ChatSendPermissions::none());
+    let mut group = peer(11, "Group");
+    group.kind = PeerKind::Supergroup;
+    group.send_permissions = Some(ChatSendPermissions::none());
+    state
+        .chat_list
+        .apply_dialogs(vec![dialog(10), dialog(11)], vec![channel, group]);
+
+    state.open_chat(PeerId(10));
+    assert_eq!(state.active_send_permissions(), ChatSendPermissions::none());
+    assert_eq!(state.composer.send_permissions, ChatSendPermissions::none());
+
+    state.open_chat(PeerId(11));
+    assert_eq!(state.active_send_permissions(), ChatSendPermissions::none());
+    let mut allowed_group = peer(11, "Group");
+    allowed_group.kind = PeerKind::Supergroup;
+    allowed_group.send_permissions = Some(ChatSendPermissions::allow_all());
+    state.apply_event(&Event::PeerUpdated {
+        peer: allowed_group,
+    });
+    assert_eq!(
+        state.composer.send_permissions,
+        ChatSendPermissions::allow_all()
+    );
+
+    let mut unknown_channel = peer(12, "Unknown Channel");
+    unknown_channel.kind = PeerKind::Channel;
+    unknown_channel.send_permissions = None;
+    state.chat_list.apply_dialogs(vec![], vec![unknown_channel]);
+    state.open_chat(PeerId(12));
+    assert_eq!(state.active_send_permissions(), ChatSendPermissions::none());
 }
 
 #[test]

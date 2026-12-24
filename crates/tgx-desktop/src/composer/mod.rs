@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use tgx_core::api::{Command, Event};
-use tgx_core::model::{Message, MessageId, PeerId};
+use tgx_core::model::{ChatSendPermissions, Message, MessageId, PeerId};
 
 use crate::i18n::MessageKey;
 use crate::shortcuts::{KeyChord, SendBehavior};
@@ -33,6 +33,7 @@ pub enum SendButtonState {
     DisabledEmpty,
     DisabledOffline,
     DisabledTooLong,
+    DisabledNoPermission,
     Sending,
 }
 
@@ -47,6 +48,7 @@ impl SendButtonState {
             Self::DisabledEmpty => MessageKey::ComposerEmpty,
             Self::DisabledOffline => MessageKey::ComposerOffline,
             Self::DisabledTooLong => MessageKey::ComposerTooLong,
+            Self::DisabledNoPermission => MessageKey::ComposerNoPermission,
             Self::Sending => MessageKey::ComposerSending,
         }
     }
@@ -175,6 +177,7 @@ pub struct ComposerState {
     pub outbox: Outbox,
     pub error: Option<MessageKey>,
     pub focus_restored: bool,
+    pub send_permissions: ChatSendPermissions,
 }
 
 impl ComposerState {
@@ -192,6 +195,7 @@ impl ComposerState {
             uploads,
             outbox,
             focused: true,
+            send_permissions: ChatSendPermissions::allow_all(),
             ..Self::default()
         };
         self.draft.reset(Some(peer_id));
@@ -331,6 +335,10 @@ impl ComposerState {
         outcome
     }
 
+    pub fn set_send_permissions(&mut self, permissions: ChatSendPermissions) {
+        self.send_permissions = permissions;
+    }
+
     pub fn send_button_state(&self, online: bool) -> SendButtonState {
         if self.sending {
             return SendButtonState::Sending;
@@ -338,8 +346,15 @@ impl ComposerState {
         if !online {
             return SendButtonState::DisabledOffline;
         }
-        if self.text.trim().is_empty() && self.attachments.is_empty() {
+        let has_text = !self.text.trim().is_empty();
+        let has_attachments = !self.attachments.is_empty();
+        if !has_text && !has_attachments {
             return SendButtonState::DisabledEmpty;
+        }
+        if (has_text && !self.send_permissions.can_send_text)
+            || (has_attachments && !self.send_permissions.can_send_media)
+        {
+            return SendButtonState::DisabledNoPermission;
         }
         if self.text.encode_utf16().count() > MAX_MESSAGE_UTF16 {
             return SendButtonState::DisabledTooLong;
@@ -353,6 +368,9 @@ impl ComposerState {
         }
         let peer_id = self.peer_id.ok_or(MessageKey::MainChatNotFound)?;
         if let Some(message_id) = self.edit_target {
+            if !self.send_permissions.can_send_text {
+                return Err(MessageKey::ComposerNoPermission);
+            }
             let prepared = prepare_outgoing_text(&self.text)?;
             return Ok(ComposerSendPlan::Edit {
                 peer_id,
@@ -362,9 +380,15 @@ impl ComposerState {
             });
         }
         if !self.attachments.is_empty() {
+            if !self.send_permissions.can_send_media {
+                return Err(MessageKey::ComposerNoPermission);
+            }
             let caption = if self.text.trim().is_empty() {
                 None
             } else {
+                if !self.send_permissions.can_send_text {
+                    return Err(MessageKey::ComposerNoPermission);
+                }
                 Some(prepare_outgoing_text(&self.text)?.text)
             };
             let paths: Vec<String> = self
@@ -387,6 +411,9 @@ impl ComposerState {
                 peer_id,
                 media_paths: paths,
             });
+        }
+        if !self.send_permissions.can_send_text {
+            return Err(MessageKey::ComposerNoPermission);
         }
         let prepared = prepare_outgoing_text(&self.text)?;
         Ok(ComposerSendPlan::SendText {
@@ -611,6 +638,60 @@ mod tests {
         ));
         assert_eq!(composer.attachment_send_commands(Some("cap")).len(), 1);
         assert_eq!(composer.enqueue_uploads().len(), 2);
+    }
+
+    #[test]
+    fn send_plan_and_button_respect_chat_permissions() {
+        let mut composer = ComposerState::new();
+        composer.select_peer(PeerId(10));
+        let now = Instant::now();
+        composer.set_text("hello", now);
+        composer.set_send_permissions(ChatSendPermissions::none());
+        assert_eq!(
+            composer.send_button_state(true),
+            SendButtonState::DisabledNoPermission
+        );
+        assert_eq!(
+            composer.build_send_plan(true),
+            Err(MessageKey::ComposerNoPermission)
+        );
+
+        composer.set_send_permissions(ChatSendPermissions {
+            can_send_text: true,
+            can_send_media: false,
+        });
+        assert_eq!(composer.send_button_state(true), SendButtonState::Enabled);
+        assert!(matches!(
+            composer.build_send_plan(true).unwrap(),
+            ComposerSendPlan::SendText { .. }
+        ));
+
+        composer
+            .paste_files(vec![PathBuf::from("/tmp/a.png")])
+            .unwrap();
+        assert_eq!(
+            composer.send_button_state(true),
+            SendButtonState::DisabledNoPermission
+        );
+        assert_eq!(
+            composer.build_send_plan(true),
+            Err(MessageKey::ComposerNoPermission)
+        );
+
+        composer.set_send_permissions(ChatSendPermissions {
+            can_send_text: false,
+            can_send_media: true,
+        });
+        assert_eq!(
+            composer.send_button_state(true),
+            SendButtonState::DisabledNoPermission
+        );
+        composer.set_text("", now);
+        assert_eq!(composer.send_button_state(true), SendButtonState::Enabled);
+        assert!(matches!(
+            composer.build_send_plan(true).unwrap(),
+            ComposerSendPlan::SendMedia { .. }
+        ));
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub fn peer(id: i64, name: &str) -> Peer {
         display_name: name.to_string(),
         phone: None,
         avatar_ref: None,
+        send_permissions: None,
     }
 }
 

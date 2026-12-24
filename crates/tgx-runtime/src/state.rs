@@ -78,9 +78,12 @@ impl RuntimeState {
         let mut changed = Vec::new();
         for peer in peers {
             let mut merged = peer.clone();
-            if merged.avatar_ref.is_none() {
-                if let Some(existing) = self.peers.get(&peer.id) {
+            if let Some(existing) = self.peers.get(&peer.id) {
+                if merged.avatar_ref.is_none() {
                     merged.avatar_ref = existing.avatar_ref.clone();
+                }
+                if merged.send_permissions.is_none() {
+                    merged.send_permissions = existing.send_permissions;
                 }
             }
             if self.peers.get(&peer.id) != Some(&merged) {
@@ -370,17 +373,22 @@ mod tests {
             display_name: "Alice".into(),
             phone: None,
             avatar_ref: None,
+            send_permissions: None,
+        };
+        let permissions = tgx_core::model::ChatSendPermissions {
+            can_send_text: true,
+            can_send_media: false,
         };
         state.merge_peers(&[Peer {
             avatar_ref: Some("/cache/peer_10_1.jpg".into()),
+            send_permissions: Some(permissions),
             ..peer()
         }]);
         let changed = state.merge_peers(&[peer()]);
         assert!(changed.is_empty());
-        assert_eq!(
-            state.peers.get(&PeerId(10)).unwrap().avatar_ref.as_deref(),
-            Some("/cache/peer_10_1.jpg")
-        );
+        let merged = state.peers.get(&PeerId(10)).unwrap();
+        assert_eq!(merged.avatar_ref.as_deref(), Some("/cache/peer_10_1.jpg"));
+        assert_eq!(merged.send_permissions, Some(permissions));
     }
 
     #[test]

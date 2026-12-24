@@ -40,6 +40,7 @@ fn news_page() -> NewsFeedPage {
                 display_name: "News Channel".into(),
                 phone: None,
                 avatar_ref: None,
+                send_permissions: None,
             },
             message: Message {
                 id: MessageId(9),

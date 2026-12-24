@@ -321,6 +321,7 @@ mod tests {
                 display_name: format!("Channel {peer}"),
                 phone: None,
                 avatar_ref: None,
+                send_permissions: None,
             },
             message: Message {
                 id: MessageId(id),

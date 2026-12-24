@@ -25,7 +25,7 @@ pub use ids::{AccountId, FolderId, LocalMessageId, MediaId, MessageId, PeerId, R
 pub use media::{Media, MediaKind};
 pub use message::{Message, MessageComments, MessageEntity, SendState};
 pub use news::{NewsFeedPage, NewsFeedType, NewsPosition, NewsPost};
-pub use peer::{Peer, PeerKind};
+pub use peer::{ChatSendPermissions, Peer, PeerKind};
 pub use tools::{
     InstantViewArticle, InstantViewBlock, InstantViewPage, Sticker, StickerCatalog, StickerSet,
     StickerSetKind, TranslatedMessage,
@@ -44,6 +44,7 @@ mod tests {
             display_name: "Alice".to_string(),
             phone: None,
             avatar_ref: Some("avatar-1".to_string()),
+            send_permissions: None,
         };
         let json = serde_json::to_string(&peer).unwrap();
         let decoded: Peer = serde_json::from_str(&json).unwrap();
@@ -133,6 +134,40 @@ mod tests {
         let message: Message = serde_json::from_str(r#"{"id":1,"peer_id":2,"date":3}"#).unwrap();
         assert_eq!(message.send_state, SendState::Sent);
         assert!(message.entities.is_empty());
+    }
+
+    #[test]
+    fn effective_send_permissions_are_fail_closed_for_channels() {
+        let mut peer = Peer {
+            id: PeerId(1),
+            kind: PeerKind::Channel,
+            username: None,
+            display_name: "News".to_string(),
+            phone: None,
+            avatar_ref: None,
+            send_permissions: None,
+        };
+        assert_eq!(
+            peer.effective_send_permissions(),
+            ChatSendPermissions::none()
+        );
+        peer.send_permissions = Some(ChatSendPermissions::allow_all());
+        assert_eq!(
+            peer.effective_send_permissions(),
+            ChatSendPermissions::allow_all()
+        );
+
+        peer.kind = PeerKind::Supergroup;
+        peer.send_permissions = None;
+        assert_eq!(
+            peer.effective_send_permissions(),
+            ChatSendPermissions::allow_all()
+        );
+        peer.send_permissions = Some(ChatSendPermissions::none());
+        assert_eq!(
+            peer.effective_send_permissions(),
+            ChatSendPermissions::none()
+        );
     }
 
     #[test]

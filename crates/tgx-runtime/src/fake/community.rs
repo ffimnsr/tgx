@@ -232,6 +232,7 @@ impl FakeBackend {
                     display_name: title,
                     phone: None,
                     avatar_ref: None,
+                    send_permissions: None,
                 })
             } else {
                 pop(&mut guard.create_group_results, "CreateGroup")

@@ -107,6 +107,7 @@ async fn desktop_tools_flow_translates_opens_instant_view_and_uses_picker() {
             display_name: "Alice".into(),
             phone: None,
             avatar_ref: None,
+            send_permissions: None,
         }],
     );
     app.main.open_chat(PeerId(10));

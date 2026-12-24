@@ -104,6 +104,7 @@ fn fallback_peer(id: i64) -> Peer {
         display_name: format!("User {id}"),
         phone: None,
         avatar_ref: None,
+        send_permissions: None,
     }
 }
 

@@ -722,6 +722,7 @@ mod tests {
                     username: Some("alice".to_string()),
                     phone: None,
                     avatar_ref: Some("avatars/500.jpg".to_string()),
+                    send_permissions: None,
                 },
             },
         );

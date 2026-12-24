@@ -125,6 +125,7 @@ mod tests {
             display_name: "Peer".to_string(),
             phone: None,
             avatar_ref: None,
+            send_permissions: None,
         }
     }
 

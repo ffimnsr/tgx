@@ -10,6 +10,7 @@ pub mod raw_tl_admin;
 pub mod raw_tl_auth;
 pub mod raw_tl_bots;
 pub mod raw_tl_contacts;
+pub mod raw_tl_permissions;
 pub mod raw_tl_reactions;
 pub mod raw_tl_scheduled;
 pub mod raw_tl_stream;

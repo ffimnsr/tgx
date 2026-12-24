@@ -8,6 +8,7 @@ use grammers_client::tl;
 use grammers_client::Client;
 use grammers_session::types::{PeerAuth, PeerId as SessionPeerId, PeerRef};
 
+use crate::api::raw_tl_permissions;
 use crate::model::{InviteInfo, InviteLink, Peer, PeerId, PeerKind};
 use crate::timeout::run_request;
 
@@ -64,6 +65,7 @@ pub(crate) fn user_contact(raw: &tl::enums::User) -> Option<PeerContact> {
             display_name: join_name(user.first_name.as_deref(), user.last_name.as_deref()),
             phone: user.phone.clone(),
             avatar_ref: None,
+            send_permissions: None,
         },
         peer_ref: PeerRef {
             id: session_id,
@@ -73,6 +75,10 @@ pub(crate) fn user_contact(raw: &tl::enums::User) -> Option<PeerContact> {
 }
 
 pub(crate) fn chat_contact(raw: &tl::enums::Chat) -> Option<PeerContact> {
+    let send_permissions = match raw {
+        tl::enums::Chat::Channel(channel) if channel.min => None,
+        _ => Some(raw_tl_permissions::chat_send_permissions(raw)),
+    };
     match raw {
         tl::enums::Chat::Chat(chat) => Some(PeerContact {
             peer: Peer {
@@ -82,6 +88,7 @@ pub(crate) fn chat_contact(raw: &tl::enums::Chat) -> Option<PeerContact> {
                 display_name: chat.title.clone(),
                 phone: None,
                 avatar_ref: None,
+                send_permissions,
             },
             peer_ref: PeerRef {
                 id: SessionPeerId::chat(chat.id)?,
@@ -96,6 +103,7 @@ pub(crate) fn chat_contact(raw: &tl::enums::Chat) -> Option<PeerContact> {
                 display_name: chat.title.clone(),
                 phone: None,
                 avatar_ref: None,
+                send_permissions,
             },
             peer_ref: PeerRef {
                 id: SessionPeerId::chat(chat.id)?,
@@ -120,6 +128,7 @@ pub(crate) fn chat_contact(raw: &tl::enums::Chat) -> Option<PeerContact> {
                     display_name: channel.title.clone(),
                     phone: None,
                     avatar_ref: None,
+                    send_permissions,
                 },
                 peer_ref: PeerRef {
                     id: session_id,
@@ -139,6 +148,7 @@ pub(crate) fn chat_contact(raw: &tl::enums::Chat) -> Option<PeerContact> {
                 display_name: channel.title.clone(),
                 phone: None,
                 avatar_ref: None,
+                send_permissions,
             },
             peer_ref: PeerRef {
                 id: SessionPeerId::channel(channel.id)?,
@@ -153,6 +163,7 @@ pub(crate) fn chat_contact(raw: &tl::enums::Chat) -> Option<PeerContact> {
                 display_name: community.title.clone(),
                 phone: None,
                 avatar_ref: None,
+                send_permissions,
             },
             peer_ref: PeerRef {
                 id: SessionPeerId::channel(community.id)?,
@@ -170,6 +181,7 @@ pub(crate) fn chat_contact(raw: &tl::enums::Chat) -> Option<PeerContact> {
                 display_name: community.title.clone(),
                 phone: None,
                 avatar_ref: None,
+                send_permissions,
             },
             peer_ref: PeerRef {
                 id: SessionPeerId::channel(community.id)?,
@@ -211,6 +223,7 @@ pub(crate) fn peer_from_updates(updates: &tl::enums::Updates) -> Option<PeerCont
                 display_name: format!("Chat {}", message.chat_id),
                 phone: None,
                 avatar_ref: None,
+                send_permissions: None,
             },
             peer_ref: PeerRef {
                 id: SessionPeerId::chat(message.chat_id)?,
@@ -227,6 +240,7 @@ pub(crate) fn peer_from_updates(updates: &tl::enums::Updates) -> Option<PeerCont
                     display_name: format!("User {}", message.user_id),
                     phone: None,
                     avatar_ref: None,
+                    send_permissions: None,
                 },
                 peer_ref: PeerRef {
                     id: session_id,
@@ -448,6 +462,7 @@ pub async fn get_blocked(client: &Client, timeout: Option<Duration>) -> Result<V
                 display_name: format!("Peer {}", id),
                 phone: None,
                 avatar_ref: None,
+                send_permissions: None,
             },
             peer_ref: PeerRef {
                 id: session_id,

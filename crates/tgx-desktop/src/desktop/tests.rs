@@ -929,6 +929,7 @@ fn prewarmed_chat_opens_instantly_and_reclick_keeps_messages() {
                 display_name: "Alice".into(),
                 phone: None,
                 avatar_ref: None,
+                send_permissions: None,
             },
             tgx_core::model::Peer {
                 id: peer_b,
@@ -937,6 +938,7 @@ fn prewarmed_chat_opens_instantly_and_reclick_keeps_messages() {
                 display_name: "Bob".into(),
                 phone: None,
                 avatar_ref: None,
+                send_permissions: None,
             },
         ],
     );

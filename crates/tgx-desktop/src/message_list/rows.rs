@@ -527,6 +527,7 @@ mod tests {
             display_name: name.to_string(),
             phone: None,
             avatar_ref: None,
+            send_permissions: None,
         }
     }
 

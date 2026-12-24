@@ -244,6 +244,7 @@ async fn contacts_blocked_groups_and_invite_links_flow_through_runtime() {
         display_name: "Team".into(),
         phone: None,
         avatar_ref: None,
+        send_permissions: None,
     };
     fake.push_create_group(Ok(group.clone()));
     handle

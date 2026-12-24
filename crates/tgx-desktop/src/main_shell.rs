@@ -838,6 +838,7 @@ fn peer_from_record(record: PeerRecord) -> Peer {
         display_name,
         phone: record.phone,
         avatar_ref: None,
+        send_permissions: None,
     }
 }
 

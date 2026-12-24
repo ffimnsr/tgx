@@ -32,6 +32,7 @@ pub(crate) fn convert_user(user: &GrammersUser) -> Peer {
         display_name,
         phone: user.phone().map(str::to_string),
         avatar_ref: None,
+        send_permissions: None,
     }
 }
 
@@ -63,6 +64,18 @@ pub(crate) fn convert_peer(peer: &GrammersPeer) -> Peer {
         GrammersPeer::User(user) => user.phone().map(str::to_string),
         _ => None,
     };
+    let send_permissions = match peer {
+        GrammersPeer::Channel(channel) if !channel.raw.min => Some(
+            tgx_core::api::raw_tl_permissions::channel_send_permissions(&channel.raw),
+        ),
+        GrammersPeer::Group(group) => match &group.raw {
+            grammers_client::tl::enums::Chat::Channel(channel) if channel.min => None,
+            _ => Some(tgx_core::api::raw_tl_permissions::chat_send_permissions(
+                &group.raw,
+            )),
+        },
+        _ => None,
+    };
     Peer {
         id: PeerId(session_peer_bare(id)),
         kind,
@@ -70,6 +83,7 @@ pub(crate) fn convert_peer(peer: &GrammersPeer) -> Peer {
         display_name: peer.name().unwrap_or_default().to_string(),
         phone,
         avatar_ref: None,
+        send_permissions,
     }
 }
 

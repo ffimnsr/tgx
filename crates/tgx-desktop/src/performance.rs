@@ -69,6 +69,7 @@ pub fn generate_dialogs(count: usize) -> (Vec<Dialog>, Vec<Peer>) {
             display_name: format!("Chat {index}"),
             phone: None,
             avatar_ref: None,
+            send_permissions: None,
         });
     }
     (dialogs, peers)

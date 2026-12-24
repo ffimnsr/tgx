@@ -838,6 +838,7 @@ mod tests {
             display_name: "Alice".into(),
             phone: None,
             avatar_ref: None,
+            send_permissions: None,
         };
         state.refresh("/he", &commands, &[&peer]);
         assert_eq!(state.items.len(), 1);

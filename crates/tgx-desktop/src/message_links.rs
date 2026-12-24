@@ -251,6 +251,7 @@ mod tests {
                 display_name: username.to_string(),
                 phone: None,
                 avatar_ref: None,
+                send_permissions: None,
             }],
         );
     }
@@ -334,6 +335,7 @@ mod tests {
             display_name: "Bob".into(),
             phone: None,
             avatar_ref: None,
+            send_permissions: None,
         };
         let commands = app
             .handle_event(Event::PeerResolved {
@@ -361,6 +363,7 @@ mod tests {
             display_name: "Ghost".into(),
             phone: None,
             avatar_ref: None,
+            send_permissions: None,
         };
         let commands = app
             .handle_event(Event::PeerResolved {
