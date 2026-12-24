@@ -1,14 +1,15 @@
 # Architecture
 
-`tgx` is a Cargo workspace with a CLI package and two shared library crates.
-The CLI keeps its existing binary path (`src/main.rs` -> `tgx`) and public
-`tgx::*` modules while the reusable logic moves into workspace crates.
+`tgx` is a Cargo workspace with a CLI package and shared library crates.
+The CLI keeps its `tgx` binary name and public `tgx::*` modules from
+`crates/tgx-cli/src/main.rs` and `crates/tgx-cli/src/lib.rs` while the reusable
+logic moves into workspace crates.
 
 ## Workspace layout
 
 | Path | Package | Responsibility |
 |------|---------|----------------|
-| `.` (`src/`) | `tgx` | CLI parsing, commands, output formatting, download orchestration, thin compatibility wrappers |
+| `crates/tgx-cli` | `tgx-cli` | CLI parsing, commands, output formatting, download orchestration, thin compatibility wrappers; binary `tgx`, library crate `tgx` |
 | `crates/tgx-core` | `tgx-core` | Config, session paths/lock, link parsing, auth/client lifecycle, typed errors, retry/pacing/timeouts, protocol-independent model, command/event API, raw TL boundary |
 | `crates/tgx-store` | `tgx-store` | SQLite schema/migrations, account/dialog/message/draft/download/media repositories, single-writer actor, settings, cache retention, compatibility detection, recovery, maintenance, passcode hooks |
 | `crates/tgx-runtime` | `tgx-runtime` | Per-account runtime actor, backend boundary (grammers + fake), bounded command/event channels, update ingestion/gap reconciliation, auth/reconnect/flood handling, account manager |
@@ -17,7 +18,7 @@ The CLI keeps its existing binary path (`src/main.rs` -> `tgx`) and public
 Dependency direction:
 
 ```text
-tgx (CLI) ──> tgx-core
+tgx-cli (bin tgx) ──> tgx-core
 
 tgx-runtime ──> tgx-core, tgx-store
 tgx-desktop ──> tgx-core, tgx-store, tgx-runtime
@@ -28,9 +29,11 @@ tgx-store (no dependency on tgx-core, runtime, desktop, or CLI)
 
 `tgx-core::api::raw_tl` is the only place that imports `grammers_client::tl`.
 UI code and the CLI call the normalized helpers there instead of raw TL types.
-The CLI compatibility modules (`src/config.rs`, `src/session.rs`, `src/link.rs`,
-`src/auth.rs`) re-export the core implementations and keep only CLI prompt/command
-wrappers so existing `tgx::*` imports and JSON output remain stable.
+The CLI compatibility modules (`crates/tgx-cli/src/config.rs`,
+`crates/tgx-cli/src/session.rs`, `crates/tgx-cli/src/link.rs`,
+`crates/tgx-cli/src/auth.rs`) re-export the core implementations and keep only
+CLI prompt/command wrappers so existing `tgx::*` imports and JSON output remain
+stable.
 
 ## Core module map (`crates/tgx-core/src`)
 

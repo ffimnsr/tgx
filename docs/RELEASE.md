@@ -2,8 +2,8 @@
 
 ## Versioning and tagging (TD-350)
 
-- Follow SemVer; keep all workspace crate versions aligned with the root
-  package version.
+- Follow SemVer; keep all workspace crate versions aligned with the
+  `tgx-cli` package version in `crates/tgx-cli/Cargo.toml`.
 - Update `CHANGELOG.md`, run the full check suite, commit, then create a signed
   or annotated tag `vX.Y.Z`.
 - Release workflows derive the artifact version from the tag and embed the

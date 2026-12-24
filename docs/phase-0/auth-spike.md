@@ -1,7 +1,7 @@
 # Phase 0 — Auth Login Spike (`AppClient` outside CLI)
 
 - **Phase:** 0 (TD-003)
-- **Harness:** `src/bin/phase0_login.rs`
+- **Harness:** `crates/tgx-cli/src/bin/phase0_login.rs`
 - **Result:** harness implemented, compile-checked, and unit-tested; the
   interactive/live Telegram smoke run requires an operator API ID/hash and test
   account.

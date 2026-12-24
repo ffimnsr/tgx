@@ -4872,7 +4872,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tgx"
+name = "tgx-cli"
 version = "0.2.2"
 dependencies = [
  "anyhow",

@@ -11,7 +11,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-$versionLine = Select-String -Path Cargo.toml -Pattern '^version = ' | Select-Object -First 1
+$versionLine = Select-String -Path 'crates\tgx-cli\Cargo.toml' -Pattern '^version = ' | Select-Object -First 1
 $version = ($versionLine.Line -split '"')[1]
 if (-not (Test-Path $Bin)) {
   $alt = "target\$Target\release\tgx.exe"

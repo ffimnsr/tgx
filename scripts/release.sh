@@ -2,15 +2,16 @@
 
 set -euo pipefail
 
-readonly PACKAGE_NAME="tgx"
+readonly PACKAGE_NAME="tgx-cli"
+readonly MANIFEST_PATH="crates/tgx-cli/Cargo.toml"
 readonly REMOTE_NAME="origin"
 
 usage() {
   cat <<'EOF'
 Usage: scripts/release.sh [options] [<version>]
 
-Bump the package version, verify the crate, create a release commit,
-optionally publish to crates.io, create a v-prefixed git tag,
+Bump the tgx-cli package version, verify the workspace, create a release commit,
+optionally publish the tgx-cli crate to crates.io, create a v-prefixed git tag,
 and optionally push the release commit and tag.
 
 Options:
@@ -56,7 +57,7 @@ current_version() {
       print
       exit
     }
-  ' Cargo.toml
+  ' "$MANIFEST_PATH"
 }
 
 increment_version() {
@@ -107,12 +108,12 @@ update_manifest_version() {
         exit 1
       }
     }
-  ' Cargo.toml >"$tmp" || {
+  ' "$MANIFEST_PATH" >"$tmp" || {
     rm -f "$tmp"
-    die "failed to update Cargo.toml version"
+    die "failed to update $MANIFEST_PATH version"
   }
 
-  mv "$tmp" Cargo.toml
+  mv "$tmp" "$MANIFEST_PATH"
 }
 
 update_lockfile_version() {
@@ -230,16 +231,16 @@ main() {
   update_manifest_version "$version"
   update_lockfile_version "$version"
 
-  cargo fmt
-  cargo test
-  cargo clippy --all-targets --all-features -- -D warnings
+  cargo fmt --all
+  cargo test --quiet --workspace --locked
+  cargo clippy --workspace --all-targets --locked -- -D warnings
 
-  git add Cargo.toml Cargo.lock
+  git add "$MANIFEST_PATH" Cargo.lock
   git commit -m "release: $tag_name"
 
   if ((run_publish)); then
-    cargo publish --dry-run
-    cargo publish
+    cargo publish --dry-run -p "$PACKAGE_NAME"
+    cargo publish -p "$PACKAGE_NAME"
   fi
 
   git tag -a "$tag_name" -m "release: $tag_name"

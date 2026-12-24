@@ -24,10 +24,10 @@ Phase 0 decisions and iced spikes are complete; the desktop binary target is
 
 ## Spike code/tests
 
-- `src/bin/phase0_login.rs` — `AppClient` login harness outside CLI.
-- `tests/phase0_update_spike.rs` — scripted normalized update idempotency.
-- `tests/phase0_fake_api.rs` — deterministic fake `TelegramApi` contract.
-- `tests/phase0_virtual_list_spike.rs` — range/anchor math for 10,000 rows.
+- `crates/tgx-cli/src/bin/phase0_login.rs` — `AppClient` login harness outside CLI.
+- `crates/tgx-cli/tests/phase0_update_spike.rs` — scripted normalized update idempotency.
+- `crates/tgx-cli/tests/phase0_fake_api.rs` — deterministic fake `TelegramApi` contract.
+- `crates/tgx-cli/tests/phase0_virtual_list_spike.rs` — range/anchor math for 10,000 rows.
 - `crates/tgx-desktop/src/widgets/virtual_list.rs` — iced virtualized-list view
   prototype and 10,000-row benchmark test.
 - `crates/tgx-desktop/tests/phase0_iced_api.rs` — pinned iced API compile check.

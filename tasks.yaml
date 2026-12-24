@@ -4,5 +4,5 @@ use_cargo: true
 tasks:
   install:
     commands:
-      - cargo install --path . --locked --root "$HOME/.local"
+      - cargo install --path crates/tgx-cli --locked --root "$HOME/.local"
     description: Install the package to ~/.local/bin

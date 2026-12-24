@@ -55,7 +55,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - name: Build release binary
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        run: cargo build --release --locked --target ${{ matrix.target }} -p tgx-cli --bin tgx
 
       - name: Package Linux artifact
         if: runner.os == 'Linux'

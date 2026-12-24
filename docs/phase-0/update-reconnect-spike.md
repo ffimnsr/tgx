@@ -1,7 +1,7 @@
 # Phase 0 — `stream_updates` Normalization and Reconnect Spike
 
 - **Phase:** 0 (TD-004)
-- **Executable spike:** `tests/phase0_update_spike.rs`
+- **Executable spike:** `crates/tgx-cli/tests/phase0_update_spike.rs`
 - **Status:** scripted normalization/idempotency test implemented and passing;
   live update stream not run (offline host).
 

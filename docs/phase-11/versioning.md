@@ -4,8 +4,8 @@
 
 - Semantic Versioning (`MAJOR.MINOR.PATCH`) for the `tgx` binary and workspace
   crates; all workspace package versions stay synchronized.
-- Release tags use `vX.Y.Z` and must match the workspace version in
-  `Cargo.toml`.
+- Release tags use `vX.Y.Z` and must match the `tgx-cli` package version in
+  `crates/tgx-cli/Cargo.toml`.
 - Changes are recorded in `CHANGELOG.md` under `[Unreleased]` and moved to the
   release version at tagging time.
 - CLI JSON output schemas remain versioned separately

@@ -79,3 +79,11 @@ Rules:
   must move into the owning crate manifests in Phase 1.
 - Dependency direction can be enforced in review and later in CI with
   `cargo tree` checks.
+
+## Amendment (2026-12-24)
+
+The CLI moved out of the workspace root into `crates/tgx-cli` with package
+name `tgx-cli`. The user-facing binary name `tgx`, the library crate name
+`tgx` (`crates/tgx-cli/src/lib.rs`), and all `tgx::*` compatibility exports
+remain unchanged. The workspace root `Cargo.toml` is now a virtual manifest;
+CLI integration tests live in `crates/tgx-cli/tests`.

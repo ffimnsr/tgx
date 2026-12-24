@@ -38,9 +38,9 @@ cargo deny check
 
 ## Baseline notes
 
-- Root CLI keeps `grammers-client`, `grammers-session`, `clap`, `tokio`,
+- `tgx-cli` keeps `grammers-client`, `grammers-session`, `clap`, `tokio`,
   `indicatif`, `serde`, `serde_json`, `dirs`, `anyhow`, `rpassword`, `regex`,
-  `dotenvy`, `toml`, `sha2` and `tempfile` (dev).
+  `dotenvy`, `toml`, `sha2` and `tempfile` (dev), and depends on `tgx-core`.
 - `tgx-core` owns auth/client/retry/config/session dependencies.
 - `tgx-store` uses `rusqlite` (bundled SQLite), `serde`/`serde_json`, `dirs`,
   `tokio`, `thiserror`, and `tracing`.

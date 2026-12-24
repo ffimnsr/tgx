@@ -82,7 +82,7 @@ a visible MVP button.
 
 ## Deterministic fake behavior
 
-`tests/phase0_fake_api.rs` provides the executable Phase 0 stub:
+`crates/tgx-cli/tests/phase0_fake_api.rs` provides the executable Phase 0 stub:
 
 - `ScriptedFake` implements `TelegramApi` with a queue of scripted event
   batches per command;

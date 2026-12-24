@@ -10,14 +10,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-VERSION="$(grep '^version = ' Cargo.toml | head -n1 | cut -d '"' -f2)"
+VERSION="$(grep '^version = ' crates/tgx-cli/Cargo.toml | head -n1 | cut -d '"' -f2)"
 TARGET="${TARGET:-$(uname -m)-apple-darwin}"
 BIN="${BIN:-target/release/tgx}"
 if [[ ! -x "$BIN" && -x "target/${TARGET}/release/tgx" ]]; then
   BIN="target/${TARGET}/release/tgx"
 fi
 if [[ ! -x "$BIN" ]]; then
-  echo "missing release binary: $BIN (run cargo build --release)" >&2
+  echo "missing release binary: $BIN (run cargo build --release -p tgx-cli --bin tgx)" >&2
   exit 1
 fi
 

@@ -33,9 +33,10 @@ desktop/store layers. Platform directories come from the `dirs` crate.
 
 ## CLI compatibility and migration
 
-- The root package remains the `tgx` binary (`src/main.rs`); library modules
-  (`tgx::auth`, `tgx::config`, `tgx::session`, `tgx::link`, `tgx::download`,
-  `tgx::output`, `tgx::manifest`, `tgx::doctor`) keep their paths and behavior.
+- The CLI package lives in `crates/tgx-cli` (package `tgx-cli`) and builds
+  the `tgx` binary; library modules (`tgx::auth`, `tgx::config`,
+  `tgx::session`, `tgx::link`, `tgx::download`, `tgx::output`,
+  `tgx::manifest`, `tgx::doctor`) keep their paths and behavior.
 - JSON output envelopes retain `tgx::output::JSON_SCHEMA_VERSION`.
 - `tgx` is a rename of `tw-dl`; existing installations keep files under the old
   state directory until migrated manually. To migrate, move the old config

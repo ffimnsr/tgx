@@ -22,7 +22,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
 
 | Path | Role |
 |------|------|
-| `.` (`src/`) | `tgx` CLI and compatibility library surface |
+| `crates/tgx-cli` | `tgx-cli` CLI (binary `tgx`, library `tgx`) and compatibility library surface |
 | `crates/tgx-core` | config/session paths, link parser, auth, model, command/event API, raw TL boundary, filename helpers |
 | `crates/tgx-store` | SQLite WAL store, migrations, actor, repositories, search, cache, passcode crypto |
 | `crates/tgx-runtime` | runtime actor, grammers/fake backends, account manager, upload/download, reconnect/flood |
@@ -39,8 +39,9 @@ for phase boundaries.
 - Offline builds: `--offline`; the cargo registry cache is read-only on some
   hosts, so a writable `CARGO_HOME` with symlinked `cache`/`index` may be needed
   for newly locked crates.
-- Desktop integration tests live in `crates/tgx-desktop/tests/`; Phase 10
-  coverage is in `tests/phase10.rs`.
+- CLI integration tests live in `crates/tgx-cli/tests/`; desktop integration
+  tests live in `crates/tgx-desktop/tests/`; Phase 10 coverage is in
+  `crates/tgx-desktop/tests/phase10.rs`.
 
 ## Debugging
 

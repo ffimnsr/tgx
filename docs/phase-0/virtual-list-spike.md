@@ -7,7 +7,7 @@
   - `crates/tgx-desktop/src/message_list/virtualize.rs` (`VirtualList` math,
     `offset_for`, `anchor`, `prepend`)
   - `crates/tgx-desktop/src/widgets/virtual_list.rs` (iced view prototype)
-  - `tests/phase0_virtual_list_spike.rs` (root spike math coverage)
+  - `crates/tgx-cli/tests/phase0_virtual_list_spike.rs` (spike math coverage)
 
 ## What is implemented
 

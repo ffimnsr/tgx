@@ -266,8 +266,8 @@ Reject for the Rust client:
 Keep the existing `tgx` CLI package working while introducing a workspace:
 
 ```text
-Cargo.toml                    # workspace root; existing `tgx` package remains a member
-src/                          # existing CLI binary and compatibility library surface
+Cargo.toml                    # virtual workspace root
+crates/tgx-cli/               # existing CLI binary (tgx) and compatibility library surface
 crates/tgx-core/              # protocol/auth/config/model/retry/pacing, no UI, no iced
   src/lib.rs
   src/config.rs
@@ -309,7 +309,7 @@ Rules:
 
 - `tgx-core`, `tgx-store`, and `tgx-media` must not depend on `iced`.
 - `tgx-desktop` must not call `grammers` or SQLite directly; it goes through handles/commands.
-- Root `tgx` CLI migrates to `tgx-core`; keep its existing public library exports as re-exports where practical.
+- The `tgx-cli` package migrates to `tgx-core`; keep its existing public library exports as re-exports where practical.
 - Split any file approaching 1,000 LOC before editing it. No new `app.rs` mega-file; state modules and view modules are feature-scoped.
 - Add dependencies only after checking reuse and license. Keep `Cargo.lock` committed.
 
@@ -817,11 +817,11 @@ Local reference paths (inside `examples/tdesktop` checkout, ignored by git):
 
 Existing `tgx` code to reuse/extract:
 
-- `src/auth.rs` — client construction, session lock, login, 2FA, stale DC key repair.
-- `src/config.rs`, `src/session.rs` — config and default paths.
-- `src/link.rs` — `t.me` link parsing.
-- `src/download/` — retry/pacing, peer/message resolution, media transfer, collision/resume/path handling, manifests.
-- `src/output.rs` — JSON/event patterns that may inform structured runtime events (do not depend on CLI output types from desktop UI).
+- `crates/tgx-cli/src/auth.rs` — client construction, session lock, login, 2FA, stale DC key repair.
+- `crates/tgx-cli/src/config.rs`, `crates/tgx-cli/src/session.rs` — config and default paths.
+- `crates/tgx-cli/src/link.rs` — `t.me` link parsing.
+- `crates/tgx-cli/src/download/` — retry/pacing, peer/message resolution, media transfer, collision/resume/path handling, manifests.
+- `crates/tgx-cli/src/output.rs` — JSON/event patterns that may inform structured runtime events (do not depend on CLI output types from desktop UI).
 
 External references:
 

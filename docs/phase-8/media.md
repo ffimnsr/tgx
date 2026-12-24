@@ -27,7 +27,7 @@
   vs image-header validation, size labels, safe save names, explicit-open rule.
 - **Performance (`media/perf.rs`)**: progress coalescing and streaming 8 MiB
   synthetic fixture without full-payload allocation.
-- **CLI reuse (`src/download/transfer_path.rs`)**: sanitization, safe paths,
+- **CLI reuse (`crates/tgx-cli/src/download/transfer_path.rs`)**: sanitization, safe paths,
   `.part` naming, reserved names, and MIME extensions now re-export
   `tgx_core::filename`; desktop media uses the same rules.
 

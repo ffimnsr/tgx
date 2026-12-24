@@ -67,12 +67,12 @@ cargo run -p tgx-desktop --bin tgx-desktop
 
 ## Workspace Layout
 
-`tgx` is a Cargo workspace; the CLI package remains at the repository root and
-the `tgx` binary path is unchanged (`src/main.rs`).
+`tgx` is a Cargo workspace; the CLI package lives in `crates/tgx-cli` and
+builds the `tgx` binary with the `tgx` compatibility library crate.
 
 | Path | Purpose |
 |------|---------|
-| `.` | `tgx` CLI and compatibility library surface (`tgx::*` imports keep working) |
+| `crates/tgx-cli` | `tgx-cli` CLI (binary `tgx`, library `tgx`) and compatibility library surface |
 | `crates/tgx-core` | Shared config, session paths/lock, link parsing, auth/client lifecycle, errors, retry/pacing/timeouts, model types, command/event API, raw TL boundary |
 | `crates/tgx-store` | SQLite persistence (WAL), migrations, account/chat/message/draft/download/media repositories, single-writer actor, settings, cache cleanup, recovery, maintenance, passcode hooks |
 | `crates/tgx-runtime` | Per-account runtime actor, command/event channels, grammers + fake backends, update ingestion/gap reconciliation, reconnect/flood/auth handling, account manager |
@@ -119,7 +119,7 @@ The compiled binary will be available at:
 Optional global install:
 
 ```bash
-cargo install --path . --locked
+cargo install --path crates/tgx-cli --locked
 ```
 
 `--locked` is currently required because the `grammers` dependency chain resolves
@@ -128,8 +128,8 @@ This repository's checked-in `Cargo.lock` still installs correctly.
 
 ### Upgrading from `tw-dl`
 
-`tgx` is a rename of `tw-dl`, including the binary name, package name, default state
-directory, and hook environment variables. Existing installations keep their files in
+`tgx` is a rename of `tw-dl`, including the binary name, default state
+directory, and hook environment variables. Existing installations keep files in
 the old directory until they migrate them manually:
 
 ```bash

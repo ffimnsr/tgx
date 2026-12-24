@@ -129,7 +129,7 @@ The list is intentionally descriptive so it can serve as both a roadmap and an i
 - [ ] Add tests for interrupted download recovery and resume behavior across multiple retries.
 - [ ] Add golden tests for JSON output stability.
 - [ ] Add CI checks for `cargo clippy` and cross-platform filename behavior.
-- [ ] Split `src/download.rs` into smaller modules such as batch, resolve, transfer, and output-path handling so the download pipeline is easier to test and maintain.
+- [ ] Split `crates/tgx-cli/src/download/` into smaller modules such as batch, resolve, transfer, and output-path handling so the download pipeline is easier to test and maintain.
 - [ ] Add regression tests for `doctor` health reporting and output-mode selection.
 
 ---
