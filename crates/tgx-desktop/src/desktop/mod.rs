@@ -14,6 +14,7 @@ mod interactions;
 mod message;
 mod scroll_sync;
 mod scroll_sync_helpers;
+mod shared_media_actions;
 mod shimmer;
 mod streaming;
 mod style;
@@ -517,7 +518,12 @@ impl Desktop {
                 }
                 None => Task::none(),
             },
-            other => self.handle_sync_message(other),
+            Message::CopyText(text) => self.copy_text_task(text),
+            other => {
+                let sync = self.handle_sync_message(other);
+                let media_counts = self.ensure_shared_media_counts();
+                Task::batch([sync, media_counts])
+            }
         }
     }
 

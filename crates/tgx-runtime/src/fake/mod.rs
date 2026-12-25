@@ -1,6 +1,7 @@
 mod community;
 mod impl_backend;
 mod methods;
+mod shared_media;
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -13,7 +14,7 @@ use tgx_core::model::{
     AccountId, AvailableReaction, BotCallbackAnswer, BotCommand, ChatAdminRights, ChatFullInfo,
     ChatStatistics, Folder, FolderId, InlineBotResults, InstantViewPage, InviteInfo, InviteLink,
     Message, MessageEntity, MessageId, NewsFeedPage, NewsFeedType, NewsPosition, Peer, PeerId,
-    ReactionKind, StickerCatalog, TranslatedMessage,
+    ReactionKind, SharedMediaCounts, StickerCatalog, TranslatedMessage,
 };
 use tgx_core::session::{SessionLock, SessionOptions};
 
@@ -270,6 +271,9 @@ pub enum FakeCall {
     LoadChatStatistics {
         peer_id: PeerId,
     },
+    LoadSharedMediaCounts {
+        peer_id: PeerId,
+    },
 }
 
 struct FakeState {
@@ -336,6 +340,7 @@ struct FakeState {
     join_channel_results: VecDeque<Result<(), ApiError>>,
     chat_admin_results: VecDeque<Result<ChatFullInfo, ApiError>>,
     chat_stats_results: VecDeque<Result<ChatStatistics, ApiError>>,
+    shared_media_counts_results: VecDeque<Result<SharedMediaCounts, ApiError>>,
     leave_chat_results: VecDeque<Result<(), ApiError>>,
     calls: Vec<FakeCall>,
     session_lock: Option<SessionLock>,
@@ -418,6 +423,7 @@ impl FakeBackend {
             join_channel_results: VecDeque::new(),
             chat_admin_results: VecDeque::new(),
             chat_stats_results: VecDeque::new(),
+            shared_media_counts_results: VecDeque::new(),
             leave_chat_results: VecDeque::new(),
             calls: Vec::new(),
             session_lock: None,
@@ -820,6 +826,12 @@ impl FakeBackend {
     pub fn push_chat_stats(&self, result: Result<ChatStatistics, ApiError>) {
         lock_push(&self.state, |state| {
             state.chat_stats_results.push_back(result)
+        });
+    }
+
+    pub fn push_shared_media_counts(&self, result: Result<SharedMediaCounts, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.shared_media_counts_results.push_back(result)
         });
     }
 

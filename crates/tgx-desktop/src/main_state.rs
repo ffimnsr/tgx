@@ -26,6 +26,7 @@ use crate::message_list::{
 use crate::news::NewsState;
 use crate::overlay::{OverlayFocus, OverlayKind, OverlayStack};
 use crate::search::MessageSearchState;
+use crate::shared_media::SharedMediaCountsState;
 use crate::shortcuts::{Shortcut, ShortcutMap};
 use crate::tools::ToolsState;
 use crate::view_state::{MainPane, MainScreenStates, PaneStatus};
@@ -108,6 +109,7 @@ pub struct MainState {
     pub chat_pane: ChatPaneState,
     pub comments: Option<CommentsThreadState>,
     pub community: CommunityState,
+    pub shared_media: SharedMediaCountsState,
     pub history_cache: Vec<(PeerId, Vec<Message>)>,
     pub news: NewsState,
     pub tools: ToolsState,
@@ -146,6 +148,7 @@ impl MainState {
             chat_pane: ChatPaneState::default(),
             comments: None,
             community: CommunityState::default(),
+            shared_media: SharedMediaCountsState::default(),
             history_cache: Vec::new(),
             news: NewsState::default(),
             tools: ToolsState::default(),
@@ -504,6 +507,7 @@ impl MainState {
         self.bots.apply_event(event);
         self.tools.apply_event(event);
         self.community.apply_event(event);
+        self.shared_media.apply_event(event);
         if matches!(
             event,
             Event::BotCommandsLoaded { .. } | Event::DialogsLoaded { .. }

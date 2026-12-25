@@ -297,6 +297,9 @@ pub enum Command {
     LoadChatStatistics {
         peer_id: PeerId,
     },
+    LoadSharedMediaCounts {
+        peer_id: PeerId,
+    },
 
     // News
     LoadNewsFeed {
@@ -416,6 +419,7 @@ impl Command {
             Self::LeaveChat { .. } => "LeaveChat",
             Self::EditChatTitle { .. } => "EditChatTitle",
             Self::LoadChatStatistics { .. } => "LoadChatStatistics",
+            Self::LoadSharedMediaCounts { .. } => "LoadSharedMediaCounts",
             Self::LoadNewsFeed { .. } => "LoadNewsFeed",
             Self::ReadNewsFeed { .. } => "ReadNewsFeed",
             Self::SearchLocal { .. } => "SearchLocal",

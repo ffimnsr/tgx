@@ -220,7 +220,8 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             | Command::InviteMembers { .. }
             | Command::LeaveChat { .. }
             | Command::EditChatTitle { .. }
-            | Command::LoadChatStatistics { .. } => {
+            | Command::LoadChatStatistics { .. }
+            | Command::LoadSharedMediaCounts { .. } => {
                 self.handle_community_command(request_id, command);
             }
             Command::RefreshDialogs => {

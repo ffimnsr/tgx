@@ -129,6 +129,9 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         kind: RequestKind,
         reply: ActorReply,
     ) {
+        let Some((kind, reply)) = self.handle_community_reply(request_id, kind, reply).await else {
+            return;
+        };
         match (kind, reply) {
             (RequestKind::RequestLoginCode, ActorReply::LoginCodeSent { phone }) => {
                 self.state.auth_state = AuthState::WaitingForCode;
@@ -716,63 +719,6 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 self.state.peers.insert(peer.id, peer.clone());
                 self.emit(Event::ChatCreated { request_id, peer }).await;
             }
-            (RequestKind::ExportInviteLink, ActorReply::InviteLinkExported { peer_id, link }) => {
-                self.emit(Event::InviteLinkExported {
-                    request_id,
-                    peer_id,
-                    link,
-                })
-                .await;
-            }
-            (RequestKind::CheckInviteLink, ActorReply::InviteChecked(info)) => {
-                self.emit(Event::InviteLinkChecked { request_id, info })
-                    .await;
-            }
-            (RequestKind::ImportInviteLink, ActorReply::InviteJoined(info)) => {
-                self.emit(Event::InviteLinkJoined { request_id, info })
-                    .await;
-            }
-            (RequestKind::JoinChannel, ActorReply::ChatJoined { peer_id, as_news }) => {
-                if let Some(peer) = self.state.peers.get_mut(&peer_id) {
-                    peer.apply_channel_join(as_news);
-                    let updated = peer.clone();
-                    self.persist.enqueue_peer(&updated);
-                }
-                self.emit(Event::ChatJoined {
-                    request_id,
-                    peer_id,
-                    as_news,
-                })
-                .await;
-            }
-            (RequestKind::LoadChatAdmin, ActorReply::ChatAdmin(info)) => {
-                self.emit(Event::ChatAdminLoaded { request_id, info }).await;
-            }
-            (
-                RequestKind::EditAdmin
-                | RequestKind::BanMember
-                | RequestKind::UnbanMember
-                | RequestKind::InviteMembers
-                | RequestKind::EditChatTitle,
-                ActorReply::ChatAdminUpdated(info),
-            ) => {
-                self.emit(Event::ChatAdminUpdated { request_id, info })
-                    .await;
-            }
-            (RequestKind::LoadChatStatistics, ActorReply::ChatStatistics(statistics)) => {
-                self.emit(Event::ChatStatisticsLoaded {
-                    request_id,
-                    statistics,
-                })
-                .await;
-            }
-            (RequestKind::LeaveChat, ActorReply::ChatLeft { peer_id }) => {
-                self.emit(Event::ChatLeft {
-                    request_id,
-                    peer_id,
-                })
-                .await;
-            }
             _ => {
                 self.emit_error(
                     Some(request_id),
@@ -1006,6 +952,10 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             }
             RequestKind::LoadChatStatistics => {
                 self.emit(Event::ChatStatisticsFailed { request_id, error })
+                    .await;
+            }
+            RequestKind::LoadSharedMediaCounts => {
+                self.emit(Event::SharedMediaCountsFailed { request_id, error })
                     .await;
             }
             RequestKind::LoadComments => {

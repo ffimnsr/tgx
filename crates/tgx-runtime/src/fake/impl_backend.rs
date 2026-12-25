@@ -982,4 +982,11 @@ impl RuntimeBackend for FakeBackend {
     fn load_chat_statistics(&self, peer_id: PeerId) -> BoxFuture<Result<ChatStatistics, ApiError>> {
         self.load_chat_statistics_impl(peer_id)
     }
+
+    fn load_shared_media_counts(
+        &self,
+        peer_id: PeerId,
+    ) -> BoxFuture<Result<SharedMediaCounts, ApiError>> {
+        self.load_shared_media_counts_impl(peer_id)
+    }
 }

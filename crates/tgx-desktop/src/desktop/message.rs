@@ -136,6 +136,7 @@ pub enum Message {
     ToggleTranslation(MessageId),
     OpenInstantView(MessageId),
     CopyMessageLink(MessageId),
+    CopyText(String),
     CloseInstantView,
     RetryInstantView,
     ToggleEmojiPicker,

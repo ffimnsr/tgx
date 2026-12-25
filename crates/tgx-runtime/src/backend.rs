@@ -7,7 +7,8 @@ use tgx_core::model::{
     AccountId, AvailableReaction, BotCallbackAnswer, BotCommand, ChatAdminRights, ChatFullInfo,
     ChatStatistics, Dialog, Folder, FolderId, InlineBotResults, InstantViewPage, InviteInfo,
     InviteLink, Message, MessageEntity, MessageId, MessageReaction, NewsFeedPage, NewsFeedType,
-    NewsPosition, Peer, PeerId, ReactionKind, ReplyMarkup, StickerCatalog, TranslatedMessage,
+    NewsPosition, Peer, PeerId, ReactionKind, ReplyMarkup, SharedMediaCounts, StickerCatalog,
+    TranslatedMessage,
 };
 use tokio::sync::mpsc;
 
@@ -416,4 +417,8 @@ pub trait RuntimeBackend: Clone + Send + Sync + 'static {
         title: String,
     ) -> BoxFuture<Result<ChatFullInfo, ApiError>>;
     fn load_chat_statistics(&self, peer_id: PeerId) -> BoxFuture<Result<ChatStatistics, ApiError>>;
+    fn load_shared_media_counts(
+        &self,
+        peer_id: PeerId,
+    ) -> BoxFuture<Result<SharedMediaCounts, ApiError>>;
 }

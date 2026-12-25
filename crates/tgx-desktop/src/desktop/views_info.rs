@@ -108,12 +108,7 @@ pub fn info_panel<'a>(
             .width(Fill);
 
         if let Some(username) = peer.and_then(|p| p.username.as_deref()) {
-            details = details.push(meta_row(
-                Icon::Info,
-                format!("@{username}"),
-                "Username",
-                palette,
-            ));
+            details = details.push(username_row(username, palette));
         }
         if let Some(phone) = peer.and_then(|p| p.phone.as_deref()) {
             details = details.push(meta_row(Icon::User, phone.to_string(), "Phone", palette));
@@ -161,22 +156,25 @@ pub fn info_panel<'a>(
 
         let tab_content = shared_tab_content(state, app, peer_id, active_tab, palette);
 
-        scrollable(
-            column![
-                profile_card,
-                style::divider_h(palette),
-                details,
-                style::divider_h(palette),
-                tab_bar,
-                style::divider_h(palette),
-                tab_content,
-            ]
-            .width(Fill),
-        )
-        .height(Fill)
-        .width(Fill)
-        .style(move |_, status| style::thin_scrollable(&palette, status))
-        .into()
+        let mut sections = Column::new().width(Fill);
+        sections = sections
+            .push(profile_card)
+            .push(style::divider_h(palette))
+            .push(details);
+        if let Some(summary) = shared_media_summary(app, peer_id, palette) {
+            sections = sections.push(style::divider_h(palette)).push(summary);
+        }
+        sections = sections
+            .push(style::divider_h(palette))
+            .push(tab_bar)
+            .push(style::divider_h(palette))
+            .push(tab_content);
+
+        scrollable(sections)
+            .height(Fill)
+            .width(Fill)
+            .style(move |_, status| style::thin_scrollable(&palette, status))
+            .into()
     } else {
         container(
             text(app.label(MessageKey::MainInfoEmpty))
@@ -207,6 +205,103 @@ pub fn info_panel<'a>(
     .height(Fill)
     .style(move |_| style::surface(&palette))
     .into()
+}
+
+fn username_row<'a>(username: &'a str, palette: ThemePalette) -> Element<'a, Message> {
+    let accent = style::color(palette.colors.accent);
+    let secondary = style::color(palette.colors.text_secondary);
+    button(
+        row![
+            icon(Icon::Info, 18.0, secondary),
+            column![
+                text(format!("@{username}")).size(14).color(accent),
+                text("Username").size(11).color(secondary),
+            ]
+            .spacing(1.0),
+        ]
+        .spacing(14.0)
+        .align_y(Alignment::Center)
+        .width(Fill),
+    )
+    .on_press(Message::CopyText(format!("@{username}")))
+    .padding(0)
+    .width(Fill)
+    .style(move |_, status| style::list_item_button(&palette, false, status))
+    .into()
+}
+
+fn shared_media_summary<'a>(
+    app: &'a App,
+    peer_id: tgx_core::model::PeerId,
+    palette: ThemePalette,
+) -> Option<Element<'a, Message>> {
+    let counts = app.main.shared_media.counts_for(peer_id)?;
+    let primary = style::color(palette.colors.text_primary);
+    let secondary = style::color(palette.colors.text_secondary);
+    let entries = [
+        (
+            Icon::Photo,
+            count_label(counts.photos, "photo", "photos"),
+            InfoTab::Media,
+        ),
+        (
+            Icon::Video,
+            count_label(counts.videos, "video", "videos"),
+            InfoTab::Media,
+        ),
+        (
+            Icon::Document,
+            count_label(counts.files, "file", "files"),
+            InfoTab::Files,
+        ),
+        (
+            Icon::Globe,
+            count_label(counts.links, "shared link", "shared links"),
+            InfoTab::Links,
+        ),
+    ];
+    let mut rows = Column::new().spacing(2.0).width(Fill);
+    for (glyph, label, tab) in entries {
+        rows = rows.push(
+            button(
+                row![
+                    icon(glyph, 18.0, secondary),
+                    text(label).size(14).color(primary)
+                ]
+                .spacing(14.0)
+                .align_y(Alignment::Center)
+                .width(Fill),
+            )
+            .on_press(Message::SelectInfoTab(tab))
+            .padding(Padding::from([7.0, 14.0]))
+            .width(Fill)
+            .style(move |_, status| style::list_item_button(&palette, false, status)),
+        );
+    }
+    Some(
+        container(
+            column![
+                text("Shared media")
+                    .size(11)
+                    .font(style::font_semibold())
+                    .color(secondary),
+                rows,
+            ]
+            .spacing(4.0)
+            .width(Fill),
+        )
+        .padding(Padding::from([8.0, 8.0]))
+        .width(Fill)
+        .into(),
+    )
+}
+
+fn count_label(count: u32, singular: &str, plural: &str) -> String {
+    if count == 1 {
+        format!("1 {singular}")
+    } else {
+        format!("{count} {plural}")
+    }
 }
 
 fn meta_row<'a>(
@@ -435,4 +530,24 @@ fn shared_tab_content<'a>(
     }
 
     rows.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count_label;
+
+    #[test]
+    fn shared_media_count_labels_pluralize() {
+        assert_eq!(count_label(1, "photo", "photos"), "1 photo");
+        assert_eq!(count_label(2, "photo", "photos"), "2 photos");
+        assert_eq!(count_label(0, "video", "videos"), "0 videos");
+        assert_eq!(
+            count_label(1, "shared link", "shared links"),
+            "1 shared link"
+        );
+        assert_eq!(
+            count_label(5, "shared link", "shared links"),
+            "5 shared links"
+        );
+    }
 }

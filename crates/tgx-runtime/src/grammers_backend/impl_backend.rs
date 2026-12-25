@@ -926,4 +926,11 @@ impl RuntimeBackend for GrammersBackend {
     ) -> BoxFuture<Result<tgx_core::model::ChatStatistics, ApiError>> {
         self.load_chat_statistics_impl(peer_id)
     }
+
+    fn load_shared_media_counts(
+        &self,
+        peer_id: PeerId,
+    ) -> BoxFuture<Result<tgx_core::model::SharedMediaCounts, ApiError>> {
+        self.load_shared_media_counts_impl(peer_id)
+    }
 }

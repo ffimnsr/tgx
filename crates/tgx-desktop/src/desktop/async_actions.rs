@@ -227,6 +227,11 @@ impl Desktop {
                     commands.push(command);
                 }
             }
+            if app.main.info_panel == Some(tgx_desktop::main_state::InfoPanel::ChatInfo) {
+                if let Some(command) = app.main.shared_media.load_command(peer_id) {
+                    commands.push(command);
+                }
+            }
             (
                 app.store.clone(),
                 self_peer_id,

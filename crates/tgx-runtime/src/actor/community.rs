@@ -199,6 +199,13 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     Ok(ActorReply::ChatStatistics(statistics))
                 });
             }
+            Command::LoadSharedMediaCounts { peer_id } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LoadSharedMediaCounts, async move {
+                    let counts = backend.load_shared_media_counts(peer_id).await?;
+                    Ok(ActorReply::SharedMediaCounts(counts))
+                });
+            }
             _ => {}
         }
     }

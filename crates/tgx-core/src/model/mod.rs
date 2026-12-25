@@ -8,6 +8,7 @@ pub mod media;
 pub mod message;
 pub mod news;
 pub mod peer;
+pub mod shared_media;
 pub mod tools;
 
 pub use account::AccountInfo;
@@ -26,6 +27,7 @@ pub use media::{Media, MediaKind};
 pub use message::{Message, MessageComments, MessageEntity, SendState};
 pub use news::{NewsFeedPage, NewsFeedType, NewsPosition, NewsPost};
 pub use peer::{ChatSendPermissions, Peer, PeerKind, PeerMembership};
+pub use shared_media::SharedMediaCounts;
 pub use tools::{
     InstantViewArticle, InstantViewBlock, InstantViewPage, Sticker, StickerCatalog, StickerSet,
     StickerSetKind, TranslatedMessage,

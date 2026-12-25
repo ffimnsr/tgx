@@ -3,7 +3,7 @@ use crate::model::{
     AccountId, AccountInfo, AvailableReaction, BotCallbackAnswer, BotCommand, ChatFullInfo,
     ChatStatistics, Dialog, Folder, InlineBotResults, InstantViewPage, InviteInfo, InviteLink,
     LocalMessageId, Message, MessageId, MessageReaction, NewsFeedPage, NewsPosition, Peer, PeerId,
-    ReplyMarkup, RequestId, StickerCatalog, TranslatedMessage,
+    ReplyMarkup, RequestId, SharedMediaCounts, StickerCatalog, TranslatedMessage,
 };
 use serde::{Deserialize, Serialize};
 
@@ -356,6 +356,14 @@ pub enum Event {
         statistics: ChatStatistics,
     },
     ChatStatisticsFailed {
+        request_id: RequestId,
+        error: ApiError,
+    },
+    SharedMediaCountsLoaded {
+        request_id: RequestId,
+        counts: SharedMediaCounts,
+    },
+    SharedMediaCountsFailed {
         request_id: RequestId,
         error: ApiError,
     },

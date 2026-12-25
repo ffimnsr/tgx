@@ -263,6 +263,7 @@ mod history;
 mod impl_backend;
 mod media;
 mod news;
+mod shared_media;
 mod thumbnails;
 mod tools;
 

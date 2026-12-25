@@ -17,7 +17,7 @@ use tgx_core::model::{
     AccountId, AccountInfo, AvailableReaction, BotCallbackAnswer, BotCommand, ChatFullInfo,
     ChatStatistics, Dialog, Folder, InlineBotResults, InstantViewPage, InviteInfo, InviteLink,
     LocalMessageId, Message, MessageId, NewsFeedPage, NewsPosition, Peer, PeerId, ReactionKind,
-    SendState, StickerCatalog, TranslatedMessage,
+    SendState, SharedMediaCounts, StickerCatalog, TranslatedMessage,
 };
 use tgx_core::retry::{flood_wait_seconds, is_invalid_session_error};
 use tgx_store::accounts::AccountRecord;
@@ -131,6 +131,7 @@ enum RequestKind {
     LeaveChat,
     EditChatTitle,
     LoadChatStatistics,
+    LoadSharedMediaCounts,
     SendText,
     SendFormattedText,
     LoadScheduledMessages,
@@ -217,6 +218,7 @@ enum ActorReply {
     ChatAdmin(ChatFullInfo),
     ChatAdminUpdated(ChatFullInfo),
     ChatStatistics(ChatStatistics),
+    SharedMediaCounts(SharedMediaCounts),
     ChatLeft {
         peer_id: PeerId,
     },
@@ -496,6 +498,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
 
 mod commands;
 mod community;
+mod community_events;
 mod events;
 mod persistence;
 mod support;
