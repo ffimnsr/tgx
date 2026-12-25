@@ -2,7 +2,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use tgx_core::api::{ApiError, HistoryDirection};
+use tgx_core::api::{
+    ApiError, GlobalPeerKind, GlobalSearchFilter, HistoryDirection, PostsSearchFlood, SearchPage,
+};
 use tgx_core::model::{
     AccountId, AvailableReaction, BotCallbackAnswer, BotCommand, ChatAdminRights, ChatFullInfo,
     ChatStatistics, Dialog, Folder, FolderId, InlineBotResults, InstantViewPage, InviteInfo,
@@ -145,7 +147,25 @@ pub struct UpdateEnvelope {
 }
 
 /// Transport boundary implemented by the live grammers backend and fakes.
-pub trait RuntimeBackend: Clone + Send + Sync + 'static {
+/// Global search capabilities used by Telegram Desktop-style search tabs.
+pub trait GlobalSearchBackend: Send + Sync + 'static {
+    fn search_global_media(
+        &self,
+        query: String,
+        filter: GlobalSearchFilter,
+    ) -> BoxFuture<Result<SearchPage, ApiError>>;
+    fn search_global_peers(
+        &self,
+        query: String,
+        kind: GlobalPeerKind,
+    ) -> BoxFuture<Result<Vec<Peer>, ApiError>>;
+    fn check_global_posts_search(
+        &self,
+        query: String,
+    ) -> BoxFuture<Result<PostsSearchFlood, ApiError>>;
+}
+
+pub trait RuntimeBackend: GlobalSearchBackend + Clone + Send + Sync + 'static {
     fn subscribe_updates(&self) -> BoxFuture<Result<mpsc::Receiver<UpdateEnvelope>, ApiError>>;
     fn start(&self) -> BoxFuture<Result<(), ApiError>>;
     fn stop(&self) -> BoxFuture<Result<(), ApiError>>;

@@ -136,7 +136,7 @@ impl App {
         }
     }
 
-    pub(crate) fn ensure_chat_peer(&mut self, peer: Peer) {
+    pub fn ensure_chat_peer(&mut self, peer: Peer) {
         let dialog = self
             .main
             .chat_list

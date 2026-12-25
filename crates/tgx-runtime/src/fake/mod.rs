@@ -182,6 +182,9 @@ pub enum FakeCall {
     SearchGlobal {
         query: String,
     },
+    CheckGlobalPostsSearch {
+        query: String,
+    },
     SearchInChat {
         peer_id: PeerId,
         query: String,

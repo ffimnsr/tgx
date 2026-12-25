@@ -9,8 +9,8 @@ use tokio::time::Instant;
 use tracing::Instrument;
 
 use tgx_core::api::{
-    ApiError, AuthState, Command, CommandEnvelope, ConnectionState, Event, HistoryDirection,
-    RequestId,
+    ApiError, AuthState, Command, CommandEnvelope, ConnectionState, Event, GlobalPeerKind,
+    GlobalSearchFilter, HistoryDirection, PostsSearchFlood, RequestId, SearchPage,
 };
 use tgx_core::client::CancellationToken;
 use tgx_core::model::{
@@ -156,6 +156,9 @@ enum RequestKind {
     SearchLocal,
     SearchGlobal,
     SearchInChat,
+    SearchGlobalMedia,
+    SearchGlobalPeers,
+    CheckGlobalPostsSearch,
     LoadSelf,
     UpdateProfile,
     LoadSessions,
@@ -284,6 +287,20 @@ enum ActorReply {
     SearchResults {
         query: String,
         messages: Vec<Message>,
+    },
+    GlobalSearchPage {
+        query: String,
+        filter: GlobalSearchFilter,
+        page: SearchPage,
+    },
+    GlobalPeers {
+        query: String,
+        kind: GlobalPeerKind,
+        peers: Vec<Peer>,
+    },
+    GlobalPostsState {
+        query: String,
+        state: Option<PostsSearchFlood>,
     },
     Peer(Peer),
     Sessions(Vec<SessionInfo>),
@@ -502,5 +519,6 @@ mod community;
 mod community_events;
 mod events;
 mod persistence;
+mod search;
 mod support;
 use support::{recv_update, wait_deadline};

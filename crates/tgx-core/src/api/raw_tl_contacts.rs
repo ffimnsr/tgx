@@ -300,6 +300,76 @@ pub async fn search_contacts(
     Ok(contacts)
 }
 
+/// Search global peers with Telegram's broadcasts/bots flags, preserving
+/// server relevance order (`my_results` then `results`).
+pub async fn search_peers_by_kind(
+    client: &Client,
+    query: String,
+    kind: crate::api::search::GlobalPeerKind,
+    timeout: Option<Duration>,
+) -> Result<Vec<PeerContact>> {
+    use crate::api::search::GlobalPeerKind;
+
+    let (broadcasts, bots) = match kind {
+        GlobalPeerKind::All => (false, false),
+        GlobalPeerKind::Channels => (true, false),
+        GlobalPeerKind::Bots => (false, true),
+    };
+    let response = run_request(
+        timeout,
+        "Peer search timed out",
+        client.invoke(&tl::functions::contacts::Search {
+            broadcasts,
+            bots,
+            q: query,
+            limit: 30,
+        }),
+    )
+    .await
+    .context("Failed to search peers")??;
+    let tl::enums::contacts::Found::Found(found) = response;
+    let mut contacts = contacts_from_users(&found.users);
+    for contact in contacts_from_chats(&found.chats) {
+        if !contacts
+            .iter()
+            .any(|existing| existing.peer.id == contact.peer.id)
+        {
+            contacts.push(contact);
+        }
+    }
+    let mut ordered = Vec::new();
+    for raw in found.my_results.iter().chain(found.results.iter()) {
+        let Some(id) = tl_peer_id(raw) else {
+            continue;
+        };
+        if let Some(contact) = contacts.iter().find(|contact| contact.peer.id.0 == id) {
+            if !ordered
+                .iter()
+                .any(|existing: &PeerContact| existing.peer.id == contact.peer.id)
+            {
+                ordered.push(contact.clone());
+            }
+        }
+    }
+    for contact in contacts {
+        if !ordered
+            .iter()
+            .any(|existing| existing.peer.id == contact.peer.id)
+        {
+            ordered.push(contact);
+        }
+    }
+    Ok(ordered)
+}
+
+fn tl_peer_id(peer: &tl::enums::Peer) -> Option<i64> {
+    match peer {
+        tl::enums::Peer::User(user) => Some(user.user_id),
+        tl::enums::Peer::Chat(chat) => Some(chat.chat_id),
+        tl::enums::Peer::Channel(channel) => Some(channel.channel_id),
+    }
+}
+
 /// Resolve a username to a peer contact.
 pub async fn resolve_username_contact(
     client: &Client,

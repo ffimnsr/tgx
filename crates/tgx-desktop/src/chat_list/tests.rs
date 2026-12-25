@@ -1,4 +1,5 @@
 use super::*;
+use tgx_core::api::{GlobalPeerKind, GlobalSearchFilter, PostsSearchFlood, RequestId};
 use tgx_core::model::{
     ChatSendPermissions, FolderRule, Media, MediaId, MediaKind, PeerKind, PeerMembership,
 };
@@ -608,4 +609,183 @@ fn search_tabs_filter_dialogs_and_message_results() {
     assert!(list.set_query("", now));
     assert_eq!(list.search_tab(), ChatSearchTab::Chats);
     assert_eq!(list.row_count(), 4);
+}
+
+#[test]
+fn global_search_commands_and_results_populate_tabs() {
+    let mut list = ChatListState::new();
+    list.apply_dialogs(vec![dialog(10, 0, 100)], vec![peer(10, "Asd Local")]);
+    let now = Instant::now();
+    assert!(list.set_query("asd", now));
+    assert!(list.global_search_commands().is_empty());
+    assert!(list.tick_search(now + SEARCH_DEBOUNCE).is_some());
+    let commands = list.global_search_commands();
+    assert!(commands.contains(&Command::SearchGlobalMedia {
+        query: "asd".to_string(),
+        filter: GlobalSearchFilter::All,
+    }));
+    assert!(commands.contains(&Command::SearchGlobalPeers {
+        query: "asd".to_string(),
+        kind: GlobalPeerKind::All,
+    }));
+    assert!(list.global_search_commands().is_empty());
+
+    let mut global_user = peer(30, "Asd Global");
+    global_user.username = Some("asdglobal".to_string());
+    assert!(list.apply_event(&Event::GlobalPeersLoaded {
+        request_id: RequestId(1),
+        query: "asd".to_string(),
+        kind: GlobalPeerKind::All,
+        peers: vec![global_user.clone()],
+    }));
+    assert_eq!(list.global_peer_result_count(), 1);
+    assert_eq!(list.row_count(), 2);
+    assert_eq!(list.rows()[1].title, "Asd Global");
+
+    let mut hit = message(70, 30, "asd global message");
+    hit.date = 70;
+    assert!(list.apply_event(&Event::GlobalSearchResults {
+        request_id: RequestId(2),
+        query: "asd".to_string(),
+        filter: GlobalSearchFilter::All,
+        messages: vec![hit.clone()],
+        peers: vec![global_user.clone()],
+    }));
+    assert_eq!(list.search_message_hit_count(), 1);
+    assert_eq!(list.row_count(), 3);
+    let rows = list.rows();
+    assert_eq!(rows[2].message_id, Some(MessageId(70)));
+    assert_eq!(rows[2].title, "Asd Global");
+
+    // Channels tab requests broadcast peers and broadcasts-only posts.
+    assert!(list.set_search_tab(ChatSearchTab::Channels));
+    let commands = list.global_search_commands();
+    assert!(commands.contains(&Command::SearchGlobalMedia {
+        query: "asd".to_string(),
+        filter: GlobalSearchFilter::BroadcastsOnly,
+    }));
+    assert!(commands.contains(&Command::SearchGlobalPeers {
+        query: "asd".to_string(),
+        kind: GlobalPeerKind::Channels,
+    }));
+    let mut channel = peer(31, "Asd Channel");
+    channel.kind = PeerKind::Channel;
+    assert!(list.apply_event(&Event::GlobalPeersLoaded {
+        request_id: RequestId(3),
+        query: "asd".to_string(),
+        kind: GlobalPeerKind::Channels,
+        peers: vec![channel.clone()],
+    }));
+    let mut post = message(80, 31, "asd channel post");
+    post.date = 80;
+    assert!(list.apply_event(&Event::GlobalSearchResults {
+        request_id: RequestId(4),
+        query: "asd".to_string(),
+        filter: GlobalSearchFilter::BroadcastsOnly,
+        messages: vec![post],
+        peers: vec![channel.clone()],
+    }));
+    assert_eq!(list.global_peer_result_count(), 1);
+    assert_eq!(list.search_message_hit_count(), 1);
+
+    // Photos tab requests the photos filter and renders filtered hits.
+    assert!(list.set_search_tab(ChatSearchTab::Photos));
+    assert_eq!(
+        list.global_search_commands(),
+        vec![Command::SearchGlobalMedia {
+            query: "asd".to_string(),
+            filter: GlobalSearchFilter::Photos,
+        }]
+    );
+    let mut photo = message(90, 31, "asd photo");
+    photo.media = Some(media(MediaKind::Photo, true));
+    assert!(!list.apply_event(&Event::GlobalSearchResults {
+        request_id: RequestId(7),
+        query: "asd".to_string(),
+        filter: GlobalSearchFilter::All,
+        messages: vec![photo.clone()],
+        peers: vec![channel.clone()],
+    }));
+    assert!(list.apply_event(&Event::GlobalSearchResults {
+        request_id: RequestId(8),
+        query: "asd".to_string(),
+        filter: GlobalSearchFilter::Photos,
+        messages: vec![photo],
+        peers: vec![channel.clone()],
+    }));
+    assert_eq!(list.row_count(), 1);
+    assert_eq!(list.rows()[0].message_id, Some(MessageId(90)));
+
+    // Posts tab checks flood state first and requires explicit Global Search.
+    assert!(list.set_search_tab(ChatSearchTab::Posts));
+    assert_eq!(
+        list.global_search_commands(),
+        vec![Command::CheckGlobalPostsSearch {
+            query: "asd".to_string(),
+        }]
+    );
+    assert!(list.global_search_commands().is_empty());
+    let flood = PostsSearchFlood {
+        query_is_free: false,
+        total_daily: 10,
+        remains: 10,
+        wait_till: None,
+        stars_amount: 0,
+    };
+    assert!(list.apply_event(&Event::GlobalPostsSearchState {
+        request_id: RequestId(5),
+        query: "asd".to_string(),
+        state: Some(flood),
+    }));
+    assert_eq!(list.posts_flood(), Some(flood));
+    assert!(!list.posts_search_started());
+    assert_eq!(list.row_count(), 0);
+    assert!(list.global_search_commands().is_empty());
+
+    assert!(list.start_posts_search());
+    assert!(list.posts_search_started());
+    assert_eq!(
+        list.global_search_commands(),
+        vec![Command::SearchGlobalMedia {
+            query: "asd".to_string(),
+            filter: GlobalSearchFilter::Posts,
+        }]
+    );
+    let mut public_post = message(85, 31, "asd public post");
+    public_post.date = 85;
+    assert!(list.apply_event(&Event::GlobalSearchResults {
+        request_id: RequestId(6),
+        query: "asd".to_string(),
+        filter: GlobalSearchFilter::Posts,
+        messages: vec![public_post],
+        peers: vec![channel.clone()],
+    }));
+    assert_eq!(list.row_count(), 1);
+    assert_eq!(list.rows()[0].message_id, Some(MessageId(85)));
+
+    // Apps tab requests bots and renders peer rows without message hits.
+    assert!(list.set_search_tab(ChatSearchTab::Apps));
+    assert_eq!(
+        list.global_search_commands(),
+        vec![Command::SearchGlobalPeers {
+            query: "asd".to_string(),
+            kind: GlobalPeerKind::Bots,
+        }]
+    );
+    let mut bot = peer(32, "Asd Bot");
+    bot.kind = PeerKind::Bot;
+    assert!(list.apply_event(&Event::GlobalPeersLoaded {
+        request_id: RequestId(9),
+        query: "asd".to_string(),
+        kind: GlobalPeerKind::Bots,
+        peers: vec![bot],
+    }));
+    assert_eq!(list.row_count(), 1);
+    assert_eq!(list.rows()[0].title, "Asd Bot");
+
+    // Deep-link queries never issue global server commands.
+    assert!(list.set_query("https://t.me/LocalAlice/42", now));
+    assert!(list.tick_search(now + SEARCH_DEBOUNCE).is_none());
+    assert!(list.global_search_commands().is_empty());
+    assert!(!list.needs_global_search_tick());
 }

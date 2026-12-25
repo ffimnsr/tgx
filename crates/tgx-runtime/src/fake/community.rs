@@ -1,7 +1,84 @@
 //! Fake backend implementations for reactions, contacts, invite links, group
 //! creation, chat administration, and statistics (TD-404, TD-416, TD-417).
 
+use crate::backend::GlobalSearchBackend;
+use tgx_core::api::{GlobalPeerKind, GlobalSearchFilter, PostsSearchFlood, SearchPage};
+
 use super::*;
+
+impl GlobalSearchBackend for FakeBackend {
+    fn search_global_media(
+        &self,
+        query: String,
+        _filter: GlobalSearchFilter,
+    ) -> BoxFuture<Result<SearchPage, ApiError>> {
+        let state = Arc::clone(&self.state);
+        Box::pin(async move {
+            let mut guard = state
+                .lock()
+                .map_err(|_| ApiError::Internal("fake lock".into()))?;
+            guard.calls.push(FakeCall::SearchGlobal {
+                query: query.clone(),
+            });
+            let messages = if guard.global_search_results.is_empty() {
+                Vec::new()
+            } else {
+                pop(&mut guard.global_search_results, "SearchGlobal")?
+            };
+            let total = messages.len() as u32;
+            Ok(SearchPage {
+                messages,
+                peers: Vec::new(),
+                total,
+            })
+        })
+    }
+
+    fn search_global_peers(
+        &self,
+        query: String,
+        kind: GlobalPeerKind,
+    ) -> BoxFuture<Result<Vec<Peer>, ApiError>> {
+        let state = Arc::clone(&self.state);
+        Box::pin(async move {
+            let mut guard = state
+                .lock()
+                .map_err(|_| ApiError::Internal("fake lock".into()))?;
+            guard.calls.push(FakeCall::SearchContacts {
+                query: query.clone(),
+            });
+            let peers = if guard.contacts_results.is_empty() {
+                Vec::new()
+            } else {
+                pop(&mut guard.contacts_results, "SearchContacts")?
+            };
+            Ok(peers
+                .into_iter()
+                .filter(|peer| kind.matches(peer))
+                .collect())
+        })
+    }
+
+    fn check_global_posts_search(
+        &self,
+        query: String,
+    ) -> BoxFuture<Result<PostsSearchFlood, ApiError>> {
+        let state = Arc::clone(&self.state);
+        Box::pin(async move {
+            let mut guard = state
+                .lock()
+                .map_err(|_| ApiError::Internal("fake lock".into()))?;
+            guard.calls.push(FakeCall::CheckGlobalPostsSearch { query });
+            Ok(PostsSearchFlood {
+                query_is_free: false,
+                total_daily: 10,
+                remains: 10,
+                wait_till: None,
+                stars_amount: 0,
+            })
+        })
+    }
+}
 
 fn empty_chat_info(peer_id: PeerId) -> ChatFullInfo {
     ChatFullInfo {

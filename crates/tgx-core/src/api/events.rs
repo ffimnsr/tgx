@@ -1,3 +1,4 @@
+use crate::api::search::{GlobalPeerKind, GlobalSearchFilter, PostsSearchFlood};
 use crate::api::ApiError;
 use crate::model::{
     AccountId, AccountInfo, AvailableReaction, BotCallbackAnswer, BotCommand, ChatFullInfo,
@@ -391,6 +392,24 @@ pub enum Event {
         request_id: RequestId,
         query: String,
         messages: Vec<Message>,
+    },
+    GlobalSearchResults {
+        request_id: RequestId,
+        query: String,
+        filter: GlobalSearchFilter,
+        messages: Vec<Message>,
+        peers: Vec<Peer>,
+    },
+    GlobalPeersLoaded {
+        request_id: RequestId,
+        query: String,
+        kind: GlobalPeerKind,
+        peers: Vec<Peer>,
+    },
+    GlobalPostsSearchState {
+        request_id: RequestId,
+        query: String,
+        state: Option<PostsSearchFlood>,
     },
     SelfUpdated {
         peer: Peer,

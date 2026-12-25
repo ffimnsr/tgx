@@ -116,6 +116,36 @@ pub fn row_for(
     }
 }
 
+/// Build a chat-row view model for a global peer search hit that has no local
+/// dialog yet (Telegram Desktop's "Global search results" section).
+pub fn peer_search_row_for(peer: &Peer) -> ChatRow {
+    let title = peer.display_name.trim().to_string();
+    let title = if title.is_empty() {
+        format!("Chat {}", peer.id.0)
+    } else {
+        title
+    };
+    ChatRow {
+        peer_id: peer.id,
+        title: title.clone(),
+        avatar_initials: avatar_initials(&title),
+        avatar_color: avatar_color(peer.id),
+        avatar_path: peer.avatar_ref.clone(),
+        last_message: peer
+            .username
+            .as_deref()
+            .filter(|username| !username.is_empty())
+            .map(|username| format!("@{username}"))
+            .unwrap_or_default(),
+        last_message_time: None,
+        unread_count: 0,
+        pinned: false,
+        muted: false,
+        typing: false,
+        message_id: None,
+    }
+}
+
 /// Build a chat-row view model for a message search hit. The row keeps the
 /// peer avatar/title while showing the matched message snippet and time so
 /// clicking it can jump straight to that message.

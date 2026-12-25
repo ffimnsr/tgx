@@ -181,6 +181,11 @@ impl Desktop {
             };
             app.main.news.close();
             if app.main.chat_list.dialog(peer_id).is_none() {
+                if let Some(peer) = app.main.chat_list.peer(peer_id).cloned() {
+                    app.ensure_chat_peer(peer);
+                }
+            }
+            if app.main.chat_list.dialog(peer_id).is_none() {
                 self.status_error = Some(MessageKey::MainChatNotFound);
                 return Task::none();
             }

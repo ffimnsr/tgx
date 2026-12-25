@@ -1,3 +1,4 @@
+use crate::api::search::{GlobalPeerKind, GlobalSearchFilter};
 use crate::model::{
     AccountId, ChatAdminRights, FolderId, MessageEntity, MessageId, NewsFeedType, NewsPosition,
     PeerId, ReactionKind, RequestId,
@@ -328,6 +329,17 @@ pub enum Command {
         peer_id: PeerId,
         query: String,
     },
+    SearchGlobalMedia {
+        query: String,
+        filter: GlobalSearchFilter,
+    },
+    SearchGlobalPeers {
+        query: String,
+        kind: GlobalPeerKind,
+    },
+    CheckGlobalPostsSearch {
+        query: String,
+    },
 
     // Profile / settings
     LoadSelf,
@@ -431,6 +443,9 @@ impl Command {
             Self::SearchLocal { .. } => "SearchLocal",
             Self::SearchGlobal { .. } => "SearchGlobal",
             Self::SearchInChat { .. } => "SearchInChat",
+            Self::SearchGlobalMedia { .. } => "SearchGlobalMedia",
+            Self::SearchGlobalPeers { .. } => "SearchGlobalPeers",
+            Self::CheckGlobalPostsSearch { .. } => "CheckGlobalPostsSearch",
             Self::LoadSelf => "LoadSelf",
             Self::UpdateProfile { .. } => "UpdateProfile",
             Self::LoadSessions => "LoadSessions",

@@ -12,6 +12,46 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         reply: ActorReply,
     ) -> Option<(RequestKind, ActorReply)> {
         match kind {
+            RequestKind::SearchGlobalMedia => match reply {
+                ActorReply::GlobalSearchPage {
+                    query,
+                    filter,
+                    page,
+                } => {
+                    self.emit(Event::GlobalSearchResults {
+                        request_id,
+                        query,
+                        filter,
+                        messages: page.messages,
+                        peers: page.peers,
+                    })
+                    .await;
+                }
+                other => return Some((kind, other)),
+            },
+            RequestKind::SearchGlobalPeers => match reply {
+                ActorReply::GlobalPeers { query, kind, peers } => {
+                    self.emit(Event::GlobalPeersLoaded {
+                        request_id,
+                        query,
+                        kind,
+                        peers,
+                    })
+                    .await;
+                }
+                other => return Some((kind, other)),
+            },
+            RequestKind::CheckGlobalPostsSearch => match reply {
+                ActorReply::GlobalPostsState { query, state } => {
+                    self.emit(Event::GlobalPostsSearchState {
+                        request_id,
+                        query,
+                        state,
+                    })
+                    .await;
+                }
+                other => return Some((kind, other)),
+            },
             RequestKind::LoadChatAdmin => match reply {
                 ActorReply::ChatAdmin(info) => {
                     self.emit(Event::ChatAdminLoaded { request_id, info }).await;

@@ -1,5 +1,6 @@
 //! Search category tabs mirroring Telegram Desktop's dialog search suggestions.
 
+use tgx_core::api::{GlobalPeerKind, GlobalSearchFilter};
 use tgx_core::model::{MediaKind, Message, Peer, PeerKind};
 
 use crate::i18n::MessageKey;
@@ -68,6 +69,32 @@ pub fn dialog_matches_search_tab(tab: ChatSearchTab, peer: Option<&Peer>) -> boo
         ChatSearchTab::Channels => matches!(peer.map(|peer| peer.kind), Some(PeerKind::Channel)),
         ChatSearchTab::Apps => matches!(peer.map(|peer| peer.kind), Some(PeerKind::Bot)),
         _ => false,
+    }
+}
+
+/// Global peer search family used by the selected tab.
+pub fn global_peer_kind_for_tab(tab: ChatSearchTab) -> Option<GlobalPeerKind> {
+    match tab {
+        ChatSearchTab::Chats => Some(GlobalPeerKind::All),
+        ChatSearchTab::Channels => Some(GlobalPeerKind::Channels),
+        ChatSearchTab::Apps => Some(GlobalPeerKind::Bots),
+        _ => None,
+    }
+}
+
+/// Global message filter used by the selected tab.
+pub fn global_message_filter_for_tab(tab: ChatSearchTab) -> Option<GlobalSearchFilter> {
+    match tab {
+        ChatSearchTab::Chats => Some(GlobalSearchFilter::All),
+        ChatSearchTab::Channels => Some(GlobalSearchFilter::BroadcastsOnly),
+        ChatSearchTab::Posts => Some(GlobalSearchFilter::Posts),
+        ChatSearchTab::Photos => Some(GlobalSearchFilter::Photos),
+        ChatSearchTab::Videos => Some(GlobalSearchFilter::Videos),
+        ChatSearchTab::Links => Some(GlobalSearchFilter::Links),
+        ChatSearchTab::Files => Some(GlobalSearchFilter::Files),
+        ChatSearchTab::Music => Some(GlobalSearchFilter::Music),
+        ChatSearchTab::Voice => Some(GlobalSearchFilter::Voice),
+        ChatSearchTab::Apps | ChatSearchTab::Downloads => None,
     }
 }
 

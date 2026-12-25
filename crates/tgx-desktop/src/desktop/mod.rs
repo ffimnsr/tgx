@@ -271,6 +271,7 @@ impl Desktop {
                 app.main.chat_list.search_phase(),
                 tgx_desktop::chat_list::SearchPhase::Debouncing
             )
+            || app.main.chat_list.needs_global_search_tick()
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -367,6 +368,14 @@ impl Desktop {
                 if let Ok(req_id) = result {
                     if let Some(app) = self.app.as_mut() {
                         app.note_search_request(req_id);
+                    }
+                }
+                Task::none()
+            }
+            Message::ChatGlobalSearchStarted(result) => {
+                if result.is_err() {
+                    if let Some(app) = self.app.as_mut() {
+                        app.main.chat_list.stop_global_search();
                     }
                 }
                 Task::none()
@@ -556,6 +565,7 @@ impl Desktop {
         let mut draft_persist = None;
         let mut search_command = None;
         let mut chat_list_search_command = None;
+        let mut global_search_commands = Vec::new();
         let mut tasks = Vec::new();
 
         if let Some(app) = self.app.as_mut() {
@@ -582,6 +592,9 @@ impl Desktop {
             }
             search_command = app.message_search_tick_command(now);
             chat_list_search_command = app.search_tick_command(now);
+            if app.runtime.is_some() {
+                global_search_commands = app.main.chat_list.global_search_commands();
+            }
             screen_changed = self.last_screen != Some(app.screen);
         }
 
@@ -612,6 +625,14 @@ impl Desktop {
                 tasks.push(Task::perform(
                     async move { runtime.send(command).await },
                     Message::ChatListSearchStarted,
+                ));
+            }
+        }
+        for command in global_search_commands {
+            if let Some(runtime) = self.app.as_ref().and_then(|app| app.runtime.clone()) {
+                tasks.push(Task::perform(
+                    async move { runtime.send(command).await },
+                    Message::ChatGlobalSearchStarted,
                 ));
             }
         }

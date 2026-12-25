@@ -13,10 +13,13 @@ pub mod raw_tl_contacts;
 pub mod raw_tl_permissions;
 pub mod raw_tl_reactions;
 pub mod raw_tl_scheduled;
+pub mod raw_tl_search;
 pub mod raw_tl_stream;
+pub mod search;
 
 pub use commands::{Command, CommandEnvelope, HistoryDirection};
 pub use events::{AuthState, ConnectionState, Event};
+pub use search::{GlobalPeerKind, GlobalSearchFilter, PostsSearchFlood, SearchPage};
 
 /// Alias used by runtime consumers; events are the normalized runtime output.
 pub type RuntimeEvent = Event;

@@ -7,7 +7,9 @@ use iced::widget::{
 };
 use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
-use tgx_desktop::chat_list::{format_unread_count, ChatRow, ChatSearchTab, DEFAULT_ROW_HEIGHT};
+use tgx_desktop::chat_list::{
+    format_unread_count, ChatRow, ChatSearchTab, SearchPhase, DEFAULT_OVERSCAN, DEFAULT_ROW_HEIGHT,
+};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::layout::{FolderRailPlacement, LayoutMode};
 use tgx_desktop::theme::ThemePalette;
@@ -21,10 +23,10 @@ use super::views_bubble_ui;
 use super::views_rail;
 use super::Message;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum ChatListKey {
     Top,
-    Row(i64),
+    Row(usize),
     Bottom,
 }
 
@@ -150,82 +152,76 @@ pub fn chat_list_pane<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
         );
     }
 
-    let (range, rows) = app.main.chat_list.visible_rows();
-    if rows.is_empty() {
-        let searching = app.main.chat_list.search().is_active();
-        let key = if searching {
-            MessageKey::MainSearchNoResultsTitle
+    let search_active = app.main.chat_list.search().is_active();
+    let active_tab = app.main.chat_list.search_tab();
+    let posts_intro_active = search_active
+        && active_tab == ChatSearchTab::Posts
+        && !app.main.chat_list.posts_search_started();
+
+    if posts_intro_active {
+        pane = pane.push(posts_search_intro(app, palette));
+    } else if search_active {
+        if app.main.chat_list.row_count() == 0 {
+            pane = pane.push(search_empty_state(app, palette));
         } else {
-            app.main
+            pane = pane.push(search_results_list(app, palette));
+        }
+    } else {
+        let (range, rows) = app.main.chat_list.visible_rows();
+        if rows.is_empty() {
+            let key = app
+                .main
                 .chat_list
                 .status()
                 .message_key()
-                .unwrap_or(MessageKey::MainNoChats)
-        };
-        let icon_kind = if searching {
-            Icon::Search
-        } else {
-            Icon::FolderAll
-        };
-        let mut empty = column![
-            icon(icon_kind, 32.0, secondary),
-            text(app.label(key)).size(14).color(secondary),
-        ]
-        .spacing(10.0)
-        .align_x(Alignment::Center);
-        if searching {
-            empty = empty.push(
-                text(key_text(
-                    app,
-                    MessageKey::MainSearchNoResultsQuery,
-                    &[(
-                        "query".to_string(),
-                        app.main.chat_list.search().query().to_string(),
-                    )],
-                ))
-                .size(12)
-                .color(secondary),
-            );
-        }
-        pane = pane.push(
-            container(empty)
+                .unwrap_or(MessageKey::MainNoChats);
+            pane = pane.push(
+                container(
+                    column![
+                        icon(Icon::FolderAll, 32.0, secondary),
+                        text(app.label(key)).size(14).color(secondary),
+                    ]
+                    .spacing(10.0)
+                    .align_x(Alignment::Center),
+                )
                 .width(Fill)
                 .height(Fill)
                 .center_x(Fill)
                 .center_y(Fill)
                 .padding(20.0),
-        );
-    } else {
-        let total = app.main.chat_list.row_count();
-        let top = range.start as f32 * DEFAULT_ROW_HEIGHT;
-        let bottom = total.saturating_sub(range.end) as f32 * DEFAULT_ROW_HEIGHT;
-        let mut children = Vec::with_capacity(rows.len() + 2);
-        children.push((
-            ChatListKey::Top,
-            Element::from(space().height(Length::Fixed(top))),
-        ));
-        for row_item in rows {
-            let key = ChatListKey::Row(row_item.peer_id.0);
-            children.push((key, chat_row(app, row_item, palette)));
+            );
+        } else {
+            let total = app.main.chat_list.row_count();
+            let top = range.start as f32 * DEFAULT_ROW_HEIGHT;
+            let bottom = total.saturating_sub(range.end) as f32 * DEFAULT_ROW_HEIGHT;
+            let mut children = Vec::with_capacity(rows.len() + 2);
+            children.push((
+                ChatListKey::Top,
+                Element::from(space().height(Length::Fixed(top))),
+            ));
+            for (index, row_item) in rows.into_iter().enumerate() {
+                let key = ChatListKey::Row(index);
+                children.push((key, chat_row(app, row_item, palette)));
+            }
+            children.push((
+                ChatListKey::Bottom,
+                Element::from(space().height(Length::Fixed(bottom))),
+            ));
+            let list = KeyedColumn::new(children).spacing(0.0).width(Fill);
+            pane = pane.push(
+                scrollable(list)
+                    .id(iced::widget::Id::new(CHAT_LIST_SCROLL_ID))
+                    .width(Fill)
+                    .height(Fill)
+                    .style(move |_, status| style::thin_scrollable(&palette, status))
+                    .on_scroll(|viewport| {
+                        Message::ChatListScrolled(
+                            viewport.absolute_offset().y,
+                            viewport.bounds().height,
+                        )
+                    }),
+            );
         }
-        children.push((
-            ChatListKey::Bottom,
-            Element::from(space().height(Length::Fixed(bottom))),
-        ));
-        let list = KeyedColumn::new(children).spacing(0.0).width(Fill);
-        pane = pane.push(
-            scrollable(list)
-                .id(iced::widget::Id::new(CHAT_LIST_SCROLL_ID))
-                .width(Fill)
-                .height(Fill)
-                .style(move |_, status| style::thin_scrollable(&palette, status))
-                .on_scroll(|viewport| {
-                    Message::ChatListScrolled(
-                        viewport.absolute_offset().y,
-                        viewport.bounds().height,
-                    )
-                }),
-        );
     }
 
     let width = match app.main.layout.mode {
@@ -239,6 +235,328 @@ pub fn chat_list_pane<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
         .height(Fill)
         .style(move |_| style::surface(&palette))
         .into()
+}
+
+const SEARCH_SECTION_HEIGHT: f32 = 28.0;
+
+enum SearchDisplayItem {
+    Header {
+        title: String,
+        right: Option<String>,
+    },
+    Row(ChatRow),
+}
+
+fn search_empty_state<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> {
+    let secondary = style::color(palette.colors.text_secondary);
+    let tab = app.main.chat_list.search_tab();
+    let phase = app.main.chat_list.search_phase();
+    let loading_search = matches!(phase, SearchPhase::Debouncing | SearchPhase::Searching);
+    let (key, show_query) = if loading_search {
+        (MessageKey::MainSearching, false)
+    } else {
+        search_empty_key(tab)
+    };
+    let mut empty = column![
+        icon(Icon::Search, 32.0, secondary),
+        text(app.label(key)).size(14).color(secondary),
+    ]
+    .spacing(10.0)
+    .align_x(Alignment::Center);
+    if !loading_search && show_query {
+        empty = empty.push(
+            text(key_text(
+                app,
+                MessageKey::MainSearchNoResultsQuery,
+                &[(
+                    "query".to_string(),
+                    app.main.chat_list.search().query().to_string(),
+                )],
+            ))
+            .size(12)
+            .color(secondary),
+        );
+    }
+    container(empty)
+        .width(Fill)
+        .height(Fill)
+        .center_x(Fill)
+        .center_y(Fill)
+        .padding(20.0)
+        .into()
+}
+
+fn search_results_list<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> {
+    let tab = app.main.chat_list.search_tab();
+    let rows = app.main.chat_list.rows();
+    let dialog_count = app.main.chat_list.search_dialog_row_count();
+    let global_count = app.main.chat_list.global_peer_result_count();
+    let message_count = app.main.chat_list.search_message_hit_count();
+    let mut iter = rows.into_iter();
+    let mut items = Vec::new();
+    for _ in 0..dialog_count {
+        if let Some(row) = iter.next() {
+            items.push(SearchDisplayItem::Row(row));
+        }
+    }
+    if global_count > 0
+        && matches!(
+            tab,
+            ChatSearchTab::Chats | ChatSearchTab::Channels | ChatSearchTab::Apps
+        )
+    {
+        items.push(SearchDisplayItem::Header {
+            title: app.label(MessageKey::MainSearchGlobalResults).to_string(),
+            right: None,
+        });
+        for _ in 0..global_count {
+            if let Some(row) = iter.next() {
+                items.push(SearchDisplayItem::Row(row));
+            }
+        }
+    }
+    if message_count > 0
+        && matches!(
+            tab,
+            ChatSearchTab::Chats | ChatSearchTab::Channels | ChatSearchTab::Posts
+        )
+    {
+        let (title, right) = if tab == ChatSearchTab::Posts {
+            (
+                app.label(MessageKey::MainPostsSearchPublicPosts)
+                    .to_string(),
+                None,
+            )
+        } else {
+            let key = if message_count == 1 {
+                MessageKey::MainSearchFoundOne
+            } else {
+                MessageKey::MainSearchFoundOther
+            };
+            (
+                key_text(
+                    app,
+                    key,
+                    &[("count".to_string(), message_count.to_string())],
+                ),
+                (tab == ChatSearchTab::Chats)
+                    .then(|| app.label(MessageKey::MainFoldersAll).to_string()),
+            )
+        };
+        items.push(SearchDisplayItem::Header { title, right });
+        for _ in 0..message_count {
+            if let Some(row) = iter.next() {
+                items.push(SearchDisplayItem::Row(row));
+            }
+        }
+    }
+    for row in iter {
+        items.push(SearchDisplayItem::Row(row));
+    }
+
+    let heights: Vec<f32> = items
+        .iter()
+        .map(|item| match item {
+            SearchDisplayItem::Header { .. } => SEARCH_SECTION_HEIGHT,
+            SearchDisplayItem::Row(_) => DEFAULT_ROW_HEIGHT,
+        })
+        .collect();
+    let scroll = app.main.chat_list.scroll_offset();
+    let viewport = app.main.chat_list.viewport_height();
+    let overscan = DEFAULT_OVERSCAN as f32 * DEFAULT_ROW_HEIGHT;
+    let start_y = (scroll - overscan).max(0.0);
+    let end_y = scroll + viewport + overscan;
+    let mut first = None;
+    let mut last = 0;
+    let mut cursor = 0.0;
+    for (index, height) in heights.iter().enumerate() {
+        let next = cursor + height;
+        if next > start_y && cursor < end_y {
+            if first.is_none() {
+                first = Some(index);
+            }
+            last = index;
+        }
+        cursor = next;
+    }
+    let Some(first) = first else {
+        return container(space()).width(Fill).height(Fill).into();
+    };
+    let top: f32 = heights[..first].iter().sum();
+    let bottom: f32 = heights[last + 1..].iter().sum();
+    let mut children = Vec::with_capacity(last - first + 3);
+    if top > 0.0 {
+        children.push((
+            ChatListKey::Top,
+            Element::from(space().height(Length::Fixed(top))),
+        ));
+    }
+    for (index, item) in items
+        .into_iter()
+        .enumerate()
+        .skip(first)
+        .take(last - first + 1)
+    {
+        let key = ChatListKey::Row(index);
+        let element = match item {
+            SearchDisplayItem::Header { title, right } => {
+                search_section_header(palette, title, right)
+            }
+            SearchDisplayItem::Row(row) => chat_row(app, row, palette),
+        };
+        children.push((key, element));
+    }
+    if bottom > 0.0 {
+        children.push((
+            ChatListKey::Bottom,
+            Element::from(space().height(Length::Fixed(bottom))),
+        ));
+    }
+    let list = KeyedColumn::new(children).spacing(0.0).width(Fill);
+    scrollable(list)
+        .id(iced::widget::Id::new(CHAT_LIST_SCROLL_ID))
+        .width(Fill)
+        .height(Fill)
+        .style(move |_, status| style::thin_scrollable(&palette, status))
+        .on_scroll(|viewport| {
+            Message::ChatListScrolled(viewport.absolute_offset().y, viewport.bounds().height)
+        })
+        .into()
+}
+
+fn search_section_header(
+    palette: ThemePalette,
+    title: String,
+    right: Option<String>,
+) -> Element<'static, Message> {
+    let secondary = style::color(palette.colors.text_secondary);
+    let mut bar = Row::new()
+        .spacing(8.0)
+        .align_y(Alignment::Center)
+        .width(Fill);
+    bar = bar.push(
+        text(title)
+            .size(11)
+            .font(style::font_semibold())
+            .color(secondary),
+    );
+    if let Some(right) = right {
+        bar = bar
+            .push(space().width(Fill))
+            .push(text(right).size(11).color(secondary));
+    }
+    container(bar)
+        .height(Length::Fixed(SEARCH_SECTION_HEIGHT))
+        .center_y(Length::Fill)
+        .padding(Padding::from([0.0, 12.0]))
+        .width(Fill)
+        .style(move |_| {
+            container::Style::default().background(style::color(palette.colors.surface_alt))
+        })
+        .into()
+}
+
+fn search_empty_key(tab: ChatSearchTab) -> (MessageKey, bool) {
+    match tab {
+        ChatSearchTab::Downloads | ChatSearchTab::Files => (MessageKey::MainSearchNoFiles, false),
+        ChatSearchTab::Links => (MessageKey::MainSearchNoLinks, false),
+        ChatSearchTab::Music => (MessageKey::MainSearchNoMusic, false),
+        ChatSearchTab::Voice => (MessageKey::MainSearchNoVoice, false),
+        _ => (MessageKey::MainSearchNoResultsTitle, true),
+    }
+}
+
+fn posts_search_intro<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> {
+    let secondary = style::color(palette.colors.text_secondary);
+    let query = app.main.chat_list.search().query().trim().to_string();
+    let flood = app.main.chat_list.posts_flood();
+    let limit_reached = flood.is_some_and(|state| state.remains == 0);
+    let title_key = if limit_reached {
+        MessageKey::MainPostsSearchLimitTitle
+    } else {
+        MessageKey::MainPostsSearchTitle
+    };
+    let subtitle = if limit_reached {
+        let count = flood.map(|state| state.total_daily).unwrap_or(0);
+        let key = if count == 1 {
+            MessageKey::MainPostsSearchLimitAboutOne
+        } else {
+            MessageKey::MainPostsSearchLimitAboutOther
+        };
+        key_text(app, key, &[("count".to_string(), count.to_string())])
+    } else {
+        app.label(MessageKey::MainPostsSearchStart).to_string()
+    };
+    let button_label = key_text(
+        app,
+        MessageKey::MainPostsSearchButton,
+        &[("query".to_string(), query)],
+    );
+    let button = button(
+        text(format!("{button_label}  ›"))
+            .size(13)
+            .font(style::font_semibold()),
+    )
+    .on_press_maybe((!limit_reached).then_some(Message::ChatSearchPostsSearch))
+    .padding(Padding::from([9.0, 24.0]))
+    .style(move |_, status| style::primary_button(&palette, status));
+
+    let footer = flood.and_then(|state| {
+        if state.remains > 0 {
+            let key = if state.remains == 1 {
+                MessageKey::MainPostsSearchRemainingOne
+            } else {
+                MessageKey::MainPostsSearchRemainingOther
+            };
+            Some(key_text(
+                app,
+                key,
+                &[("count".to_string(), state.remains.to_string())],
+            ))
+        } else {
+            state.wait_till.map(|until| {
+                key_text(
+                    app,
+                    MessageKey::MainPostsSearchUnlock,
+                    &[("duration".to_string(), format_countdown(until))],
+                )
+            })
+        }
+    });
+
+    let mut intro = column![
+        text(app.label(title_key))
+            .size(16)
+            .font(style::font_semibold())
+            .color(style::color(palette.colors.text_primary)),
+        text(subtitle).size(12).color(secondary),
+    ]
+    .spacing(8.0)
+    .align_x(Alignment::Center);
+    intro = intro.push(button);
+    if let Some(footer) = footer {
+        intro = intro.push(text(footer).size(11).color(secondary));
+    }
+    container(intro)
+        .width(Fill)
+        .height(Fill)
+        .center_x(Fill)
+        .center_y(Fill)
+        .padding(20.0)
+        .into()
+}
+
+fn format_countdown(until_unix: i64) -> String {
+    let now = tgx_core::session::unix_timestamp() as i64;
+    let delta = (until_unix - now).max(0);
+    let hours = delta / 3600;
+    let minutes = (delta % 3600) / 60;
+    let seconds = delta % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
 }
 
 fn chat_list_width(app: &App) -> f32 {

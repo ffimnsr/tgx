@@ -1,7 +1,4 @@
-use super::support::{
-    account_info, message_from_record, message_id_query, reconnect_with_backoff, search_kind,
-    search_local,
-};
+use super::support::{account_info, reconnect_with_backoff};
 use super::*;
 
 const STREAM_CHUNK_MAX_RETRIES: u32 = 2;
@@ -723,14 +720,13 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             | Command::CancelUpload { request_id: id } => {
                 self.cancel_request(id);
             }
-            Command::SearchLocal { query } => {
-                self.spawn_search(request_id, SearchScope::Local, query, now);
-            }
-            Command::SearchGlobal { query } => {
-                self.spawn_search(request_id, SearchScope::Global, query, now);
-            }
-            Command::SearchInChat { peer_id, query } => {
-                self.spawn_search(request_id, SearchScope::Chat(peer_id), query, now);
+            Command::SearchLocal { .. }
+            | Command::SearchGlobal { .. }
+            | Command::SearchInChat { .. }
+            | Command::SearchGlobalMedia { .. }
+            | Command::SearchGlobalPeers { .. }
+            | Command::CheckGlobalPostsSearch { .. } => {
+                self.handle_search_command(request_id, command);
             }
             Command::LoadSelf => {
                 let backend = self.backend.clone();
@@ -851,113 +847,6 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 .await;
             }
         }
-    }
-
-    pub(super) fn spawn_search(
-        &mut self,
-        request_id: RequestId,
-        scope: SearchScope,
-        query: String,
-        now: Instant,
-    ) {
-        if let Some(previous) = self.latest_search.insert(scope, request_id) {
-            self.cancel_request(previous);
-        }
-        self.search_scopes.insert(request_id, scope);
-        let backend = self.backend.clone();
-        let store = self.store.clone();
-        let debounce = self.config.search_debounce;
-        let snapshot: Vec<Message> = self.state.messages.values().cloned().collect();
-        let query_for_call = query.clone();
-        let token = CancellationToken::new();
-        self.tokens.insert(request_id, token.clone());
-        let span = tracing::info_span!(
-            "runtime.search",
-            account = %self.config.account_id,
-            request_id = %request_id,
-            scope = ?scope
-        );
-        let _ = now;
-        self.tasks.spawn(
-            async move {
-                if !debounce.is_zero() {
-                    tokio::select! {
-                        _ = tokio::time::sleep(debounce) => {}
-                        _ = token.cancelled() => {
-                            return Completion::Cancelled {
-                                request_id,
-                                kind: search_kind(scope),
-                            };
-                        }
-                    }
-                }
-                let result =
-                    match scope {
-                        SearchScope::Local => {
-                            match search_local(store.as_ref(), &snapshot, &query_for_call).await {
-                                Ok(messages) => Ok(ActorReply::SearchResults {
-                                    query: query_for_call,
-                                    messages,
-                                }),
-                                Err(error) => Err(error),
-                            }
-                        }
-                        SearchScope::Global => backend
-                            .search_global(query_for_call.clone())
-                            .await
-                            .map(|messages| ActorReply::SearchResults {
-                                query: query_for_call,
-                                messages,
-                            }),
-                        SearchScope::Chat(peer_id) => {
-                            if let Some(message_id) = message_id_query(&query_for_call) {
-                                let mut found = snapshot
-                                    .iter()
-                                    .find(|message| {
-                                        message.peer_id == peer_id && message.id == message_id
-                                    })
-                                    .cloned();
-                                if found.is_none() {
-                                    if let Some(store) = store.as_ref() {
-                                        if let Ok(Some(record)) = store
-                                            .get_message(peer_id.0, i64::from(message_id.0))
-                                            .await
-                                        {
-                                            found = Some(message_from_record(record));
-                                        }
-                                    }
-                                }
-                                match found {
-                                    Some(message) => Ok(ActorReply::SearchResults {
-                                        query: query_for_call,
-                                        messages: vec![message],
-                                    }),
-                                    None => backend.load_message(peer_id, message_id).await.map(
-                                        |message| ActorReply::SearchResults {
-                                            query: query_for_call,
-                                            messages: message.into_iter().collect(),
-                                        },
-                                    ),
-                                }
-                            } else {
-                                backend
-                                    .search_in_chat(peer_id, query_for_call.clone())
-                                    .await
-                                    .map(|messages| ActorReply::SearchResults {
-                                        query: query_for_call,
-                                        messages,
-                                    })
-                            }
-                        }
-                    };
-                Completion::Command {
-                    request_id,
-                    kind: search_kind(scope),
-                    result: Box::new(result),
-                }
-            }
-            .instrument(span),
-        );
     }
 
     pub(super) fn spawn_reconnect(&mut self, request_id: Option<RequestId>) {

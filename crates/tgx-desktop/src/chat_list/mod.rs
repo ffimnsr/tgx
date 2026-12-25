@@ -4,6 +4,7 @@
 pub mod rows;
 pub mod scroll;
 pub mod search;
+mod search_results;
 pub mod search_tabs;
 pub mod virtualize;
 
@@ -11,7 +12,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::time::Instant;
 
-use tgx_core::api::{Command, ConnectionState, Event, RequestId};
+use tgx_core::api::{Command, ConnectionState, Event, PostsSearchFlood};
 use tgx_core::model::{
     is_archive_folder, Dialog, Folder, FolderId, Message, MessageId, Peer, PeerId,
 };
@@ -21,9 +22,9 @@ use crate::view_state::PaneStatus;
 
 pub use rows::{
     avatar_color, avatar_initials, context_action_outcome, dialog_is_muted, dialog_matches_folder,
-    folder_menu_items, format_time, format_unread_count, message_row_for, row_for,
-    ChatContextAction, ChatListContextMenu, ChatRow, ContextActionOutcome, FolderMenuItem,
-    FolderTab, MAX_UNREAD_DISPLAY,
+    folder_menu_items, format_time, format_unread_count, row_for, ChatContextAction,
+    ChatListContextMenu, ChatRow, ContextActionOutcome, FolderMenuItem, FolderTab,
+    MAX_UNREAD_DISPLAY,
 };
 pub use search::{ChatSearch, ChatSearchDeepLink, SearchPhase, SEARCH_DEBOUNCE};
 pub use search_tabs::ChatSearchTab;
@@ -303,6 +304,14 @@ impl ChatListState {
         };
     }
 
+    pub fn scroll_offset(&self) -> f32 {
+        self.scroll_offset
+    }
+
+    pub fn viewport_height(&self) -> f32 {
+        self.viewport_height
+    }
+
     pub fn set_row_height(&mut self, row_height: f32) {
         if row_height.is_finite() && row_height > 0.0 {
             self.row_height = row_height;
@@ -311,62 +320,6 @@ impl ChatListState {
 
     pub fn row_count(&self) -> usize {
         self.search_row_count()
-    }
-
-    /// Number of rows rendered for the active search tab (dialog rows or
-    /// filtered message hits), or the full dialog list when not searching.
-    fn search_row_count(&self) -> usize {
-        if !self.search.is_active() {
-            return self.order.len();
-        }
-        match self.search.tab() {
-            ChatSearchTab::Chats => self.order.len() + self.search.result_messages.len(),
-            ChatSearchTab::Channels | ChatSearchTab::Apps => self.order.len(),
-            tab => self
-                .search
-                .result_messages
-                .iter()
-                .filter(|message| {
-                    search_tabs::message_matches_search_tab(
-                        tab,
-                        message,
-                        self.peers.get(&message.peer_id),
-                    )
-                })
-                .count(),
-        }
-    }
-
-    fn shows_search_message_rows(&self) -> bool {
-        self.search.is_active() && self.search.tab().is_message_tab()
-    }
-
-    fn shows_chat_with_message_rows(&self) -> bool {
-        self.search.is_active() && self.search.tab() == ChatSearchTab::Chats
-    }
-
-    fn message_row(&self, message: &Message) -> ChatRow {
-        message_row_for(
-            self.dialogs.get(&message.peer_id),
-            self.peers.get(&message.peer_id),
-            message,
-        )
-    }
-
-    fn search_message_rows(&self) -> Vec<ChatRow> {
-        let tab = self.search.tab();
-        self.search
-            .result_messages
-            .iter()
-            .filter(|message| {
-                search_tabs::message_matches_search_tab(
-                    tab,
-                    message,
-                    self.peers.get(&message.peer_id),
-                )
-            })
-            .map(|message| self.message_row(message))
-            .collect()
     }
 
     pub fn peer_ids(&self) -> &[PeerId] {
@@ -432,119 +385,8 @@ impl ChatListState {
         Some(row_for(dialog, peer, preview, typing))
     }
 
-    pub fn rows(&self) -> Vec<ChatRow> {
-        if self.shows_search_message_rows() {
-            return self.search_message_rows();
-        }
-        let mut rows: Vec<ChatRow> = self
-            .order
-            .iter()
-            .filter_map(|peer_id| self.row(*peer_id))
-            .collect();
-        if self.shows_chat_with_message_rows() {
-            rows.extend(
-                self.search
-                    .result_messages
-                    .iter()
-                    .map(|message| self.message_row(message)),
-            );
-        }
-        rows
-    }
-
-    /// Bounded visible rows for the current viewport and scroll offset.
-    pub fn visible_rows(&self) -> (VisibleRange, Vec<ChatRow>) {
-        let total = self.search_row_count();
-        let range = visible_range(
-            total,
-            self.row_height,
-            self.viewport_height,
-            self.scroll_offset,
-            self.overscan,
-        );
-        let rows = if self.shows_search_message_rows() {
-            self.search_message_rows()
-                .into_iter()
-                .skip(range.start)
-                .take(range.len())
-                .collect()
-        } else if self.shows_chat_with_message_rows() {
-            let dialog_count = self.order.len();
-            let mut rows = Vec::new();
-            for index in range.start..range.end {
-                if index < dialog_count {
-                    if let Some(row) = self.row(self.order[index]) {
-                        rows.push(row);
-                    }
-                } else if let Some(message) = self
-                    .search
-                    .result_messages
-                    .get(index.saturating_sub(dialog_count))
-                {
-                    rows.push(self.message_row(message));
-                }
-            }
-            rows
-        } else {
-            self.order[range.start..range.end]
-                .iter()
-                .filter_map(|peer_id| self.row(*peer_id))
-                .collect()
-        };
-        (range, rows)
-    }
-
     pub fn search(&self) -> &ChatSearch {
         &self.search
-    }
-
-    pub fn search_phase(&self) -> SearchPhase {
-        if !self.search.is_active() {
-            return SearchPhase::Idle;
-        }
-        match self.search.phase {
-            SearchPhase::Debouncing => SearchPhase::Debouncing,
-            SearchPhase::Searching => SearchPhase::Searching,
-            _ => {
-                if self.search_row_count() == 0 {
-                    SearchPhase::NoResults
-                } else {
-                    SearchPhase::Results
-                }
-            }
-        }
-    }
-
-    pub fn search_tab(&self) -> ChatSearchTab {
-        self.search.tab()
-    }
-
-    pub fn set_search_tab(&mut self, tab: ChatSearchTab) -> bool {
-        if self.search.set_tab(tab) {
-            self.rebuild_order();
-            self.reset_scroll();
-            true
-        } else {
-            false
-        }
-    }
-
-    pub fn set_query(&mut self, query: impl Into<String>, now: Instant) -> bool {
-        if self.search.set_query(query, now) {
-            self.rebuild_order();
-            self.reset_scroll();
-            true
-        } else {
-            false
-        }
-    }
-
-    pub fn tick_search(&mut self, now: Instant) -> Option<Command> {
-        self.search.tick(now)
-    }
-
-    pub fn begin_search_request(&mut self, request_id: RequestId) {
-        self.search.begin_request(request_id);
     }
 
     pub fn context_action(
@@ -608,6 +450,19 @@ impl ChatListState {
                 query,
                 messages,
             } => self.on_search_results(*request_id, query, messages),
+            Event::GlobalSearchResults {
+                query,
+                filter,
+                messages,
+                peers,
+                ..
+            } => self.on_global_search_results(query, *filter, messages, peers),
+            Event::GlobalPeersLoaded {
+                query, kind, peers, ..
+            } => self.on_global_peers(query, *kind, peers),
+            Event::GlobalPostsSearchState { query, state, .. } => {
+                self.on_global_posts_state(query, *state)
+            }
             Event::PeerUpdated { peer } => self.apply_peer_updated(peer.clone()),
             Event::ChatJoined {
                 peer_id, as_news, ..
@@ -655,20 +510,6 @@ impl ChatListState {
             self.peers_revision = self.peers_revision.wrapping_add(1);
         }
         changed
-    }
-
-    fn on_search_results(
-        &mut self,
-        request_id: RequestId,
-        query: &str,
-        messages: &[Message],
-    ) -> bool {
-        if self.search.on_results(request_id, query, messages) {
-            self.rebuild_order();
-            true
-        } else {
-            false
-        }
     }
 
     fn on_message_upserted(&mut self, message: &Message) -> bool {
@@ -817,30 +658,6 @@ impl ChatListState {
             .as_deref()
             .is_some_and(|value| value.eq_ignore_ascii_case(username))
             || peer.display_name.trim().eq_ignore_ascii_case(username)
-    }
-
-    fn matches_search(&self, peer_id: PeerId) -> bool {
-        if !self.search.is_active() {
-            return true;
-        }
-        let tab = self.search.tab();
-        if let Some(target) = self.search.deep_link() {
-            // A deep link always targets the resolved chat in the Chats tab.
-            return tab == ChatSearchTab::Chats && self.matches_deep_link_target(peer_id, target);
-        }
-        let peer = self.peers.get(&peer_id);
-        if !search_tabs::dialog_matches_search_tab(tab, peer) {
-            return false;
-        }
-        let title = peer.map(|peer| peer.display_name.as_str()).unwrap_or("");
-        let username = peer.and_then(|peer| peer.username.as_deref());
-        let preview = self
-            .previews
-            .get(&peer_id)
-            .map(String::as_str)
-            .unwrap_or("");
-        self.search
-            .matches_fields(peer_id, title, preview, username)
     }
 
     /// Message id targeted by an active deep-link search for `peer_id`.

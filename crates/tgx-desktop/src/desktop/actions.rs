@@ -74,6 +74,9 @@ impl Desktop {
                     return views_chat_list::scroll_to_top();
                 }
             }
+            Message::ChatSearchPostsSearch => {
+                app.main.chat_list.start_posts_search();
+            }
             Message::ClearChatSearch => {
                 if app.set_search_query(String::new(), Instant::now()) {
                     return views_chat_list::scroll_to_top();
