@@ -221,6 +221,7 @@ impl App {
         self.main
             .chat_list
             .set_connection(tgx_core::api::ConnectionState::Disconnected);
+        self.sync_local_folders_to_chat_list();
         self.screen = Screen::Main;
         self.close_account_switcher();
         self.init_media_cache();

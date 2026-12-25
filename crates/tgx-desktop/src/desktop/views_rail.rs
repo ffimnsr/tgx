@@ -30,6 +30,7 @@ pub fn folder_rail<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Messa
     for tab in app.main.chat_list.folder_tabs_cached() {
         folders = folders.push(rail_folder_item(app, tab, palette));
     }
+    folders = folders.push(rail_manage_folders_item(app, palette));
 
     let scrollable_folders = scrollable(folders)
         .height(Fill)
@@ -160,8 +161,10 @@ fn rail_folder_item<'a>(
     } else {
         style::color(palette.colors.rail_icon)
     };
-    let folder_icon = if tab.folder_id.is_none() {
+    let folder_icon = if tab.is_all() {
         Icon::FolderAll
+    } else if tab.is_local() {
+        Icon::FolderOpen
     } else {
         Icon::Folder
     };
@@ -207,7 +210,7 @@ fn rail_folder_item<'a>(
             .into()
     };
 
-    let content = column![
+    let mut content = column![
         icon_with_badge,
         text(short_title)
             .size(11)
@@ -218,9 +221,21 @@ fn rail_folder_item<'a>(
             })
             .color(tint),
     ]
-    .spacing(3.0)
+    .spacing(2.0)
     .align_x(Alignment::Center)
     .width(Fill);
+    if tab.is_local() {
+        content = content.push(
+            text("Local".to_string())
+                .size(8)
+                .font(style::font_semibold())
+                .color(if active {
+                    style::color(palette.colors.rail_active)
+                } else {
+                    style::color(palette.colors.accent)
+                }),
+        );
+    }
 
     let indicator = container(space())
         .width(Length::Fixed(3.0))
@@ -231,12 +246,45 @@ fn rail_folder_item<'a>(
                 .border(iced::Border::default().rounded(2.0))
         });
 
+    let on_press = match tab.local_folder_id {
+        Some(local_id) => Message::ChooseLocalFolder(local_id),
+        None => Message::ChooseFolder(tab.folder_id),
+    };
+
     button(
         row![indicator, content]
             .align_y(Alignment::Center)
             .width(Fill),
     )
-    .on_press(Message::ChooseFolder(tab.folder_id))
+    .on_press(on_press)
+    .width(Fill)
+    .padding(Padding::from([10.0, 2.0]))
+    .style(move |_, status| style::rail_button(&palette, active, status))
+    .into()
+}
+
+fn rail_manage_folders_item<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> {
+    let active = app.local_folders.open;
+    let tint = if active {
+        style::color(palette.colors.rail_active)
+    } else {
+        style::color(palette.colors.text_secondary)
+    };
+    button(
+        column![
+            container(icon(Icon::FolderOpen, 20.0, tint))
+                .center_x(Length::Fixed(48.0))
+                .center_y(Length::Fixed(24.0)),
+            text("Manage".to_string())
+                .size(10)
+                .font(style::font_medium())
+                .color(tint),
+        ]
+        .spacing(3.0)
+        .align_x(Alignment::Center)
+        .width(Fill),
+    )
+    .on_press(Message::OpenLocalFolders)
     .width(Fill)
     .padding(Padding::from([10.0, 2.0]))
     .style(move |_, status| style::rail_button(&palette, active, status))
@@ -272,6 +320,16 @@ pub fn compact_folder_strip<'a>(app: &'a App, palette: ThemePalette) -> Element<
         .spacing(5.0)
         .align_y(Alignment::Center);
 
+        if tab.is_local() {
+            tab_row = tab_row.push(text("Local").size(9).font(style::font_semibold()).color(
+                if active {
+                    label_color
+                } else {
+                    style::color(palette.colors.accent)
+                },
+            ));
+        }
+
         if tab.unread_count > 0 {
             let bg = if active {
                 style::color(palette.colors.accent)
@@ -301,6 +359,10 @@ pub fn compact_folder_strip<'a>(app: &'a App, palette: ThemePalette) -> Element<
                 })
             });
 
+        let on_press = match tab.local_folder_id {
+            Some(local_id) => Message::ChooseLocalFolder(local_id),
+            None => Message::ChooseFolder(tab.folder_id),
+        };
         let tab_btn = button(
             column![
                 container(tab_row).padding(Padding::from([8.0, 8.0])),
@@ -308,12 +370,30 @@ pub fn compact_folder_strip<'a>(app: &'a App, palette: ThemePalette) -> Element<
             ]
             .align_x(Alignment::Center),
         )
-        .on_press(Message::ChooseFolder(tab.folder_id))
+        .on_press(on_press)
         .padding(0)
         .style(move |_, status| style::list_item_button(&palette, false, status));
 
         strip = strip.push(tab_btn);
     }
+    let manage_active = app.local_folders.open;
+    let accent = style::color(palette.colors.accent);
+    strip = strip.push(
+        button(
+            row![
+                icon(Icon::FolderOpen, 15.0, accent),
+                text("Folders".to_string())
+                    .size(12)
+                    .font(style::font_medium())
+                    .color(accent),
+            ]
+            .spacing(5.0)
+            .align_y(Alignment::Center),
+        )
+        .on_press(Message::OpenLocalFolders)
+        .padding(Padding::from([8.0, 10.0]))
+        .style(move |_, status| style::list_item_button(&palette, manage_active, status)),
+    );
 
     column![
         scrollable(strip)

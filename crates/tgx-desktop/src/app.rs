@@ -16,6 +16,7 @@ use crate::auth::{AccessibilityChecklist, AuthFlow, AuthScreen, BackOutcome, Foc
 use crate::bookmarks::{BookmarkState, BOOKMARK_FILE_NAME};
 use crate::error_boundary::RecoveryScreen;
 use crate::i18n::{LocaleCatalog, MessageKey};
+use crate::local_folders::{LocalFoldersState, LOCAL_FOLDER_FILE_NAME};
 use crate::main_state::MainState;
 use crate::media::MediaCache;
 use crate::notifications::{FakeNotificationBackend, NotificationDispatcher, NotificationSettings};
@@ -174,6 +175,7 @@ pub struct App {
     pub notification_dispatcher: NotificationDispatcher<FakeNotificationBackend>,
     pub storage: StorageSettings,
     pub bookmarks: BookmarkState,
+    pub local_folders: LocalFoldersState,
     pub locale_catalog: LocaleCatalog,
     pub toasts: ToastQueue,
     pub platform: PlatformServices,
@@ -204,6 +206,8 @@ impl App {
         };
         let window = WindowState::load(&window_state_path);
         let bookmarks = BookmarkState::load(config_path.with_file_name(BOOKMARK_FILE_NAME));
+        let local_folders =
+            LocalFoldersState::load(config_path.with_file_name(LOCAL_FOLDER_FILE_NAME));
         let mut theme = ThemeState::from_quick_settings(&quick.theme, SystemTheme::default());
         quick.appearance.apply(&mut theme);
         let main = MainState::new(window.width);
@@ -256,6 +260,7 @@ impl App {
             notification_dispatcher,
             storage: quick.storage,
             bookmarks,
+            local_folders,
             locale_catalog: LocaleCatalog::embedded(),
             toasts: ToastQueue::default(),
             platform: PlatformServices::new(),
@@ -319,6 +324,9 @@ impl App {
                 Screen::Config
             }
         };
+        if self.active_account.is_some() {
+            self.sync_local_folders_to_chat_list();
+        }
         self.apply_boot_lock(target);
     }
 
@@ -436,6 +444,7 @@ impl App {
         let account_id = self.auth.existing_account?;
         let account_id = AccountId(account_id.to_string());
         self.active_account = Some(account_id.clone());
+        self.sync_local_folders_to_chat_list();
         self.screen = Screen::Main;
         Some(Command::StartAccount { account_id })
     }

@@ -792,3 +792,80 @@ fn global_search_commands_and_results_populate_tabs() {
     assert!(list.global_search_commands().is_empty());
     assert!(!list.needs_global_search_tick());
 }
+
+#[test]
+fn local_folders_render_nonjoined_rows_and_indicator_tabs() {
+    use crate::local_folders::{LocalFolder, LocalFolderEntry, LocalFolderId};
+
+    let mut list = ChatListState::new();
+    list.apply_dialogs(vec![dialog(10, 2, 100)], vec![peer(10, "Alice")]);
+    let local_id = LocalFolderId(5);
+    let channel = Peer {
+        id: PeerId(20),
+        kind: PeerKind::Channel,
+        username: Some("public".into()),
+        display_name: "Public Channel".into(),
+        phone: None,
+        avatar_ref: None,
+        send_permissions: None,
+    };
+    list.apply_local_folders(vec![LocalFolder {
+        id: local_id,
+        name: "Reading".into(),
+        entries: vec![
+            LocalFolderEntry {
+                peer: peer(10, "Alice"),
+                added_at: 1,
+            },
+            LocalFolderEntry {
+                peer: channel,
+                added_at: 2,
+            },
+        ],
+        created_at: 1,
+    }]);
+
+    let tabs = list.folder_tabs();
+    assert_eq!(tabs.len(), 2);
+    assert!(tabs[0].is_all());
+    assert!(tabs[1].is_local());
+    assert_eq!(tabs[1].folder_id, None);
+    assert_eq!(tabs[1].local_folder_id, Some(local_id));
+    assert_eq!(tabs[1].title, "Reading");
+    assert_eq!(tabs[1].chat_count, 2);
+    assert_eq!(tabs[1].unread_count, 2);
+    assert_eq!(tabs[1].title_key(), None);
+    assert_eq!(tabs[0].title_key(), Some(MessageKey::MainFoldersAll));
+
+    assert!(list.set_active_local_folder(Some(local_id)));
+    assert_eq!(list.active_local_folder(), Some(local_id));
+    assert_eq!(list.active_folder(), None);
+    assert_eq!(list.peer_ids(), &[PeerId(10), PeerId(20)]);
+    assert_eq!(list.row_count(), 2);
+    assert!(list
+        .row(PeerId(20))
+        .unwrap()
+        .last_message
+        .contains("Not joined"));
+    assert!(list.is_local_only_peer(PeerId(20)));
+    assert!(!list.is_local_only_peer(PeerId(10)));
+    assert!(list.folder_tabs()[1].active);
+    assert!(!list.folder_tabs()[0].active);
+    let (_, rows) = list.visible_rows();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().any(|row| row.title == "Public Channel"));
+
+    // A negative persisted FolderId restores the local folder selection.
+    assert!(list.set_active_folder(None));
+    assert_eq!(list.active_local_folder(), None);
+    assert_eq!(list.peer_ids(), &[PeerId(10)]);
+    assert!(list.set_active_folder(Some(FolderId(-5))));
+    assert_eq!(list.active_local_folder(), Some(local_id));
+    assert_eq!(list.peer_ids(), &[PeerId(10), PeerId(20)]);
+
+    // Search filters entries while the local folder stays selected.
+    assert!(list.set_query("public", Instant::now()));
+    assert_eq!(list.peer_ids(), &[PeerId(20)]);
+    assert!(list.set_query(String::new(), Instant::now()));
+    assert_eq!(list.peer_ids(), &[PeerId(10), PeerId(20)]);
+}

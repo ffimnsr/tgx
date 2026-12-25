@@ -15,6 +15,7 @@ mod downloads_actions;
 mod icons;
 mod image_cache;
 mod interactions;
+mod local_folders_actions;
 mod message;
 mod root;
 mod scroll_sync;
@@ -43,6 +44,7 @@ mod views_downloads;
 mod views_drawer;
 mod views_info;
 mod views_info_shared;
+mod views_local_folders;
 mod views_main;
 mod views_media_grid;
 mod views_message_tail;
@@ -513,6 +515,21 @@ impl Desktop {
             | Message::ExportBookmarks(_)
             | Message::DismissBookmarkNotice
             | Message::BookmarkOpenExportFolder) => self.handle_bookmark_message(message),
+            message @ (Message::OpenLocalFolders
+            | Message::CloseLocalFolders
+            | Message::ChooseLocalFolder(_)
+            | Message::LocalFolderNameInput(_)
+            | Message::LocalFolderCreate
+            | Message::LocalFolderSelect(_)
+            | Message::LocalFolderRenameInput(_)
+            | Message::LocalFolderRename(_)
+            | Message::LocalFolderDelete(_)
+            | Message::LocalFolderAddInput(_)
+            | Message::LocalFolderAddSubmit
+            | Message::LocalFolderRemovePeer(_, _)
+            | Message::LocalFolderOpenEntry(_)
+            | Message::ToggleChatListLocalFolder(_, _)
+            | Message::DismissLocalFolderNotice) => self.handle_local_folders_message(message),
             Message::EscapePressed
                 if self
                     .app
@@ -520,6 +537,16 @@ impl Desktop {
                     .is_some_and(|app| app.main.chat_list_menu.is_some()) =>
             {
                 self.close_chat_list_menu()
+            }
+            Message::EscapePressed
+                if self.app.as_ref().is_some_and(|app| app.local_folders.open) =>
+            {
+                if let Some(app) = self.app.as_mut() {
+                    app.local_folders.open = false;
+                    app.local_folders.notice = None;
+                    app.local_folders.pending_add = None;
+                }
+                Task::none()
             }
             Message::EscapePressed if self.app.as_ref().is_some_and(|app| app.bookmarks.open) => {
                 if let Some(app) = self.app.as_mut() {

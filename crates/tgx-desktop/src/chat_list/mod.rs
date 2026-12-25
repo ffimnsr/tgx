@@ -18,13 +18,14 @@ use tgx_core::model::{
 };
 
 use crate::i18n::MessageKey;
+use crate::local_folders::{LocalFolder, LocalFolderId};
 use crate::view_state::PaneStatus;
 
 pub use rows::{
     avatar_color, avatar_initials, context_action_outcome, dialog_is_muted, dialog_matches_folder,
-    folder_menu_items, format_time, format_unread_count, row_for, ChatContextAction,
-    ChatListContextMenu, ChatRow, ContextActionOutcome, FolderMenuItem, FolderTab,
-    MAX_UNREAD_DISPLAY,
+    folder_menu_items, format_time, format_unread_count, local_peer_row_for, row_for,
+    ChatContextAction, ChatListContextMenu, ChatRow, ContextActionOutcome, FolderMenuItem,
+    FolderTab, MAX_UNREAD_DISPLAY,
 };
 pub use search::{ChatSearch, ChatSearchDeepLink, SearchPhase, SEARCH_DEBOUNCE};
 pub use search_tabs::ChatSearchTab;
@@ -37,7 +38,9 @@ pub struct ChatListState {
     previews: HashMap<PeerId, String>,
     typing: HashMap<PeerId, bool>,
     folders: Vec<Folder>,
+    local_folders: Vec<LocalFolder>,
     active_folder: Option<FolderId>,
+    active_local_folder: Option<LocalFolderId>,
     order: Vec<PeerId>,
     search: ChatSearch,
     connection: ConnectionState,
@@ -69,7 +72,9 @@ impl Default for ChatListState {
             previews: HashMap::new(),
             typing: HashMap::new(),
             folders: Vec::new(),
+            local_folders: Vec::new(),
             active_folder: None,
+            active_local_folder: None,
             order: Vec::new(),
             search: ChatSearch::new(),
             connection: ConnectionState::Disconnected,
@@ -161,22 +166,108 @@ impl ChatListState {
         self.rebuild_order();
     }
 
+    pub fn apply_local_folders(&mut self, folders: Vec<LocalFolder>) {
+        let mut peers_changed = false;
+        for folder in &folders {
+            for entry in &folder.entries {
+                if self.peers.contains_key(&entry.peer.id) {
+                    continue;
+                }
+                let peer = entry.peer.clone();
+                let peer_id = peer.id;
+                self.peers.insert(peer_id, peer);
+                self.queue_peer_update(peer_id);
+                peers_changed = true;
+            }
+        }
+        if peers_changed {
+            self.peers_revision = self.peers_revision.wrapping_add(1);
+        }
+        self.local_folders = folders;
+        if let Some(active) = self.active_local_folder {
+            if !self.local_folders.iter().any(|folder| folder.id == active) {
+                self.active_local_folder = None;
+            }
+        }
+        self.rebuild_order();
+    }
+
     pub fn folders(&self) -> &[Folder] {
         &self.folders
+    }
+
+    pub fn local_folders(&self) -> &[LocalFolder] {
+        &self.local_folders
     }
 
     pub fn active_folder(&self) -> Option<FolderId> {
         self.active_folder
     }
 
+    pub fn active_local_folder(&self) -> Option<LocalFolderId> {
+        self.active_local_folder
+    }
+
+    /// Select a remote folder, All (`None`), or a local folder encoded as a
+    /// negative `FolderId` persisted by the restart setting.
     pub fn set_active_folder(&mut self, folder_id: Option<FolderId>) -> bool {
-        if self.active_folder == folder_id {
+        let (next_remote, next_local) = match folder_id {
+            Some(FolderId(id)) if id < 0 => {
+                let local = LocalFolderId(id.checked_neg().unwrap_or(i32::MAX));
+                if self.local_folders.is_empty()
+                    || self.local_folders.iter().any(|folder| folder.id == local)
+                {
+                    (None, Some(local))
+                } else {
+                    (None, None)
+                }
+            }
+            other => (other, None),
+        };
+        if self.active_folder == next_remote && self.active_local_folder == next_local {
             return false;
         }
-        self.active_folder = folder_id;
+        self.active_folder = next_remote;
+        self.active_local_folder = next_local;
         self.rebuild_order();
         self.reset_scroll();
         true
+    }
+
+    pub fn set_active_local_folder(&mut self, folder_id: Option<LocalFolderId>) -> bool {
+        match folder_id {
+            Some(local_id) => {
+                if self.active_local_folder == Some(local_id) && self.active_folder.is_none() {
+                    return false;
+                }
+                self.active_local_folder = Some(local_id);
+                self.active_folder = None;
+            }
+            None => {
+                if self.active_local_folder.is_none() && self.active_folder.is_none() {
+                    return false;
+                }
+                self.active_local_folder = None;
+                self.active_folder = None;
+            }
+        }
+        self.rebuild_order();
+        self.reset_scroll();
+        true
+    }
+
+    pub fn is_local_only_peer(&self, peer_id: PeerId) -> bool {
+        !self.dialogs.contains_key(&peer_id)
+            && self
+                .local_folders
+                .iter()
+                .any(|folder| folder.contains_peer(peer_id))
+    }
+
+    pub fn is_local_folder_peer(&self, peer_id: PeerId) -> bool {
+        self.local_folders
+            .iter()
+            .any(|folder| folder.contains_peer(peer_id))
     }
 
     pub fn folder_tabs(&self) -> Vec<FolderTab> {
@@ -189,7 +280,7 @@ impl ChatListState {
     }
 
     fn rebuild_folder_tabs(&mut self) {
-        let mut tabs = Vec::with_capacity(self.folders.len() + 1);
+        let mut tabs = Vec::with_capacity(self.folders.len() + self.local_folders.len() + 1);
         let all_unread: u32 = self
             .dialogs
             .values()
@@ -197,10 +288,11 @@ impl ChatListState {
             .sum();
         tabs.push(FolderTab {
             folder_id: None,
+            local_folder_id: None,
             title: MessageKey::MainFoldersAll.english().to_string(),
             chat_count: self.dialogs.len(),
             unread_count: all_unread,
-            active: self.active_folder.is_none(),
+            active: self.active_folder.is_none() && self.active_local_folder.is_none(),
         });
         for folder in &self.folders {
             let mut chat_count = 0usize;
@@ -213,10 +305,27 @@ impl ChatListState {
             }
             tabs.push(FolderTab {
                 folder_id: Some(folder.id),
+                local_folder_id: None,
                 title: folder.title.clone(),
                 chat_count,
                 unread_count,
-                active: self.active_folder == Some(folder.id),
+                active: self.active_local_folder.is_none() && self.active_folder == Some(folder.id),
+            });
+        }
+        for folder in &self.local_folders {
+            let mut unread_count = 0u32;
+            for entry in &folder.entries {
+                if let Some(dialog) = self.dialogs.get(&entry.peer.id) {
+                    unread_count = unread_count.saturating_add(dialog.unread_count);
+                }
+            }
+            tabs.push(FolderTab {
+                folder_id: None,
+                local_folder_id: Some(folder.id),
+                title: folder.name.clone(),
+                chat_count: folder.entries.len(),
+                unread_count,
+                active: self.active_local_folder == Some(folder.id),
             });
         }
         self.cached_folder_tabs = tabs;
@@ -356,7 +465,7 @@ impl ChatListState {
             self.queue_peer_update(peer_id);
         }
         self.peers_revision = self.peers_revision.wrapping_add(1);
-        if !self.folders.is_empty() {
+        if !self.folders.is_empty() || !self.local_folders.is_empty() {
             self.rebuild_folder_tabs();
         }
     }
@@ -378,11 +487,19 @@ impl ChatListState {
     }
 
     pub fn row(&self, peer_id: PeerId) -> Option<ChatRow> {
-        let dialog = self.dialogs.get(&peer_id)?;
-        let peer = self.peers.get(&peer_id);
-        let preview = self.previews.get(&peer_id).map(String::as_str);
-        let typing = self.typing.get(&peer_id).copied().unwrap_or(false);
-        Some(row_for(dialog, peer, preview, typing))
+        if let Some(dialog) = self.dialogs.get(&peer_id) {
+            let peer = self.peers.get(&peer_id);
+            let preview = self.previews.get(&peer_id).map(String::as_str);
+            let typing = self.typing.get(&peer_id).copied().unwrap_or(false);
+            return Some(row_for(dialog, peer, preview, typing));
+        }
+        let entry = self
+            .local_folders
+            .iter()
+            .flat_map(|folder| folder.entries.iter())
+            .find(|entry| entry.peer.id == peer_id)?;
+        let peer = self.peers.get(&peer_id).unwrap_or(&entry.peer);
+        Some(local_peer_row_for(peer))
     }
 
     pub fn search(&self) -> &ChatSearch {
@@ -690,19 +807,43 @@ impl ChatListState {
     }
 
     fn rebuild_order(&mut self) {
-        let mut order: Vec<PeerId> = self
-            .dialogs
-            .keys()
-            .copied()
-            .filter(|peer_id| self.matches_filters(*peer_id))
-            .collect();
-        order.sort_by(|a, b| self.compare(*a, *b));
+        let mut order: Vec<PeerId> = if let Some(local_id) = self.active_local_folder {
+            let Some(folder) = self
+                .local_folders
+                .iter()
+                .find(|folder| folder.id == local_id)
+            else {
+                self.order = Vec::new();
+                self.full_sorts += 1;
+                self.rebuild_folder_tabs();
+                return;
+            };
+            folder
+                .entries
+                .iter()
+                .map(|entry| entry.peer.id)
+                .filter(|peer_id| self.matches_search(*peer_id))
+                .collect()
+        } else {
+            let mut order: Vec<PeerId> = self
+                .dialogs
+                .keys()
+                .copied()
+                .filter(|peer_id| self.matches_filters(*peer_id))
+                .collect();
+            order.sort_by(|a, b| self.compare(*a, *b));
+            order
+        };
+        order.dedup();
         self.order = order;
         self.full_sorts += 1;
         self.rebuild_folder_tabs();
     }
 
     fn reorder_peer(&mut self, peer_id: PeerId) -> bool {
+        if self.active_local_folder.is_some() {
+            return false;
+        }
         if !self.dialogs.contains_key(&peer_id) {
             return false;
         }

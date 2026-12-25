@@ -103,6 +103,7 @@ impl App {
 
         if self.screen == Screen::Main {
             if let Event::PeerResolved { username, peer, .. } = &event {
+                let _ = self.handle_local_folder_peer_resolved(username, peer.as_ref());
                 let normalized = username.trim().trim_start_matches('@');
                 let matches_pending = self
                     .pending_link_resolution
@@ -163,6 +164,7 @@ impl App {
                 self.active_account = Some(account_id);
                 self.screen = Screen::Main;
                 self.session_revoked_notice = false;
+                self.sync_local_folders_to_chat_list();
                 effects.commands = vec![Command::LoadSelf];
                 return effects;
             }

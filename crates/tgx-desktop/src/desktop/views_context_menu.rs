@@ -416,7 +416,10 @@ pub fn chat_list_context_menu_overlay<'a>(
         palette,
     ));
     let folder_items = app.main.chat_list.folder_menu_items(peer_id);
-    if !folder_items.is_empty() {
+    let account = app.bookmark_account_key();
+    let local_folders = app.active_local_folders();
+    let has_folder_choices = !folder_items.is_empty() || !local_folders.is_empty();
+    if has_folder_choices {
         items = items.push(ctx_submenu_row(
             Icon::Folder,
             "Add to folder".to_string(),
@@ -447,7 +450,7 @@ pub fn chat_list_context_menu_overlay<'a>(
         .width(Length::Fixed(248.0))
         .padding(Padding::from([6.0, 0.0]))
         .style(move |_| style::modal_card(&palette));
-    let content: Element<'a, Message> = if menu.folder_menu_open && !folder_items.is_empty() {
+    let content: Element<'a, Message> = if menu.folder_menu_open && has_folder_choices {
         let accent = style::color(palette.colors.accent);
         let mut folders = Column::new().spacing(1.0).width(Fill);
         for item in &folder_items {
@@ -477,8 +480,38 @@ pub fn chat_list_context_menu_overlay<'a>(
                 .style(move |_, status| style::list_item_button(&palette, false, status)),
             );
         }
+        for folder in local_folders {
+            let checked = app.local_folders.contains(&account, folder.id, peer_id);
+            let check: Element<'a, Message> = if checked {
+                icon(Icon::Check, 16.0, accent).into()
+            } else {
+                space().width(Length::Fixed(16.0)).into()
+            };
+            folders = folders.push(
+                button(
+                    row![
+                        check,
+                        text(style::truncate_line(&folder.name, 20))
+                            .size(13)
+                            .color(primary),
+                        text("Local")
+                            .size(9)
+                            .font(style::font_semibold())
+                            .color(accent),
+                        space().width(Fill),
+                    ]
+                    .spacing(6.0)
+                    .align_y(Alignment::Center)
+                    .width(Fill),
+                )
+                .on_press(Message::ToggleChatListLocalFolder(peer_id, folder.id))
+                .padding(Padding::from([8.0, 10.0]))
+                .width(Fill)
+                .style(move |_, status| style::list_item_button(&palette, false, status)),
+            );
+        }
         let submenu = container(folders)
-            .width(Length::Fixed(200.0))
+            .width(Length::Fixed(224.0))
             .padding(Padding::from([6.0, 0.0]))
             .style(move |_| style::modal_card(&palette));
         // Align the submenu with the "Add to folder" row (5 rows + divider

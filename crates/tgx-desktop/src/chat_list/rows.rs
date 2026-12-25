@@ -8,6 +8,7 @@ use tgx_core::model::{
 use tgx_core::session::unix_timestamp;
 
 use crate::i18n::MessageKey;
+use crate::local_folders::LocalFolderId;
 
 pub const AVATAR_COLORS: [u32; 6] = [0x4A96D6, 0xD95D65, 0x52B052, 0xE28445, 0x8976D6, 0x45A8B8];
 
@@ -30,7 +31,10 @@ pub struct ChatRow {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderTab {
+    /// Remote Telegram folder id; `None` means All or a local folder.
     pub folder_id: Option<FolderId>,
+    /// Set for local-only folders managed on this device.
+    pub local_folder_id: Option<LocalFolderId>,
     pub title: String,
     pub chat_count: usize,
     pub unread_count: u32,
@@ -38,10 +42,16 @@ pub struct FolderTab {
 }
 
 impl FolderTab {
+    pub fn is_local(&self) -> bool {
+        self.local_folder_id.is_some()
+    }
+
+    pub fn is_all(&self) -> bool {
+        self.folder_id.is_none() && self.local_folder_id.is_none()
+    }
+
     pub fn title_key(&self) -> Option<MessageKey> {
-        self.folder_id
-            .is_none()
-            .then_some(MessageKey::MainFoldersAll)
+        self.is_all().then_some(MessageKey::MainFoldersAll)
     }
 }
 
@@ -112,6 +122,38 @@ pub fn row_for(
         pinned: dialog.pinned,
         muted,
         typing,
+        message_id: None,
+    }
+}
+
+/// Build a chat-row view model for a local-folder peer that is not an
+/// existing dialog (for example a public channel added by username without
+/// joining).
+pub fn local_peer_row_for(peer: &Peer) -> ChatRow {
+    let title = peer.display_name.trim().to_string();
+    let title = if title.is_empty() {
+        format!("Chat {}", peer.id.0)
+    } else {
+        title
+    };
+    let detail = peer
+        .username
+        .as_deref()
+        .filter(|username| !username.trim().is_empty())
+        .map(|username| format!("@{} · Not joined", username.trim()))
+        .unwrap_or_else(|| "Not joined".to_string());
+    ChatRow {
+        peer_id: peer.id,
+        title: title.clone(),
+        avatar_initials: avatar_initials(&title),
+        avatar_color: avatar_color(peer.id),
+        avatar_path: peer.avatar_ref.clone(),
+        last_message: detail,
+        last_message_time: None,
+        unread_count: 0,
+        pinned: false,
+        muted: false,
+        typing: false,
         message_id: None,
     }
 }

@@ -162,6 +162,7 @@ impl App {
         username: &str,
         peer: Option<Peer>,
     ) -> Vec<Command> {
+        let _ = self.handle_local_folder_peer_resolved(username, peer.as_ref());
         let normalized = username.trim().trim_start_matches('@');
         let Some(pending) = self.pending_link_resolution.clone() else {
             return Vec::new();

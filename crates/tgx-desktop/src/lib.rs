@@ -27,6 +27,7 @@ pub mod event_sync;
 pub mod fonts;
 pub mod i18n;
 pub mod layout;
+pub mod local_folders;
 pub mod main_shell;
 pub mod main_state;
 pub mod media;
@@ -90,6 +91,10 @@ pub use download_manager::{
 pub use error_boundary::{RecoveryAction, RecoveryOutcome, RecoveryScreen, StartupFailure};
 pub use i18n::{message_count, translate, translate_args, MessageKey, FALLBACK_LOCALE};
 pub use layout::{LayoutMode, LayoutPlan};
+pub use local_folders::{
+    LocalFolder, LocalFolderAddTarget, LocalFolderEntry, LocalFolderId, LocalFolderNotice,
+    LocalFoldersState, LOCAL_FOLDER_FILE_NAME,
+};
 pub use main_state::{
     ChatPaneState, InfoPanel, MainFocus, MainState, NarrowPane, PaneSet, ShortcutOutcome,
 };

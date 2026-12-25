@@ -205,12 +205,15 @@ impl Desktop {
                 return Task::none();
             };
             app.main.news.close();
-            if app.main.chat_list.dialog(peer_id).is_none() {
+            let local_only = app.main.chat_list.is_local_only_peer(peer_id);
+            if app.main.chat_list.dialog(peer_id).is_none() && !local_only {
                 if let Some(peer) = app.main.chat_list.peer(peer_id).cloned() {
                     app.ensure_chat_peer(peer);
                 }
             }
-            if app.main.chat_list.dialog(peer_id).is_none() {
+            if app.main.chat_list.dialog(peer_id).is_none()
+                && app.main.chat_list.peer(peer_id).is_none()
+            {
                 self.status_error = Some(MessageKey::MainChatNotFound);
                 return Task::none();
             }

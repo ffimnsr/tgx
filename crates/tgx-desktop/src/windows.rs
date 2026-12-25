@@ -15,6 +15,7 @@ use tgx_store::actor::StoreHandle;
 use crate::app::{App, BootStatus, ConfigForm, LogoutPrompt, Screen};
 use crate::auth::AuthFlow;
 use crate::bookmarks::{BookmarkState, BOOKMARK_FILE_NAME};
+use crate::local_folders::{LocalFoldersState, LOCAL_FOLDER_FILE_NAME};
 use crate::main_state::MainState;
 use crate::message_list::ChatHeaderState;
 use crate::passcode::PasscodeState;
@@ -461,6 +462,9 @@ impl App {
             notification_dispatcher: self.notification_dispatcher.clone(),
             storage: self.storage.clone(),
             bookmarks: BookmarkState::load(self.config_path.with_file_name(BOOKMARK_FILE_NAME)),
+            local_folders: LocalFoldersState::load(
+                self.config_path.with_file_name(LOCAL_FOLDER_FILE_NAME),
+            ),
             locale_catalog: self.locale_catalog.clone(),
             toasts: ToastQueue::default(),
             platform: PlatformServices::default(),
@@ -482,6 +486,7 @@ impl App {
             window_role: role,
         };
         app.sync_account_switcher();
+        app.sync_local_folders_to_chat_list();
         app
     }
 }

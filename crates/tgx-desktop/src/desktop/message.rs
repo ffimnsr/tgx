@@ -11,6 +11,7 @@ use tgx_desktop::chat_list::ChatSearchTab;
 use tgx_desktop::composer::formatting::{FormatStyle, SchedulePreset};
 use tgx_desktop::download_manager::{DownloadFilter, DownloadId};
 use tgx_desktop::i18n::MessageKey;
+use tgx_desktop::local_folders::LocalFolderId;
 use tgx_desktop::menu::SettingsSection;
 use tgx_desktop::message_list::{LinkTarget, MessageContextAction};
 use tgx_desktop::theme::{SystemTheme, ThemeMode};
@@ -183,6 +184,21 @@ pub enum Message {
     ExportBookmarks(BookmarkExportFormat),
     DismissBookmarkNotice,
     BookmarkOpenExportFolder,
+    OpenLocalFolders,
+    CloseLocalFolders,
+    ChooseLocalFolder(LocalFolderId),
+    LocalFolderNameInput(String),
+    LocalFolderCreate,
+    LocalFolderSelect(LocalFolderId),
+    LocalFolderRenameInput(String),
+    LocalFolderRename(LocalFolderId),
+    LocalFolderDelete(LocalFolderId),
+    LocalFolderAddInput(String),
+    LocalFolderAddSubmit,
+    LocalFolderRemovePeer(LocalFolderId, PeerId),
+    LocalFolderOpenEntry(PeerId),
+    ToggleChatListLocalFolder(PeerId, LocalFolderId),
+    DismissLocalFolderNotice,
     ToggleChatHeaderMenu,
     CloseChatHeaderMenu,
     OpenComments(MessageId),

@@ -172,6 +172,8 @@ pub fn drawer_overlay<'a>(
             bookmark_count.to_string()
         }
     });
+    let local_folder_count = app.active_local_folders().len();
+    let local_folders_badge = (local_folder_count > 0).then(|| local_folder_count.to_string());
     let pending_downloads =
         app.main.downloads.manager.active_count() + app.main.downloads.manager.queued_count();
     let downloads_badge = (pending_downloads > 0).then(|| {
@@ -187,6 +189,14 @@ pub fn drawer_overlay<'a>(
             Icon::Globe,
             app.label(MessageKey::MainMenuNews),
             Message::OpenNews,
+            palette,
+            None,
+        ))
+        .push(drawer_row_with_badge(
+            Icon::FolderOpen,
+            "Local folders".to_string(),
+            local_folders_badge,
+            Message::OpenLocalFolders,
             palette,
             None,
         ))
