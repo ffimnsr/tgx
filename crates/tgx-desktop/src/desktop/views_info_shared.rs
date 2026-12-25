@@ -325,7 +325,11 @@ fn files_subpage<'a>(state: &'a Desktop, palette: ThemePalette) -> Element<'a, M
         };
         if matches!(
             media.kind,
-            MediaKind::Photo | MediaKind::Video | MediaKind::Animation | MediaKind::Sticker
+            MediaKind::Link
+                | MediaKind::Photo
+                | MediaKind::Video
+                | MediaKind::Animation
+                | MediaKind::Sticker
         ) {
             continue;
         }

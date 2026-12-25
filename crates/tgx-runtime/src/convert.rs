@@ -331,15 +331,13 @@ pub(crate) fn convert_media(media: &GrammersMedia) -> Option<Media> {
         | GrammersMedia::Geo(_)
         | GrammersMedia::Dice(_)
         | GrammersMedia::Venue(_)
-        | GrammersMedia::GeoLive(_)
-        | GrammersMedia::WebPage(_) => {
+        | GrammersMedia::GeoLive(_) => {
             let kind = match media {
                 GrammersMedia::Contact(_) => MediaKind::Contact,
                 GrammersMedia::Poll(_) => MediaKind::Poll,
                 GrammersMedia::Geo(_) | GrammersMedia::GeoLive(_) => MediaKind::Location,
                 GrammersMedia::Dice(_) => MediaKind::Dice,
                 GrammersMedia::Venue(_) => MediaKind::Venue,
-                GrammersMedia::WebPage(_) => MediaKind::Link,
                 _ => MediaKind::Unknown,
             };
             Some(Media {
@@ -355,6 +353,9 @@ pub(crate) fn convert_media(media: &GrammersMedia) -> Option<Media> {
                 waveform: None,
             })
         }
+        // Web page previews are server-side link metadata, not attachments.
+        // Link-only messages stay plain text without a preview media card.
+        GrammersMedia::WebPage(_) => None,
         _ => Some(Media {
             id: MediaId("grammers".to_string()),
             kind: MediaKind::Unknown,
@@ -631,6 +632,23 @@ mod tests {
                 }],
             }]
         );
+    }
+
+    #[test]
+    fn web_page_link_preview_media_is_not_an_attachment() {
+        let webpage = GrammersMedia::WebPage(grammers_client::media::WebPage::from_raw_media(
+            tl::types::MessageMediaWebPage {
+                force_large_media: false,
+                force_small_media: false,
+                manual: false,
+                safe: false,
+                webpage: tl::enums::WebPage::Empty(tl::types::WebPageEmpty {
+                    id: 1,
+                    url: Some("https://t.me/avzzbv/143221".to_string()),
+                }),
+            },
+        ));
+        assert_eq!(convert_media(&webpage), None);
     }
 
     #[test]

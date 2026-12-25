@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use tgx_core::model::{Message, MessageId};
+use tgx_core::model::{MediaKind, Message, MessageId};
 
 use crate::i18n::MessageKey;
 
@@ -75,7 +75,7 @@ pub fn context_menu(message: &Message) -> MessageContextMenu {
     let can_download = message
         .media
         .as_ref()
-        .is_some_and(|media| media.downloadable);
+        .is_some_and(|media| media.downloadable && media.kind != MediaKind::Link);
     let items = vec![
         menu_item(MessageContextAction::Copy, has_text),
         menu_item(MessageContextAction::Reply, has_id && !service),

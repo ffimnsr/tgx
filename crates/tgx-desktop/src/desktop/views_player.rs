@@ -54,7 +54,7 @@ fn media_title_budget(has_viewer: bool, has_download: bool) -> f32 {
 pub(super) fn media_bubble_width(bubble: &MessageBubble) -> Option<Length> {
     let media = bubble.media.as_ref()?;
     match media.kind {
-        MediaKind::Sticker => None,
+        MediaKind::Sticker | MediaKind::Link => None,
         MediaKind::Photo | MediaKind::Video | MediaKind::Animation | MediaKind::VideoNote => {
             Some(Length::Fixed(style::MAX_BUBBLE_WIDTH))
         }
@@ -124,6 +124,9 @@ pub fn bubble_media_card<'a>(
     let Some(media) = bubble.media.as_ref() else {
         return space().into();
     };
+    if media.kind == MediaKind::Link {
+        return space().into();
+    }
     let peer_id = bubble.peer_id;
     let message_id = bubble.message_id;
     let secondary = style::color(palette.colors.text_secondary);

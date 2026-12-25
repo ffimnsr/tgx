@@ -397,6 +397,7 @@ impl RuntimeBackend for GrammersBackend {
             let peer_ref = backend.resolve_peer_ref(peer_id).await?;
             let mut input = InputMessage::new()
                 .text(text)
+                .link_preview(false)
                 .reply_to(reply_to.map(|id| id.0));
             let tl_entities = tgx_core::api::raw_tl_scheduled::to_tl_entities(&entities);
             if !tl_entities.is_empty() {

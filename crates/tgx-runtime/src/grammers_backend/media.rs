@@ -297,7 +297,11 @@ impl GrammersBackend {
         let client = self.client().await?;
         let peer_ref = self.resolve_peer_ref(peer_id).await?;
         client
-            .edit_message(peer_ref, message_id.0, InputMessage::new().text(text))
+            .edit_message(
+                peer_ref,
+                message_id.0,
+                InputMessage::new().text(text).link_preview(false),
+            )
             .await
             .map_err(invocation_error)?;
         let messages = client

@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use tgx_core::api::{Command, Event, HistoryDirection};
-use tgx_core::model::{LocalMessageId, Message, MessageId, PeerId, SendState};
+use tgx_core::model::{LocalMessageId, MediaKind, Message, MessageId, PeerId, SendState};
 
 use crate::chat_list::ChatListState;
 use crate::i18n::MessageKey;
@@ -215,7 +215,7 @@ impl MessageListState {
         {
             messages.sort_by(cmp_message);
         }
-        self.messages = messages;
+        self.messages = messages.into_iter().map(normalize_message).collect();
         self.cached_loaded = !self.messages.is_empty();
         self.scroll.set_item_count(self.messages.len());
         self.scroll.scroll_to_bottom();
@@ -694,6 +694,7 @@ impl MessageListState {
     }
 
     fn upsert_internal(&mut self, message: Message) -> UpsertChange {
+        let message = normalize_message(message);
         let existing_index = if let Some(local_id) = &message.local_id {
             self.messages.iter().position(|existing| {
                 existing.local_id.as_ref() == Some(local_id)
@@ -807,6 +808,19 @@ fn cmp_message(a: &Message, b: &Message) -> Ordering {
                 .map(|local| local.0.as_str())
                 .cmp(&b.local_id.as_ref().map(|local| local.0.as_str()))
         })
+}
+
+/// Legacy cached messages may still carry the old WebPage preview media kind.
+/// Strip it so links render as plain text with no preview card or download.
+fn normalize_message(mut message: Message) -> Message {
+    if message
+        .media
+        .as_ref()
+        .is_some_and(|media| media.kind == MediaKind::Link)
+    {
+        message.media = None;
+    }
+    message
 }
 
 fn infer_direction(existing: &[Message], incoming: &[Message]) -> HistoryDirection {

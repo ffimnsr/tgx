@@ -651,3 +651,29 @@ fn cached_record_conversion_preserves_group_and_service_metadata() {
     assert_eq!(message.grouped_id, Some(42));
     assert_eq!(message.service.as_deref(), Some("pinned"));
 }
+
+#[test]
+fn web_page_link_preview_media_is_stripped_from_history_state() {
+    let mut link_media = media();
+    link_media.kind = MediaKind::Link;
+
+    let mut cached = message(1, 1000, "https://t.me/avzzbv/143221");
+    cached.media = Some(link_media.clone());
+    let mut state = MessageListState::new();
+    state.select(PeerId(10));
+    state.apply_cached(PeerId(10), vec![cached]);
+    assert!(state.message(MessageId(1)).unwrap().media.is_none());
+
+    let mut incoming = message(2, 1001, "https://example.com");
+    incoming.media = Some(link_media.clone());
+    state.upsert_message(incoming);
+    assert!(state.message(MessageId(2)).unwrap().media.is_none());
+    assert!(state.media.get(MessageId(2)).is_none());
+
+    let mut raw = message(3, 1002, "link");
+    raw.media = Some(link_media);
+    let menu = context_menu(&raw);
+    assert!(!menu
+        .enabled_actions()
+        .contains(&MessageContextAction::Download));
+}

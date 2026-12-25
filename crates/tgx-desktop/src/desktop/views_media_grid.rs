@@ -261,6 +261,9 @@ pub(super) fn media_preview<'a>(
     shimmer_phase: f32,
     decode_priority: u64,
 ) -> Option<Element<'a, Message>> {
+    if media.kind == MediaKind::Link {
+        return None;
+    }
     let thumbnail = media
         .preview_path()
         .and_then(|path| style::cached_image_handle_prioritized(path, decode_priority));
