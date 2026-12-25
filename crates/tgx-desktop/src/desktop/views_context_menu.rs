@@ -3,10 +3,12 @@
 //! confirmation dialog for `CHAT-04`.
 
 use iced::widget::{
-    button, column, container, mouse_area, row, scrollable, space, stack, text, text_editor, Column,
+    button, column, container, mouse_area, row, scrollable, space, stack, text, text_editor,
+    Column, Row,
 };
-use iced::{Alignment, Border, Element, Fill, Length, Padding};
+use iced::{Alignment, Border, Color, Element, Fill, Length, Padding};
 
+use tgx_core::model::PeerKind;
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::message_list::MessageContextAction;
 use tgx_desktop::theme::ThemePalette;
@@ -14,6 +16,8 @@ use tgx_desktop::App;
 
 use super::icons::{icon, Icon};
 use super::style;
+use super::style_ui;
+use super::views_bubble_ui;
 use super::{Desktop, Message};
 
 /// Docked top action bar shown in `CHAT-04` when multi-message selection mode
@@ -65,8 +69,9 @@ pub fn selection_action_bar<'a>(
     )
 }
 
-/// Floating message context menu overlay triggered by right-clicking a bubble
-/// (or pressing its `⋯` button).
+/// Floating Telegram Desktop message context menu triggered by right-clicking
+/// a bubble: transparent backdrop, floating quick-reactions pill directly above
+/// the menu card, and cursor-anchored positioning clamped inside the viewport.
 pub fn message_context_menu_overlay<'a>(
     app: &'a App,
     palette: ThemePalette,
@@ -75,177 +80,314 @@ pub fn message_context_menu_overlay<'a>(
     let msg_id = menu.message_id;
     let primary = style::color(palette.colors.text_primary);
     let secondary = style::color(palette.colors.text_secondary);
-    let accent = style::color(palette.colors.accent);
     let danger = style::color(palette.colors.status_error);
 
-    let preview = app
+    let msg = app.main.chat_pane.message(msg_id);
+    let has_text = msg.is_some_and(|m| !m.text.trim().is_empty());
+    let has_link = app.message_link(msg_id).is_some();
+    let has_instant_view = msg.and_then(tgx_desktop::tools::message_url).is_some();
+    let is_channel = app
         .main
         .chat_pane
-        .message(msg_id)
-        .map(|m| {
-            let trimmed = m.text.trim();
-            if trimmed.is_empty() {
-                format!("Message #{}", msg_id.0)
-            } else {
-                style::truncate_line(trimmed, 34)
-            }
-        })
-        .unwrap_or_else(|| format!("Message #{}", msg_id.0));
+        .peer_id
+        .and_then(|id| app.main.chat_list.peer(id))
+        .is_some_and(|p| p.kind == PeerKind::Channel);
 
-    let has_text = app
-        .main
-        .chat_pane
-        .message(msg_id)
-        .is_some_and(|m| !m.text.trim().is_empty());
+    let enabled = |action: MessageContextAction| -> bool {
+        menu.items
+            .iter()
+            .any(|item| item.action == action && item.enabled)
+    };
 
-    let mut items = Column::new().spacing(2.0).width(Fill);
-    items = items
-        .push(
-            container(
-                row![
-                    text(preview)
-                        .size(12)
-                        .font(style::font_medium())
-                        .color(secondary)
-                        .width(Fill),
-                    button(icon(Icon::Close, 14.0, secondary))
-                        .on_press(Message::CloseMessageContextMenu)
-                        .padding(2.0)
-                        .style(move |_, status| style::icon_button(&palette, status)),
-                ]
-                .spacing(6.0)
-                .align_y(Alignment::Center)
-                .width(Fill),
-            )
-            .padding(Padding::from([4.0, 10.0])),
-        )
-        .push(style::divider_h(palette));
+    let mut items = Column::new().spacing(1.0).width(Fill);
 
+    if enabled(MessageContextAction::Reply) {
+        items = items.push(ctx_row(
+            Icon::Reply,
+            app.label(MessageKey::MainActionReply),
+            Message::RunMessageContextAction(msg_id, MessageContextAction::Reply),
+            secondary,
+            primary,
+            palette,
+        ));
+    }
+    if enabled(MessageContextAction::Edit) {
+        items = items.push(ctx_row(
+            Icon::Edit,
+            app.label(MessageKey::MainActionEdit),
+            Message::RunMessageContextAction(msg_id, MessageContextAction::Edit),
+            secondary,
+            primary,
+            palette,
+        ));
+    }
+    if enabled(MessageContextAction::Download) {
+        items = items.push(ctx_row(
+            Icon::Download,
+            "Save As...".to_string(),
+            Message::RunMessageContextAction(msg_id, MessageContextAction::Download),
+            secondary,
+            primary,
+            palette,
+        ));
+    }
+    if enabled(MessageContextAction::Copy) {
+        items = items.push(ctx_row(
+            Icon::Copy,
+            app.label(MessageKey::MainActionCopy),
+            Message::RunMessageContextAction(msg_id, MessageContextAction::Copy),
+            secondary,
+            primary,
+            palette,
+        ));
+    }
     if has_text {
-        items = items.push(
-            button(
-                row![
-                    icon(Icon::Edit, 15.0, secondary),
-                    text("Select Text...").size(13).color(primary),
-                    space().width(Fill),
-                ]
-                .spacing(10.0)
-                .align_y(Alignment::Center)
-                .width(Fill),
-            )
-            .on_press(Message::OpenSelectText(msg_id))
-            .padding(Padding::from([8.0, 12.0]))
-            .width(Fill)
-            .style(move |_, status| style::list_item_button(&palette, false, status)),
-        );
-        items = items.push(
-            button(
-                row![
-                    icon(Icon::Globe, 15.0, secondary),
-                    text("Translate message").size(13).color(primary),
-                    space().width(Fill),
-                ]
-                .spacing(10.0)
-                .align_y(Alignment::Center)
-                .width(Fill),
-            )
-            .on_press(Message::TranslateSelected(msg_id))
-            .padding(Padding::from([8.0, 12.0]))
-            .width(Fill)
-            .style(move |_, status| style::list_item_button(&palette, false, status)),
-        );
+        items = items.push(ctx_row(
+            Icon::Document,
+            "Select Text...".to_string(),
+            Message::OpenSelectText(msg_id),
+            secondary,
+            primary,
+            palette,
+        ));
+        items = items.push(ctx_row(
+            Icon::Globe,
+            "Translate".to_string(),
+            Message::TranslateSelected(msg_id),
+            secondary,
+            primary,
+            palette,
+        ));
+    }
+    if has_link {
+        let link_label = if is_channel {
+            "Copy Post Link"
+        } else {
+            "Copy Message Link"
+        };
+        items = items.push(ctx_row(
+            Icon::Link,
+            link_label.to_string(),
+            Message::CopyMessageLink(msg_id),
+            secondary,
+            primary,
+            palette,
+        ));
+    }
+    if has_instant_view {
+        items = items.push(ctx_row(
+            Icon::Info,
+            "Open Instant View".to_string(),
+            Message::OpenInstantView(msg_id),
+            secondary,
+            primary,
+            palette,
+        ));
+    }
+    if enabled(MessageContextAction::Forward) {
+        items = items.push(ctx_row(
+            Icon::Share,
+            app.label(MessageKey::MainActionForward),
+            Message::RunMessageContextAction(msg_id, MessageContextAction::Forward),
+            secondary,
+            primary,
+            palette,
+        ));
+    }
+    if enabled(MessageContextAction::Delete) {
+        items = items.push(ctx_row(
+            Icon::Trash,
+            app.label(MessageKey::MainActionDelete),
+            Message::RunMessageContextAction(msg_id, MessageContextAction::Delete),
+            danger,
+            danger,
+            palette,
+        ));
+    }
+    if enabled(MessageContextAction::Select) {
+        items = items.push(ctx_row(
+            Icon::Check,
+            app.label(MessageKey::MainActionSelect),
+            Message::RunMessageContextAction(msg_id, MessageContextAction::Select),
+            secondary,
+            primary,
+            palette,
+        ));
     }
 
-    if app.message_link(msg_id).is_some() {
-        items = items.push(
-            button(
-                row![
-                    icon(Icon::Document, 15.0, secondary),
-                    text("Copy Message Link").size(13).color(primary),
-                    space().width(Fill),
-                ]
-                .spacing(10.0)
-                .align_y(Alignment::Center)
-                .width(Fill),
-            )
-            .on_press(Message::CopyMessageLink(msg_id))
-            .padding(Padding::from([8.0, 12.0]))
-            .width(Fill)
-            .style(move |_, status| style::list_item_button(&palette, false, status)),
-        );
-    }
+    let menu_card = container(items)
+        .width(Length::Fixed(214.0))
+        .padding(Padding::from([6.0, 0.0]))
+        .style(move |_| style::modal_card(&palette));
 
-    if app
-        .main
-        .chat_pane
-        .message(msg_id)
-        .and_then(tgx_desktop::tools::message_url)
-        .is_some()
-    {
-        items = items.push(
-            button(
-                row![
-                    icon(Icon::Globe, 15.0, accent),
-                    text("Open Instant View").size(13).color(primary),
-                    space().width(Fill),
-                ]
-                .spacing(10.0)
-                .align_y(Alignment::Center)
-                .width(Fill),
-            )
-            .on_press(Message::OpenInstantView(msg_id))
-            .padding(Padding::from([8.0, 12.0]))
-            .width(Fill)
-            .style(move |_, status| style::list_item_button(&palette, false, status)),
-        );
-    }
-
-    for item in &menu.items {
-        if !item.enabled {
-            continue;
+    let mut popup_col = Column::new().spacing(6.0);
+    let mut y_offset = 0.0;
+    if msg_id.0 > 0 {
+        let mut pill_row = Row::new().spacing(2.0).align_y(Alignment::Center);
+        for reaction in app.main.community.reaction_choices().into_iter().take(6) {
+            let label = reaction.label();
+            pill_row = pill_row.push(
+                button(text(label).size(18).color(primary))
+                    .on_press(Message::PickReaction(msg_id, reaction))
+                    .padding(Padding::from([4.0, 6.0]))
+                    .style(move |_, status| style::icon_button(&palette, status)),
+            );
         }
-        let action = item.action;
-        let label = app.label(item.label_key);
-        let is_delete = action == MessageContextAction::Delete;
-        let tint = if is_delete { danger } else { secondary };
-        let text_color = if is_delete { danger } else { primary };
-        let glyph = match action {
-            MessageContextAction::Copy => Icon::Document,
-            MessageContextAction::Reply => Icon::Reply,
-            MessageContextAction::Edit => Icon::Edit,
-            MessageContextAction::Forward => Icon::Send,
-            MessageContextAction::Delete => Icon::Close,
-            MessageContextAction::Download => Icon::Download,
-            MessageContextAction::Select => Icon::Check,
+        pill_row = pill_row.push(
+            button(icon(Icon::ChevronDown, 15.0, secondary))
+                .on_press(Message::OpenReactionPicker(msg_id))
+                .padding(6.0)
+                .style(move |_, status| style::icon_button(&palette, status)),
+        );
+        let pill = container(pill_row)
+            .padding(Padding::from([4.0, 8.0]))
+            .style(move |_| {
+                let mut st = style::modal_card(&palette);
+                st.border = st.border.rounded(22.0);
+                st
+            });
+        popup_col = popup_col.push(pill);
+        y_offset = 50.0;
+    }
+    popup_col = popup_col.push(menu_card);
+
+    let backdrop = mouse_area(container(space()).width(Fill).height(Fill))
+        .on_press(Message::CloseMessageContextMenu);
+
+    let anchored = views_bubble_ui::anchored_popup(menu.anchor, y_offset, popup_col);
+    Some(stack![backdrop, anchored].width(Fill).height(Fill).into())
+}
+
+fn ctx_row<'a>(
+    glyph: Icon,
+    label: String,
+    on_press: Message,
+    icon_tint: Color,
+    text_color: Color,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    button(
+        row![
+            icon(glyph, 17.0, icon_tint),
+            text(label).size(13).color(text_color),
+            space().width(Fill),
+        ]
+        .spacing(14.0)
+        .align_y(Alignment::Center)
+        .width(Fill),
+    )
+    .on_press(on_press)
+    .padding(Padding::from([8.0, 14.0]))
+    .width(Fill)
+    .style(move |_, status| style::list_item_button(&palette, false, status))
+    .into()
+}
+
+/// Telegram Desktop chat header `⋮` overflow dropdown menu.
+pub fn chat_header_menu_overlay<'a>(
+    app: &'a App,
+    palette: ThemePalette,
+) -> Option<Element<'a, Message>> {
+    if !app.main.header.menu_open {
+        return None;
+    }
+    let peer_id = app.main.chat_pane.peer_id?;
+    let peer = app.main.chat_list.peer(peer_id);
+    let primary = style::color(palette.colors.text_primary);
+    let secondary = style::color(palette.colors.text_secondary);
+    let danger = style::color(palette.colors.status_error);
+    let is_group = peer.is_some_and(|p| {
+        matches!(
+            p.kind,
+            PeerKind::Group | PeerKind::Supergroup | PeerKind::Channel
+        )
+    });
+    let is_channel = peer.is_some_and(|p| p.kind == PeerKind::Channel);
+    let joined = peer.is_none_or(|p| !p.is_unjoined_channel());
+
+    let mut items = Column::new().spacing(1.0).width(Fill);
+    items = items.push(ctx_row(
+        Icon::InfoSidebar,
+        if app.main.info_panel.is_some() {
+            "Hide Chat Info".to_string()
+        } else {
+            "Show Chat Info".to_string()
+        },
+        Message::ToggleInfoPanel,
+        secondary,
+        primary,
+        palette,
+    ));
+    items = items.push(ctx_row(
+        Icon::Clock,
+        "Scheduled Messages".to_string(),
+        Message::ToggleScheduledPanel,
+        secondary,
+        primary,
+        palette,
+    ));
+    if app.main.chat_pane.has_more_older {
+        items = items.push(ctx_row(
+            Icon::Refresh,
+            "Load Earlier Messages".to_string(),
+            Message::LoadOlder,
+            secondary,
+            primary,
+            palette,
+        ));
+    }
+    if is_group && joined {
+        items = items.push(style::divider_h(palette));
+        let leave_label = if is_channel {
+            "Leave channel"
+        } else {
+            "Leave group"
         };
         items = items.push(
             button(
                 row![
-                    icon(glyph, 15.0, tint),
-                    text(label).size(13).color(text_color),
+                    icon(Icon::Logout, 17.0, danger),
+                    text(leave_label).size(13).color(danger),
                     space().width(Fill),
                 ]
-                .spacing(10.0)
+                .spacing(14.0)
                 .align_y(Alignment::Center)
                 .width(Fill),
             )
-            .on_press(Message::RunMessageContextAction(msg_id, action))
-            .padding(Padding::from([8.0, 12.0]))
+            .on_press(Message::AdminLeave)
+            .padding(Padding::from([8.0, 14.0]))
             .width(Fill)
-            .style(move |_, status| style::list_item_button(&palette, false, status)),
+            .style(move |_, status| style_ui::info_danger_row(&palette, status)),
         );
     }
 
     let card = container(items)
-        .width(Length::Fixed(248.0))
-        .padding(Padding::from([6.0, 4.0]))
+        .width(Length::Fixed(218.0))
+        .padding(Padding::from([6.0, 0.0]))
         .style(move |_| style::modal_card(&palette));
 
-    Some(centered_overlay(
-        card.into(),
-        Message::CloseMessageContextMenu,
-        palette,
-    ))
+    let right_margin = if app.main.info_panel.is_some()
+        && app.main.layout.info_panel == tgx_desktop::layout::InfoPanelPlacement::Side
+    {
+        style::INFO_PANEL_WIDTH + 14.0
+    } else {
+        14.0
+    };
+
+    let backdrop = mouse_area(container(space()).width(Fill).height(Fill))
+        .on_press(Message::CloseChatHeaderMenu);
+    let positioned = container(card)
+        .width(Fill)
+        .height(Fill)
+        .align_top(Fill)
+        .align_right(Fill)
+        .padding(Padding {
+            top: style::HEADER_HEIGHT + 4.0,
+            right: right_margin,
+            bottom: 12.0,
+            left: 12.0,
+        });
+    Some(stack![backdrop, positioned].width(Fill).height(Fill).into())
 }
 
 /// Read-only selectable text inspector using `iced::widget::text_editor` so

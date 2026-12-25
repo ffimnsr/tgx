@@ -2,10 +2,10 @@
 //! mini-player bar, and full-screen Media Viewer with RGBA video rendering and
 //! progressive streaming playback controls (TD-402 / TD-415).
 
-use iced::widget::{button, column, container, image, row, space, stack, text, Row};
-use iced::{Alignment, Border, Color, ContentFit, Element, Fill, Length, Padding};
+use iced::widget::{button, column, container, row, space, stack, text, Row};
+use iced::{Alignment, Border, Color, Element, Fill, Length, Padding};
 
-use tgx_core::model::{MediaKind, MessageId, PeerKind};
+use tgx_core::model::{MediaKind, MessageId};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::media::format_size;
 use tgx_desktop::media::player::{format_media_time, PlaybackSnapshot, PlaybackStatus};
@@ -17,7 +17,7 @@ use tgx_desktop::App;
 use super::icons::{icon, Icon};
 use super::style;
 use super::style_ui;
-use super::views_messages::{align_bubble, bubble_footer, with_floating_share};
+use super::views_media_grid::{media_preview, HERO_MEDIA_HEIGHT};
 use super::{Desktop, Message};
 
 const DOC_BUBBLE_WIDTH: f32 = 340.0;
@@ -60,218 +60,6 @@ pub(super) fn media_bubble_width(bubble: &MessageBubble) -> Option<Length> {
         }
         _ => Some(Length::Fixed(DOC_BUBBLE_WIDTH)),
     }
-}
-
-/// Render a media card inside a message bubble:
-/// - Photos open the Photo Viewer
-/// - Audio / Voice render inline playback controls (play/pause, progress, time)
-/// - Video / Animation / VideoNote render play button launching the Video Viewer
-/// - Documents retain explicit download/save behavior
-pub fn album_row<'a>(
-    bubbles: &'a [MessageBubble],
-    app: &'a App,
-    palette: ThemePalette,
-    show_sender: bool,
-    shimmer_phase: f32,
-    decode_priority: u64,
-    show_actions: bool,
-) -> Element<'a, Message> {
-    let Some(first) = bubbles.first() else {
-        return space().into();
-    };
-    let outbound = first.header.outbound;
-
-    let mut grid = column![].spacing(3.0).width(Fill);
-    grid = grid.push(album_tile(
-        first,
-        palette,
-        Fill,
-        HERO_MEDIA_HEIGHT,
-        shimmer_phase,
-        decode_priority,
-    ));
-    let tail = &bubbles[1..];
-    let chunk_size = if tail.len() == 3 || tail.len() >= 5 {
-        3
-    } else {
-        2
-    };
-    for chunk in tail.chunks(chunk_size) {
-        let mut r = row![].spacing(3.0).width(Fill);
-        for item in chunk {
-            r = r.push(album_tile(
-                item,
-                palette,
-                Length::FillPortion(1),
-                GRID_MEDIA_HEIGHT,
-                shimmer_phase,
-                decode_priority,
-            ));
-        }
-        grid = grid.push(r);
-    }
-
-    let caption: Option<std::borrow::Cow<'a, str>> = bubbles.iter().find_map(|b| {
-        if b.rich_text.is_empty() {
-            return None;
-        }
-        match b.rich_text.single_plain_text() {
-            Some(text) if !text.is_empty() => Some(std::borrow::Cow::Borrowed(text)),
-            Some(_) => None,
-            None => {
-                let text = b.rich_text.plain_text();
-                (!text.is_empty()).then_some(std::borrow::Cow::Owned(text))
-            }
-        }
-    });
-
-    let is_channel = app
-        .main
-        .chat_list
-        .peer(first.peer_id)
-        .is_some_and(|peer| peer.kind == PeerKind::Channel);
-    let mut inner = column![].spacing(6.0).width(Fill);
-    if !outbound && (show_sender || is_channel) {
-        let sender_color = if is_channel {
-            style::color(palette.colors.accent)
-        } else {
-            style::color(first.header.avatar_color)
-        };
-        inner = inner.push(
-            text(first.header.sender_name.as_str())
-                .size(13)
-                .font(style::font_semibold())
-                .color(sender_color),
-        );
-    }
-    inner = inner.push(grid);
-    if let Some(caption) = caption {
-        inner = inner.push(text(caption).size(14));
-    }
-    inner = inner.push(
-        container(bubble_footer(first, app, palette, show_actions))
-            .width(Fill)
-            .align_x(Alignment::End),
-    );
-
-    let bubble_el: Element<'a, Message> = container(inner)
-        .padding(Padding::from([8.0, 10.0]))
-        .width(Length::Fixed(style::MAX_BUBBLE_WIDTH))
-        .max_width(style::MAX_BUBBLE_WIDTH)
-        .style(move |_| style::bubble(&palette, outbound))
-        .into();
-    let wrapped = if show_actions && !outbound && first.message_id.0 > 0 {
-        with_floating_share(bubble_el, first.message_id, palette)
-    } else {
-        bubble_el
-    };
-
-    align_bubble(wrapped, first, outbound, show_sender)
-}
-
-const HERO_MEDIA_HEIGHT: f32 = 240.0;
-const GRID_MEDIA_HEIGHT: f32 = 120.0;
-
-fn album_tile<'a>(
-    item: &'a MessageBubble,
-    palette: ThemePalette,
-    width: Length,
-    height: f32,
-    shimmer_phase: f32,
-    decode_priority: u64,
-) -> Element<'a, Message> {
-    let media = item.media.as_ref();
-    let playable = media.is_some_and(|media| is_video_kind(media.kind));
-    let thumbnail = media
-        .and_then(|media| media.preview_path())
-        .and_then(|path| style::cached_image_handle_prioritized(path, decode_priority));
-    let loading = media.is_some_and(super::shimmer::preview_loading);
-    let visual: Element<'a, Message> = if let Some(handle) = thumbnail {
-        image(handle)
-            .width(Fill)
-            .height(Length::Fixed(height))
-            .content_fit(ContentFit::Cover)
-            .border_radius(8.0)
-            .into()
-    } else {
-        super::shimmer::media_skeleton(
-            Fill,
-            Length::Fixed(height),
-            palette,
-            shimmer_phase,
-            loading,
-            8.0,
-        )
-    };
-    let visual = if playable {
-        with_video_overlay(visual, height, media, height >= HERO_MEDIA_HEIGHT)
-    } else {
-        visual
-    };
-    let on_press = if playable {
-        Message::PlayMedia(item.message_id)
-    } else {
-        Message::OpenPhotoViewer(item.message_id)
-    };
-    button(visual)
-        .on_press(on_press)
-        .padding(0)
-        .width(width)
-        .style(|_, _| button::Style::default())
-        .into()
-}
-
-fn media_preview<'a>(
-    media: &MediaViewState,
-    width: Length,
-    height: f32,
-    palette: ThemePalette,
-    on_press: Message,
-    shimmer_phase: f32,
-    decode_priority: u64,
-) -> Option<Element<'a, Message>> {
-    let thumbnail = media
-        .preview_path()
-        .and_then(|path| style::cached_image_handle_prioritized(path, decode_priority));
-    let visual: Element<'a, Message> = if let Some(handle) = thumbnail {
-        image(handle)
-            .width(width)
-            .height(Length::Fixed(height))
-            .content_fit(ContentFit::Cover)
-            .border_radius(8.0)
-            .into()
-    } else if matches!(media.kind, MediaKind::Audio | MediaKind::Voice) {
-        return None;
-    } else {
-        super::shimmer::media_skeleton(
-            width,
-            Length::Fixed(height),
-            palette,
-            shimmer_phase,
-            super::shimmer::preview_loading(media),
-            8.0,
-        )
-    };
-    let preview = if is_video_kind(media.kind) {
-        with_video_overlay(visual, height, Some(media), true)
-    } else {
-        visual
-    };
-    Some(
-        button(preview)
-            .on_press(on_press)
-            .padding(0)
-            .width(Fill)
-            .style(|_, _| button::Style::default())
-            .into(),
-    )
-}
-
-fn is_video_kind(kind: MediaKind) -> bool {
-    matches!(
-        kind,
-        MediaKind::Video | MediaKind::Animation | MediaKind::VideoNote
-    )
 }
 
 /// Download status text and icon button shown near the viewer close button.
@@ -323,85 +111,6 @@ pub(super) fn viewer_download_button<'a>(
         .style(move |_, status| style::rail_button(&palette, false, status))
         .into();
     (status, download_button)
-}
-
-fn with_video_overlay<'a>(
-    visual: Element<'a, Message>,
-    height: f32,
-    media: Option<&MediaViewState>,
-    show_size: bool,
-) -> Element<'a, Message> {
-    let play_size = if height >= HERO_MEDIA_HEIGHT {
-        48.0
-    } else {
-        34.0
-    };
-    let play_icon_size = if height >= HERO_MEDIA_HEIGHT {
-        20.0
-    } else {
-        14.0
-    };
-    let play = container(icon(Icon::Play, play_icon_size, Color::WHITE))
-        .center_x(Length::Fixed(play_size))
-        .center_y(Length::Fixed(play_size))
-        .style(move |_| {
-            container::Style::default()
-                .background(Color::from_rgba(0.0, 0.0, 0.0, 0.52))
-                .border(iced::Border::default().rounded(play_size / 2.0))
-        });
-
-    let mut layers: Vec<Element<'a, Message>> = vec![
-        visual,
-        container(play)
-            .width(Fill)
-            .height(Length::Fixed(height))
-            .center_x(Fill)
-            .center_y(Fill)
-            .into(),
-    ];
-
-    if let Some(media) = media {
-        let dur = media.duration.map(|s| format_media_time(s as f64));
-        let size = show_size.then(|| format_size(media.size));
-        if dur.is_some() || size.is_some() {
-            let mut lines = column![].spacing(1.0);
-            if let Some(dur) = dur {
-                lines = lines.push(
-                    text(dur)
-                        .size(11)
-                        .font(style::font_semibold())
-                        .color(Color::WHITE),
-                );
-            }
-            if let Some(size) = size {
-                lines = lines.push(
-                    text(size)
-                        .size(10)
-                        .color(Color::from_rgba(1.0, 1.0, 1.0, 0.86)),
-                );
-            }
-            let downloaded = matches!(media.phase, MediaPhase::Downloaded { .. });
-            let mut pill_row = row![].spacing(6.0).align_y(Alignment::Center);
-            if show_size && !downloaded {
-                pill_row = pill_row.push(icon(Icon::Download, 13.0, Color::WHITE));
-            }
-            pill_row = pill_row.push(lines);
-            let badge = container(pill_row)
-                .padding(Padding::from([4.0, 8.0]))
-                .style(|_| style_ui::media_overlay_badge());
-            layers.push(
-                container(badge)
-                    .width(Fill)
-                    .height(Length::Fixed(height))
-                    .align_left(Fill)
-                    .align_top(Fill)
-                    .padding(8.0)
-                    .into(),
-            );
-        }
-    }
-
-    stack(layers).into()
 }
 
 pub fn bubble_media_card<'a>(
@@ -564,9 +273,32 @@ pub fn bubble_media_card<'a>(
         ) {
             card = card.push(preview);
         }
-        return card
-            .push(controls.padding(Padding::from([4.0, 0.0])))
-            .into();
+        // Telegram Desktop renders idle video thumbnails cleanly without an extra
+        // control strip underneath; show playback controls for audio/voice or
+        // whenever a video is actively playing/buffering.
+        if is_audio || active {
+            let pad = if is_video {
+                Padding::from([6.0, 12.0])
+            } else {
+                Padding::from([4.0, 0.0])
+            };
+            card = card.push(controls.padding(pad));
+        }
+        return card.into();
+    }
+
+    if is_photo {
+        if let Some(preview) = media_preview(
+            media,
+            Fill,
+            HERO_MEDIA_HEIGHT,
+            palette,
+            Message::OpenPhotoViewer(message_id),
+            shimmer_phase,
+            decode_priority,
+        ) {
+            return preview;
+        }
     }
 
     let badge_icon = match (&media.phase, is_photo) {

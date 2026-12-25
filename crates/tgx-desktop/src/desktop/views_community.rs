@@ -29,6 +29,9 @@ pub fn reaction_chips<'a>(
     }
     let community = &app.main.community;
     let open = community.is_reaction_picker_open(message_id);
+    if reactions.is_empty() && !open {
+        return space().into();
+    }
     let secondary = style::color(palette.colors.text_secondary);
     let accent = style::color(palette.colors.accent);
 

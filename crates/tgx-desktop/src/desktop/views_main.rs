@@ -132,6 +132,10 @@ pub fn main_view<'a>(
         layers.push(ctx_menu);
     }
 
+    if let Some(header_menu) = views_context_menu::chat_header_menu_overlay(app, palette) {
+        layers.push(header_menu);
+    }
+
     if let Some(select_modal) = views_context_menu::select_text_modal(state, palette) {
         layers.push(select_modal);
     }

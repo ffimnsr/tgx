@@ -25,6 +25,7 @@ mod thumbnail_scheduler;
 mod view;
 mod views_auth;
 mod views_bots;
+mod views_bubble_ui;
 mod views_chat;
 mod views_chat_list;
 mod views_comments;
@@ -35,6 +36,8 @@ mod views_drawer;
 mod views_info;
 mod views_info_shared;
 mod views_main;
+mod views_media_grid;
+mod views_message_tail;
 mod views_messages;
 mod views_news;
 mod views_overlays;
@@ -522,6 +525,40 @@ impl Desktop {
                 }
                 None => Task::none(),
             },
+            Message::OpenMessageContextMenuAt(message_id, x, y) => {
+                if let Some(app) = self.app.as_mut() {
+                    app.main.header.close_menu();
+                    let _ = app.open_message_context_menu(message_id);
+                    if let Some(menu) = app.main.chat_pane.context_menu.as_mut() {
+                        menu.anchor = Some((x, y));
+                    }
+                }
+                Task::none()
+            }
+            Message::ToggleChatHeaderMenu => {
+                if let Some(app) = self.app.as_mut() {
+                    app.main.chat_pane.close_context_menu();
+                    app.main.header.toggle_menu();
+                }
+                Task::none()
+            }
+            Message::CloseChatHeaderMenu => {
+                if let Some(app) = self.app.as_mut() {
+                    app.main.header.close_menu();
+                }
+                Task::none()
+            }
+            Message::EscapePressed
+                if self
+                    .app
+                    .as_ref()
+                    .is_some_and(|app| app.main.header.menu_open) =>
+            {
+                if let Some(app) = self.app.as_mut() {
+                    app.main.header.close_menu();
+                }
+                Task::none()
+            }
             Message::CopyText(text) => self.copy_text_task(text),
             other => {
                 let sync = self.handle_sync_message(other);

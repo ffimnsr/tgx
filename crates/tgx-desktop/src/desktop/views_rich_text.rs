@@ -47,12 +47,7 @@ pub fn rich_message_body<'a>(
                 ..tgx_desktop::fonts::ui_font()
             });
         }
-        if rich_span.style.underline
-            || rich_span.style.link
-            || rich_span.style.mention
-            || rich_span.style.hashtag
-            || rich_span.style.command
-        {
+        if rich_span.style.underline {
             sp = sp.underline(true);
         }
         if rich_span.style.strikethrough {
@@ -95,20 +90,34 @@ pub fn rich_message_body<'a>(
     };
 
     let decorated: Element<'a, Message> = if has_blockquote {
-        row![
-            container(iced::widget::space().width(Length::Fixed(3.0)))
-                .height(Length::Shrink)
-                .style(move |_| container::Style {
-                    background: Some(iced::Background::Color(accent)),
-                    border: Border {
-                        radius: 2.0.into(),
+        let quote_bg = style::color_alpha(
+            palette.colors.accent,
+            if style::is_dark(&palette) { 0.14 } else { 0.09 },
+        );
+        container(
+            row![
+                container(iced::widget::space().width(Length::Fixed(3.0)))
+                    .height(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: Some(iced::Background::Color(accent)),
+                        border: Border {
+                            radius: 2.0.into(),
+                            ..Default::default()
+                        },
                         ..Default::default()
-                    },
-                    ..Default::default()
-                }),
-            container(body).padding(Padding::from([2.0, 6.0])),
-        ]
-        .spacing(4.0)
+                    }),
+                container(body)
+                    .padding(Padding::from([4.0, 8.0]))
+                    .width(Length::Fill),
+                container(text("❞").size(12).color(accent)).padding(Padding::from([2.0, 6.0])),
+            ]
+            .spacing(2.0),
+        )
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(quote_bg)),
+            border: Border::default().rounded(6.0),
+            ..Default::default()
+        })
         .into()
     } else {
         body

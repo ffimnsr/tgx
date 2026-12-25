@@ -1,16 +1,12 @@
 //! Chat message row rendering: service/date separators, aligned bubbles,
 //! reply quotes, media cards, inline keyboards, and compact footers.
 
-use iced::advanced::layout;
-use iced::advanced::widget::{tree, Operation, Tree, Widget};
-use iced::advanced::{mouse, renderer, Clipboard, Layout, Shell};
-use iced::widget::{button, column, container, image, mouse_area, row, space, text, Column, Row};
-use iced::{
-    Alignment, Color, Element, Event, Fill, Length, Padding, Point, Rectangle, Size, Theme,
+use iced::widget::{
+    button, column, container, image, mouse_area, row, space, stack, text, Column, Row,
 };
+use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
-use tgx_core::model::{ChatMemberRole, MediaKind, PeerKind, SendState};
-use tgx_desktop::comments::comments_label;
+use tgx_core::model::{ChatMemberRole, MediaKind, MessageId, PeerKind, SendState};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::message_list::{MessageBubble, MessageContextAction, MessageListItem};
 use tgx_desktop::theme::ThemePalette;
@@ -20,328 +16,15 @@ use super::icons::{icon, Icon};
 use super::style;
 use super::style_ui;
 use super::views_bots::inline_keyboard_view;
+use super::views_bubble_ui;
 use super::views_community;
-use super::views_player::{album_row, bubble_media_card, media_bubble_width};
+use super::views_media_grid::album_row;
+use super::views_message_tail::MessageTail;
+use super::views_player::{bubble_media_card, media_bubble_width};
 use super::views_rich_text::rich_message_body;
 use super::views_tools;
 use super::Desktop;
 use super::Message;
-
-/// Stacks bubble content, a footer row (reaction chips left, metadata right),
-/// and optional trailing widgets (reaction picker, translations, inline
-/// keyboards) while keeping the bubble width equal to the widest section.
-struct MessageTail<'a, Message> {
-    content: Element<'a, Message>,
-    reactions: Element<'a, Message>,
-    footer: Element<'a, Message>,
-    trailing: Element<'a, Message>,
-    spacing: f32,
-}
-
-impl<'a, Message: 'a> MessageTail<'a, Message> {
-    fn new(
-        content: impl Into<Element<'a, Message>>,
-        reactions: impl Into<Element<'a, Message>>,
-        footer: impl Into<Element<'a, Message>>,
-        trailing: impl Into<Element<'a, Message>>,
-        spacing: f32,
-    ) -> Self {
-        Self {
-            content: content.into(),
-            reactions: reactions.into(),
-            footer: footer.into(),
-            trailing: trailing.into(),
-            spacing,
-        }
-    }
-}
-
-impl<'a, Message: 'a> From<MessageTail<'a, Message>> for Element<'a, Message> {
-    fn from(tail: MessageTail<'a, Message>) -> Self {
-        Element::new(tail)
-    }
-}
-
-fn children_layouts<'b>(layout: Layout<'b>) -> [Layout<'b>; 4] {
-    let mut children = layout.children();
-    [
-        children.next().expect("content layout"),
-        children.next().expect("reactions layout"),
-        children.next().expect("footer layout"),
-        children.next().expect("trailing layout"),
-    ]
-}
-
-impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for MessageTail<'a, Message> {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::stateless()
-    }
-
-    fn state(&self) -> tree::State {
-        tree::State::None
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![
-            Tree::new(&self.content),
-            Tree::new(&self.reactions),
-            Tree::new(&self.footer),
-            Tree::new(&self.trailing),
-        ]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(&[&self.content, &self.reactions, &self.footer, &self.trailing]);
-    }
-
-    fn size(&self) -> Size<Length> {
-        Size::new(Length::Shrink, Length::Shrink)
-    }
-
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &iced::Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        let content = self
-            .content
-            .as_widget_mut()
-            .layout(&mut tree.children[0], renderer, limits);
-        let reactions =
-            self.reactions
-                .as_widget_mut()
-                .layout(&mut tree.children[1], renderer, limits);
-        let footer = self
-            .footer
-            .as_widget_mut()
-            .layout(&mut tree.children[2], renderer, limits);
-        let trailing =
-            self.trailing
-                .as_widget_mut()
-                .layout(&mut tree.children[3], renderer, limits);
-
-        let content_size = content.size();
-        let reactions_size = reactions.size();
-        let footer_size = footer.size();
-        let trailing_size = trailing.size();
-        let reactions_present = reactions_size.width > 0.0 && reactions_size.height > 0.0;
-        let footer_present = footer_size.width > 0.0 && footer_size.height > 0.0;
-        let bottom_row_width = if reactions_present && footer_present {
-            reactions_size.width + self.spacing + footer_size.width
-        } else {
-            reactions_size.width.max(footer_size.width)
-        };
-        let width = content_size
-            .width
-            .max(bottom_row_width)
-            .max(trailing_size.width)
-            .min(limits.max().width);
-
-        let bottom_row_height = reactions_size.height.max(footer_size.height);
-        let content_gap = if content_size.height > 0.0 && bottom_row_height > 0.0 {
-            self.spacing
-        } else {
-            0.0
-        };
-        let trailing_gap = if bottom_row_height > 0.0 && trailing_size.height > 0.0 {
-            self.spacing
-        } else {
-            0.0
-        };
-        let footer_y = content_size.height + content_gap;
-        let reactions_y = footer_y + ((bottom_row_height - reactions_size.height).max(0.0) / 2.0);
-        let meta_x = (width - footer_size.width).max(0.0);
-        let meta_y = footer_y + ((bottom_row_height - footer_size.height).max(0.0) / 2.0);
-        let trailing_y = footer_y + bottom_row_height + trailing_gap;
-        let height = trailing_y + trailing_size.height;
-
-        layout::Node::with_children(
-            Size::new(width, height),
-            vec![
-                content,
-                reactions.move_to(Point::new(0.0, reactions_y)),
-                footer.move_to(Point::new(meta_x, meta_y)),
-                trailing.move_to(Point::new(0.0, trailing_y)),
-            ],
-        )
-    }
-
-    fn operate(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &iced::Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        operation.container(None, layout.bounds());
-        operation.traverse(&mut |operation| {
-            let layouts = children_layouts(layout);
-            self.content.as_widget_mut().operate(
-                &mut tree.children[0],
-                layouts[0],
-                renderer,
-                operation,
-            );
-            self.reactions.as_widget_mut().operate(
-                &mut tree.children[1],
-                layouts[1],
-                renderer,
-                operation,
-            );
-            self.footer.as_widget_mut().operate(
-                &mut tree.children[2],
-                layouts[2],
-                renderer,
-                operation,
-            );
-            self.trailing.as_widget_mut().operate(
-                &mut tree.children[3],
-                layouts[3],
-                renderer,
-                operation,
-            );
-        });
-    }
-
-    fn update(
-        &mut self,
-        tree: &mut Tree,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &iced::Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) {
-        let layouts = children_layouts(layout);
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
-            event,
-            layouts[0],
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
-        );
-        self.reactions.as_widget_mut().update(
-            &mut tree.children[1],
-            event,
-            layouts[1],
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
-        );
-        self.footer.as_widget_mut().update(
-            &mut tree.children[2],
-            event,
-            layouts[2],
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
-        );
-        self.trailing.as_widget_mut().update(
-            &mut tree.children[3],
-            event,
-            layouts[3],
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
-        );
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &iced::Renderer,
-    ) -> mouse::Interaction {
-        let layouts = children_layouts(layout);
-        self.content
-            .as_widget()
-            .mouse_interaction(&tree.children[0], layouts[0], cursor, viewport, renderer)
-            .max(self.reactions.as_widget().mouse_interaction(
-                &tree.children[1],
-                layouts[1],
-                cursor,
-                viewport,
-                renderer,
-            ))
-            .max(self.footer.as_widget().mouse_interaction(
-                &tree.children[2],
-                layouts[2],
-                cursor,
-                viewport,
-                renderer,
-            ))
-            .max(self.trailing.as_widget().mouse_interaction(
-                &tree.children[3],
-                layouts[3],
-                cursor,
-                viewport,
-                renderer,
-            ))
-    }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut iced::Renderer,
-        theme: &Theme,
-        renderer_style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        let layouts = children_layouts(layout);
-        self.content.as_widget().draw(
-            &tree.children[0],
-            renderer,
-            theme,
-            renderer_style,
-            layouts[0],
-            cursor,
-            viewport,
-        );
-        self.reactions.as_widget().draw(
-            &tree.children[1],
-            renderer,
-            theme,
-            renderer_style,
-            layouts[1],
-            cursor,
-            viewport,
-        );
-        self.footer.as_widget().draw(
-            &tree.children[2],
-            renderer,
-            theme,
-            renderer_style,
-            layouts[2],
-            cursor,
-            viewport,
-        );
-        self.trailing.as_widget().draw(
-            &tree.children[3],
-            renderer,
-            theme,
-            renderer_style,
-            layouts[3],
-            cursor,
-            viewport,
-        );
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MessageRowKey {
@@ -390,6 +73,77 @@ pub(super) fn message_item<'a>(
         palette,
         show_sender,
         BubbleView::Chat,
+    )
+}
+
+pub(super) fn origin_post_bubble<'a>(
+    state: &'a Desktop,
+    app: &'a App,
+    origin_message_id: MessageId,
+    total_count: u32,
+    palette: ThemePalette,
+) -> Option<Element<'a, Message>> {
+    let shimmer_phase = state.shimmer_phase();
+    let post: Element<'a, Message> = state.message_items().iter().find_map(|item| match item {
+        MessageListItem::Message(bubble) if bubble.message_id == origin_message_id => {
+            Some(bubble_row(
+                state,
+                bubble,
+                app,
+                palette,
+                shimmer_phase,
+                0,
+                BubbleRowOptions {
+                    show_sender: false,
+                    view: BubbleView::Comments,
+                },
+            ))
+        }
+        MessageListItem::Album { bubbles, .. }
+            if bubbles.iter().any(|b| b.message_id == origin_message_id) =>
+        {
+            Some(album_row(
+                bubbles,
+                app,
+                palette,
+                false,
+                shimmer_phase,
+                0,
+                false,
+            ))
+        }
+        _ => None,
+    })?;
+
+    let divider_label = if total_count == 0 {
+        "Discussion".to_string()
+    } else {
+        tgx_desktop::comments::comments_label(total_count)
+    };
+    let pill = container(
+        text(divider_label)
+            .size(12)
+            .font(style::font_semibold())
+            .color(Color::WHITE),
+    )
+    .padding(Padding::from([3.0, 12.0]))
+    .style(move |_| style::date_pill(&palette));
+
+    Some(
+        column![
+            container(post).padding(Padding {
+                top: 8.0,
+                right: 0.0,
+                bottom: 2.0,
+                left: 0.0,
+            }),
+            container(pill)
+                .width(Fill)
+                .center_x(Fill)
+                .padding(Padding::from([4.0, 16.0])),
+        ]
+        .width(Fill)
+        .into(),
     )
 }
 
@@ -499,10 +253,18 @@ fn bubble_row<'a>(
         .chat_list
         .peer(bubble.peer_id)
         .is_some_and(|peer| peer.kind == PeerKind::Channel);
+    let is_visual_media = bubble.media.as_ref().is_some_and(|m| {
+        matches!(
+            m.kind,
+            MediaKind::Photo | MediaKind::Video | MediaKind::Animation | MediaKind::VideoNote
+        )
+    });
 
-    let mut content = Column::new().spacing(4.0);
+    let mut header_col = Column::new().spacing(4.0);
+    let mut has_header = false;
 
     if !outbound && (show_sender || is_channel) {
+        has_header = true;
         let role_tag = if show_sender {
             app.main
                 .community
@@ -528,7 +290,7 @@ fn bubble_row<'a>(
             style::color(bubble.header.avatar_color)
         };
         if let Some(role) = role_tag {
-            content = content.push(
+            header_col = header_col.push(
                 row![
                     text(bubble.header.sender_name.as_str())
                         .size(13)
@@ -542,7 +304,7 @@ fn bubble_row<'a>(
                 .width(Fill),
             );
         } else {
-            content = content.push(
+            header_col = header_col.push(
                 text(bubble.header.sender_name.as_str())
                     .size(13)
                     .font(style::font_semibold())
@@ -552,7 +314,8 @@ fn bubble_row<'a>(
     }
 
     if let Some(forward) = &bubble.forward {
-        content = content.push(
+        has_header = true;
+        header_col = header_col.push(
             text(format!("Forwarded from {}", forward.from))
                 .size(12)
                 .font(style::font_medium())
@@ -561,6 +324,7 @@ fn bubble_row<'a>(
     }
 
     if let Some(reply) = &bubble.reply {
+        has_header = true;
         let reply_author = reply
             .sender_name
             .clone()
@@ -596,7 +360,7 @@ fn bubble_row<'a>(
         )
         .on_press(Message::JumpTo(reply.message_id))
         .interaction(iced::mouse::Interaction::Pointer);
-        content = content.push(quote);
+        header_col = header_col.push(quote);
     }
 
     let is_sticker = bubble
@@ -604,6 +368,7 @@ fn bubble_row<'a>(
         .as_ref()
         .is_some_and(|media| media.kind == MediaKind::Sticker);
     let mut sticker_image_rendered = false;
+    let mut media_element: Option<Element<'a, Message>> = None;
     if let Some(media) = &bubble.media {
         if is_sticker {
             if let Some(handle) = media.thumbnail_path().and_then(|path| {
@@ -613,18 +378,19 @@ fn bubble_row<'a>(
                     decode_priority,
                 )
             }) {
-                content = content.push(
+                media_element = Some(
                     container(
                         image(handle)
                             .width(Length::Fixed(190.0))
                             .height(Length::Fixed(190.0))
                             .content_fit(iced::ContentFit::Contain),
                     )
-                    .padding(Padding::from([2.0, 0.0])),
+                    .padding(Padding::from([2.0, 0.0]))
+                    .into(),
                 );
                 sticker_image_rendered = true;
             } else if super::shimmer::preview_loading(media) {
-                content = content.push(
+                media_element = Some(
                     container(super::shimmer::media_skeleton(
                         Length::Fixed(190.0),
                         Length::Fixed(190.0),
@@ -633,12 +399,13 @@ fn bubble_row<'a>(
                         true,
                         8.0,
                     ))
-                    .padding(Padding::from([2.0, 0.0])),
+                    .padding(Padding::from([2.0, 0.0]))
+                    .into(),
                 );
                 sticker_image_rendered = true;
             }
         } else {
-            content = content.push(bubble_media_card(
+            media_element = Some(bubble_media_card(
                 state,
                 bubble,
                 app,
@@ -657,14 +424,15 @@ fn bubble_row<'a>(
     let body_empty = body.is_empty();
     let spoiler_revealed = app.main.revealed_spoilers.contains(&bubble.message_id);
 
+    let mut body_col = Column::new().spacing(4.0);
     if !body.is_empty() && !(is_sticker && sticker_image_rendered) {
         if is_sticker {
-            content =
-                content.push(container(text(body).size(64.0)).padding(Padding::from([4.0, 10.0])));
+            body_col =
+                body_col.push(container(text(body).size(64.0)).padding(Padding::from([4.0, 10.0])));
         } else if is_plain {
-            content = content.push(text(body).size(palette.font_body as f32));
+            body_col = body_col.push(text(body).size(palette.font_body as f32));
         } else {
-            content = content.push(rich_message_body(
+            body_col = body_col.push(rich_message_body(
                 bubble.message_id,
                 &bubble.rich_text,
                 spoiler_revealed,
@@ -673,54 +441,34 @@ fn bubble_row<'a>(
         }
     }
     if is_sticker && !sticker_image_rendered && body_empty {
-        content = content.push(text("Sticker").size(13).color(secondary));
+        body_col = body_col.push(text("Sticker").size(13).color(secondary));
     }
     if let Some(error) = &bubble.send_error {
-        content = content.push(
+        body_col = body_col.push(
             text(error.clone())
                 .size(11)
                 .color(style::color(palette.colors.status_error)),
         );
     }
-    if chat_mode {
-        if let Some(count) = bubble.comment_count {
-            let accent = style::color(palette.colors.accent);
-            content = content.push(style::divider_h(palette));
-            content = content.push(
-                button(
-                    row![
-                        icon(Icon::Comment, 14.0, accent),
-                        text(comments_label(count))
-                            .size(12)
-                            .font(style::font_medium())
-                            .color(accent),
-                        space().width(Fill),
-                        icon(Icon::ChevronRight, 14.0, accent),
-                    ]
-                    .spacing(8.0)
-                    .align_y(Alignment::Center)
-                    .width(Fill),
-                )
-                .on_press(Message::OpenComments(bubble.message_id))
-                .padding(Padding::from([6.0, 2.0]))
-                .width(Fill)
-                .style(move |_, status| style_ui::comment_strip_button(&palette, status)),
-            );
-        }
-    }
 
+    let picker_open = chat_mode
+        && app
+            .main
+            .community
+            .is_reaction_picker_open(bubble.message_id);
+    let has_reactions = chat_mode && (!bubble.reactions.is_empty() || picker_open);
     let reactions = if chat_mode {
         views_community::reaction_chips(bubble.message_id, &bubble.reactions, app, palette)
     } else {
         space().into()
     };
     let mut trailing = Column::new().spacing(4.0);
+    let mut has_trailing = false;
     if chat_mode {
         if let Some(picker) = views_community::reaction_picker(bubble.message_id, app, palette) {
             trailing = trailing.push(picker);
+            has_trailing = true;
         }
-    }
-    if chat_mode {
         if let Some(entry) = app
             .main
             .tools
@@ -731,34 +479,100 @@ fn bubble_row<'a>(
                 entry,
                 palette,
             ));
+            has_trailing = true;
         }
-        if let Some(rows) = app
-            .main
-            .bots
-            .inline_markup(bubble.peer_id, bubble.message_id)
-        {
-            trailing = trailing.push(inline_keyboard_view(
-                bubble.peer_id,
+    }
+
+    let footer = bubble_footer(bubble, app, palette, chat_mode, is_channel);
+    let channel_comment_count = (chat_mode && is_channel)
+        .then_some(bubble.comment_count)
+        .flatten();
+    let media_width = media_bubble_width(bubble);
+
+    let bubble_inner: Element<'a, Message> = if is_visual_media {
+        let mut outer = Column::new().width(Fill);
+        if has_header {
+            outer = outer.push(
+                container(header_col)
+                    .padding(Padding {
+                        top: 7.0,
+                        right: 12.0,
+                        bottom: 5.0,
+                        left: 12.0,
+                    })
+                    .width(Fill),
+            );
+        }
+        let captionless =
+            body_empty && bubble.send_error.is_none() && !has_reactions && !has_trailing;
+        if let Some(media_el) = media_element {
+            if captionless {
+                let ts_pill = views_bubble_ui::floating_media_timestamp(bubble);
+                let overlaid = stack![
+                    media_el,
+                    container(ts_pill)
+                        .width(Fill)
+                        .height(Fill)
+                        .align_right(Fill)
+                        .align_bottom(Fill)
+                        .padding(8.0),
+                ];
+                outer = outer.push(overlaid);
+            } else {
+                outer = outer.push(media_el);
+                outer = outer.push(
+                    container(MessageTail::new(body_col, reactions, footer, trailing, 4.0))
+                        .padding(Padding {
+                            top: 6.0,
+                            right: 12.0,
+                            bottom: 7.0,
+                            left: 12.0,
+                        })
+                        .width(Fill),
+                );
+            }
+        }
+        if let Some(count) = channel_comment_count {
+            outer = outer.push(views_bubble_ui::channel_comments_footer(
                 bubble.message_id,
-                rows,
+                count,
                 palette,
             ));
         }
-    }
+        outer.into()
+    } else {
+        let mut content = Column::new().spacing(4.0);
+        if has_header {
+            content = content.push(header_col);
+        }
+        if let Some(media_el) = media_element {
+            content = content.push(media_el);
+        }
+        content = content.push(body_col);
 
-    let footer = bubble_footer(bubble, app, palette, chat_mode);
-    let mut col = Column::new().spacing(4.0);
-    col = col.push(MessageTail::new(content, reactions, footer, trailing, 4.0));
+        let mut tail_col = Column::new().spacing(4.0);
+        tail_col = tail_col.push(MessageTail::new(content, reactions, footer, trailing, 4.0));
+        if media_width.is_some() {
+            tail_col = tail_col.width(Fill);
+        }
+
+        if let Some(count) = channel_comment_count {
+            column![
+                container(tail_col).padding(Padding::from([7.0, 12.0])),
+                views_bubble_ui::channel_comments_footer(bubble.message_id, count, palette),
+            ]
+            .into()
+        } else {
+            container(tail_col)
+                .padding(Padding::from([7.0, 12.0]))
+                .into()
+        }
+    };
 
     let is_selected = chat_mode && app.main.chat_pane.selection.is_selected(bubble.message_id);
     let selection_active = chat_mode && app.main.chat_pane.selection.active;
-    let media_width = media_bubble_width(bubble);
-    if media_width.is_some() {
-        col = col.width(Fill);
-    }
 
-    let mut bubble_card = container(col)
-        .padding(Padding::from([8.0, 12.0]))
+    let mut bubble_card = container(bubble_inner)
         .max_width(style::MAX_BUBBLE_WIDTH)
         .style(move |_| {
             let mut st = style::bubble(&palette, outbound);
@@ -773,23 +587,53 @@ fn bubble_row<'a>(
 
     let card = bubble_card.into();
     let interactive: Element<'a, Message> = if chat_mode {
-        let mut interactive = mouse_area(card)
-            .on_right_press(Message::OpenMessageContextMenu(bubble.message_id))
-            .on_double_click(Message::OpenSelectText(bubble.message_id));
+        let double_click =
+            if app.main.active_send_permissions().can_send_text && bubble.message_id.0 > 0 {
+                Message::ReplyTo(bubble.message_id)
+            } else {
+                Message::OpenSelectText(bubble.message_id)
+            };
+        let mut area = mouse_area(card).on_double_click(double_click);
         if selection_active {
-            interactive = interactive.on_press(Message::ToggleMessageSelection(bubble.message_id));
+            area = area.on_press(Message::ToggleMessageSelection(bubble.message_id));
         }
-        interactive.into()
+        views_bubble_ui::right_click_anchor(area, bubble.message_id)
     } else {
         card
+    };
+
+    let inline_kb = chat_mode
+        .then(|| {
+            app.main
+                .bots
+                .inline_markup(bubble.peer_id, bubble.message_id)
+        })
+        .flatten();
+
+    let bubble_stack: Element<'a, Message> = if let Some(rows) = inline_kb {
+        let kb = container(inline_keyboard_view(
+            bubble.peer_id,
+            bubble.message_id,
+            rows,
+            palette,
+        ))
+        .max_width(style::MAX_BUBBLE_WIDTH);
+        let kb = if let Some(width) = media_width {
+            kb.width(width)
+        } else {
+            kb
+        };
+        column![interactive, kb].spacing(4.0).into()
+    } else {
+        interactive
     };
 
     let show_share =
         chat_mode && !outbound && bubble.message_id.0 > 0 && (is_channel || bubble.media.is_some());
     let wrapped = if show_share {
-        with_floating_share(interactive, bubble.message_id, palette)
+        with_floating_share(bubble_stack, bubble.message_id, palette)
     } else {
-        interactive
+        bubble_stack
     };
 
     align_bubble(wrapped, bubble, outbound, show_sender)
@@ -852,6 +696,7 @@ pub(super) fn bubble_footer<'a>(
     app: &'a App,
     palette: ThemePalette,
     show_actions: bool,
+    is_channel: bool,
 ) -> Element<'a, Message> {
     let outbound = bubble.header.outbound;
     let meta_color = if outbound && style::is_dark(&palette) {
@@ -861,12 +706,22 @@ pub(super) fn bubble_footer<'a>(
     } else {
         style::color(palette.colors.text_secondary)
     };
-    let reply_tint = Color {
-        a: 0.48,
-        ..meta_color
-    };
 
-    let mut meta = Row::new().spacing(4.0).align_y(Alignment::Center);
+    let mut meta = Row::new().spacing(5.0).align_y(Alignment::Center);
+
+    // In groups/supergroups, thread reply counts sit inline beside the timestamp
+    // (`↩ 1  2:39 PM`) instead of occupying a full-width comment bar.
+    if show_actions && !is_channel {
+        if let Some(count) = bubble.comment_count.filter(|c| *c > 0) {
+            meta = meta.push(views_bubble_ui::group_reply_count_chip(
+                bubble.message_id,
+                count,
+                meta_color,
+                palette,
+            ));
+        }
+    }
+
     if bubble.header.edited {
         meta = meta.push(text("edited").size(10).color(meta_color));
     }
@@ -888,22 +743,6 @@ pub(super) fn bubble_footer<'a>(
                 );
             }
         }
-    }
-
-    if show_actions {
-        meta = meta
-            .push(
-                button(icon(Icon::Reply, 11.0, reply_tint))
-                    .on_press(Message::ReplyTo(bubble.message_id))
-                    .padding(Padding::from([2.0, 3.0]))
-                    .style(move |_, status| style::bubble_action_button(&palette, status)),
-            )
-            .push(
-                button(text("⋯").size(11).color(reply_tint))
-                    .on_press(Message::OpenMessageContextMenu(bubble.message_id))
-                    .padding(Padding::from([1.0, 4.0]))
-                    .style(move |_, status| style::bubble_action_button(&palette, status)),
-            );
     }
 
     meta.into()

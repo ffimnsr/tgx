@@ -355,14 +355,17 @@ fn chat_header<'a>(
             .style(move |_, status| style::icon_button(&palette, status)),
     );
 
-    if app.main.chat_pane.has_more_older {
-        header = header.push(
-            button(icon(Icon::Refresh, 18.0, secondary))
-                .on_press(Message::LoadOlder)
-                .padding(8.0)
-                .style(move |_, status| style::icon_button(&palette, status)),
-        );
-    }
+    let menu_tint = if app.main.header.menu_open {
+        accent
+    } else {
+        secondary
+    };
+    header = header.push(
+        button(icon(Icon::MoreVert, 20.0, menu_tint))
+            .on_press(Message::ToggleChatHeaderMenu)
+            .padding(8.0)
+            .style(move |_, status| style::icon_button(&palette, status)),
+    );
 
     container(header)
         .padding(Padding::from([0.0, 12.0]))

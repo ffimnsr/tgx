@@ -111,6 +111,7 @@ impl Desktop {
         let mut commands = Vec::new();
         match message {
             Message::OpenReactionPicker(message_id) => {
+                app.main.chat_pane.close_context_menu();
                 if let Some(peer_id) = app.main.chat_pane.peer_id {
                     if let Some(command) =
                         app.main.community.open_reaction_picker(peer_id, message_id)
@@ -128,6 +129,7 @@ impl Desktop {
                 app.main.community.close_reaction_picker();
             }
             Message::PickReaction(message_id, reaction) => {
+                app.main.chat_pane.close_context_menu();
                 app.main.community.close_reaction_picker();
                 if let Some(command) = reaction_command_for(app, message_id, &reaction) {
                     commands.push(command);

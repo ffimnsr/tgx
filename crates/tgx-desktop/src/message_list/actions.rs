@@ -52,6 +52,7 @@ pub struct ContextMenuItem {
 pub struct MessageContextMenu {
     pub message_id: MessageId,
     pub items: Vec<ContextMenuItem>,
+    pub anchor: Option<(i32, i32)>,
 }
 
 impl MessageContextMenu {
@@ -87,6 +88,7 @@ pub fn context_menu(message: &Message) -> MessageContextMenu {
     MessageContextMenu {
         message_id: message.id,
         items,
+        anchor: None,
     }
 }
 
