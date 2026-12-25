@@ -242,7 +242,14 @@ fn news_post_card<'a>(entry: &'a NewsPostEntry, palette: ThemePalette) -> Elemen
     let body: Element<'a, Message> = if post.message.text.is_empty() {
         space().height(0.0).into()
     } else {
-        rich_message_body(post.message.id, &entry.rich, false, palette)
+        rich_message_body(
+            post.message.id,
+            post.peer.id,
+            &entry.rich,
+            false,
+            None,
+            palette,
+        )
     };
 
     container(

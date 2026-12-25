@@ -498,43 +498,6 @@ impl Desktop {
                     }
                 }
             }
-            Message::OpenSelectText(message_id) => {
-                app.main.chat_pane.close_context_menu();
-                if let Some(msg) = app.main.chat_pane.message(message_id) {
-                    if !msg.text.trim().is_empty() {
-                        self.select_text_editor = Some((
-                            message_id,
-                            iced::widget::text_editor::Content::with_text(&msg.text),
-                        ));
-                    }
-                }
-            }
-            Message::SelectTextEditorAction(action) => {
-                if !action.is_edit() {
-                    if let Some((_, content)) = &mut self.select_text_editor {
-                        content.perform(action);
-                    }
-                }
-            }
-            Message::CopySelectedTextModal => {
-                if let Some((_, content)) = &self.select_text_editor {
-                    let copied = content.selection().unwrap_or_else(|| content.text());
-                    app.copy_text(copied.clone());
-                    self.select_text_editor = None;
-                    return iced::clipboard::write(copied);
-                }
-            }
-            Message::CopyAllTextModal => {
-                if let Some((_, content)) = &self.select_text_editor {
-                    let copied = content.text();
-                    app.copy_text(copied.clone());
-                    self.select_text_editor = None;
-                    return iced::clipboard::write(copied);
-                }
-            }
-            Message::CloseSelectText => {
-                self.select_text_editor = None;
-            }
             Message::ToggleMessageSelection(message_id) => {
                 app.main.chat_pane.selection.toggle(message_id);
             }
@@ -977,8 +940,6 @@ impl Desktop {
                     app.main.close_picker();
                 } else if app.main.community.reaction_picker.is_some() {
                     app.main.community.close_reaction_picker();
-                } else if self.select_text_editor.is_some() {
-                    self.select_text_editor = None;
                 } else if self.forward_message_ids.is_some() {
                     self.forward_message_ids = None;
                 } else if app.main.chat_pane.pending_delete.is_some() {

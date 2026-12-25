@@ -145,6 +145,11 @@ impl Desktop {
     }
 
     pub(super) fn sync_message_scroll(&mut self) {
+        self.sync_message_scroll_inner();
+        self.sync_selectable_text();
+    }
+
+    fn sync_message_scroll_inner(&mut self) {
         self.sync_comments_scroll();
         let (media_updates, peer_updates) = match self.app.as_mut() {
             Some(app) => (
@@ -672,7 +677,7 @@ mod tests {
             call_rtc: Default::default(),
             media_viewer_open: false,
             video_frame_handle: None,
-            select_text_editor: None,
+            selectable_text: Default::default(),
             forward_message_ids: None,
             history_cache: crate::desktop::chat_cache::DesktopHistoryCache::default(),
         }

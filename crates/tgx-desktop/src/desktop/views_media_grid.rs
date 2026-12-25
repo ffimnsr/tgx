@@ -17,20 +17,32 @@ use super::style_ui;
 use super::views_bubble_ui;
 use super::views_community;
 use super::views_messages::{align_bubble, bubble_footer, with_floating_share};
-use super::Message;
+use super::views_selectable_text;
+use super::{Desktop, Message};
 
 pub(super) const HERO_MEDIA_HEIGHT: f32 = 240.0;
 const GRID_MEDIA_HEIGHT: f32 = 120.0;
 
+pub(super) struct AlbumRowOptions {
+    pub show_sender: bool,
+    pub shimmer_phase: f32,
+    pub decode_priority: u64,
+    pub show_actions: bool,
+}
+
 pub fn album_row<'a>(
+    state: &'a Desktop,
     bubbles: &'a [MessageBubble],
     app: &'a App,
     palette: ThemePalette,
-    show_sender: bool,
-    shimmer_phase: f32,
-    decode_priority: u64,
-    show_actions: bool,
+    options: AlbumRowOptions,
 ) -> Element<'a, Message> {
+    let AlbumRowOptions {
+        show_sender,
+        shimmer_phase,
+        decode_priority,
+        show_actions,
+    } = options;
     let Some(first) = bubbles.first() else {
         return space().into();
     };
@@ -66,19 +78,20 @@ pub fn album_row<'a>(
         grid = grid.push(r);
     }
 
-    let caption: Option<std::borrow::Cow<'a, str>> = bubbles.iter().find_map(|b| {
-        if b.rich_text.is_empty() {
-            return None;
-        }
-        match b.rich_text.single_plain_text() {
-            Some(text) if !text.is_empty() => Some(std::borrow::Cow::Borrowed(text)),
-            Some(_) => None,
-            None => {
-                let text = b.rich_text.plain_text();
-                (!text.is_empty()).then_some(std::borrow::Cow::Owned(text))
+    let caption: Option<(&'a MessageBubble, std::borrow::Cow<'a, str>)> =
+        bubbles.iter().find_map(|b| {
+            if b.rich_text.is_empty() {
+                return None;
             }
-        }
-    });
+            match b.rich_text.single_plain_text() {
+                Some(text) if !text.is_empty() => Some((b, std::borrow::Cow::Borrowed(text))),
+                Some(_) => None,
+                None => {
+                    let text = b.rich_text.plain_text();
+                    (!text.is_empty()).then_some((b, std::borrow::Cow::Owned(text)))
+                }
+            }
+        });
 
     let is_channel = app
         .main
@@ -127,8 +140,17 @@ pub fn album_row<'a>(
     } else {
         inner = inner.push(grid);
         let mut bottom = column![].spacing(5.0).width(Fill);
-        if let Some(caption) = caption {
-            bottom = bottom.push(text(caption).size(14));
+        if let Some((caption_bubble, caption)) = caption {
+            let visual: Element<'a, Message> = text(caption).size(14).into();
+            bottom = bottom.push(views_selectable_text::overlay(
+                visual,
+                caption_bubble.peer_id,
+                caption_bubble.message_id,
+                state.selectable_text_content(caption_bubble.peer_id, caption_bubble.message_id),
+                None,
+                14.0,
+                palette,
+            ));
         }
         let footer_row = row![
             views_community::reaction_chips(first.message_id, &first.reactions, app, palette),

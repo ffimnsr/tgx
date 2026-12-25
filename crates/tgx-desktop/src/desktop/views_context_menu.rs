@@ -1,12 +1,10 @@
-//! Message selection bar, right-click message context menu, read-only
-//! selectable text modal (mouse drag + Ctrl+C), forward chat picker, and delete
-//! confirmation dialog for `CHAT-04`.
+//! Message selection bar, right-click message context menu, forward chat
+//! picker, and delete confirmation dialog for `CHAT-04`.
 
 use iced::widget::{
-    button, column, container, mouse_area, row, scrollable, space, stack, text, text_editor,
-    Column, Row,
+    button, column, container, mouse_area, row, scrollable, space, stack, text, Column, Row,
 };
-use iced::{Alignment, Border, Color, Element, Fill, Length, Padding};
+use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
 use tgx_core::model::PeerKind;
 use tgx_core::session::unix_timestamp;
@@ -163,14 +161,6 @@ pub fn message_context_menu_overlay<'a>(
         ));
     }
     if has_text {
-        items = items.push(ctx_row(
-            Icon::Document,
-            "Select Text...".to_string(),
-            Message::OpenSelectText(msg_id),
-            secondary,
-            primary,
-            palette,
-        ));
         items = items.push(ctx_row(
             Icon::Globe,
             "Translate".to_string(),
@@ -653,91 +643,6 @@ pub fn chat_header_menu_overlay<'a>(
             left: 12.0,
         });
     Some(stack![backdrop, positioned].width(Fill).height(Fill).into())
-}
-
-/// Read-only selectable text inspector using `iced::widget::text_editor` so
-/// users can drag-select any substring, double-click words, or press Ctrl+C.
-pub fn select_text_modal<'a>(
-    state: &'a Desktop,
-    palette: ThemePalette,
-) -> Option<Element<'a, Message>> {
-    let (_, content) = state.select_text_editor.as_ref()?;
-    let primary = style::color(palette.colors.text_primary);
-    let secondary = style::color(palette.colors.text_secondary);
-    let has_selection = content.selection().is_some();
-
-    let editor = text_editor(content)
-        .on_action(Message::SelectTextEditorAction)
-        .height(Length::Fixed(220.0))
-        .padding(Padding::from([10.0, 12.0]))
-        .size(palette.font_body as f32);
-
-    let modal = container(
-        column![
-            row![
-                text("Select & Copy Text")
-                    .size(16)
-                    .font(style::font_semibold())
-                    .color(primary),
-                space().width(Fill),
-                button(icon(Icon::Close, 16.0, secondary))
-                    .on_press(Message::CloseSelectText)
-                    .padding(4.0)
-                    .style(move |_, status| style::icon_button(&palette, status)),
-            ]
-            .align_y(Alignment::Center)
-            .width(Fill),
-            text("Drag to highlight any part of this message, or press Ctrl+C.")
-                .size(12)
-                .color(secondary),
-            container(editor)
-                .width(Fill)
-                .style(move |_| container::Style {
-                    background: Some(iced::Background::Color(style::color(
-                        palette.colors.surface_alt,
-                    ))),
-                    border: Border {
-                        color: style::color(palette.colors.border),
-                        width: 1.0,
-                        radius: 8.0.into(),
-                    },
-                    ..Default::default()
-                }),
-            row![
-                space().width(Fill),
-                button(text("Copy All").size(13))
-                    .on_press(Message::CopyAllTextModal)
-                    .padding(Padding::from([8.0, 14.0]))
-                    .style(move |_, status| style::secondary_button(&palette, status)),
-                button(
-                    text(if has_selection {
-                        "Copy Selection"
-                    } else {
-                        "Copy"
-                    })
-                    .size(13)
-                    .font(style::font_semibold()),
-                )
-                .on_press(Message::CopySelectedTextModal)
-                .padding(Padding::from([8.0, 16.0]))
-                .style(move |_, status| style::primary_button(&palette, status)),
-            ]
-            .spacing(8.0)
-            .align_y(Alignment::Center)
-            .width(Fill),
-        ]
-        .spacing(12.0)
-        .width(Fill),
-    )
-    .width(Length::Fixed(460.0))
-    .padding(20.0)
-    .style(move |_| style::modal_card(&palette));
-
-    Some(centered_overlay(
-        modal.into(),
-        Message::CloseSelectText,
-        palette,
-    ))
 }
 
 /// Target chat picker modal for forwarding one or more messages.

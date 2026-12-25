@@ -60,7 +60,7 @@ fn desktop_with_app() -> (tempfile::TempDir, Desktop) {
         call_rtc: Default::default(),
         media_viewer_open: false,
         video_frame_handle: None,
-        select_text_editor: None,
+        selectable_text: Default::default(),
         forward_message_ids: None,
         history_cache: crate::desktop::chat_cache::DesktopHistoryCache::default(),
     };

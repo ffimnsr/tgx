@@ -22,6 +22,7 @@ use super::views_media_grid::album_row;
 use super::views_message_tail::MessageTail;
 use super::views_player::{bubble_media_card, media_bubble_width};
 use super::views_rich_text::rich_message_body;
+use super::views_selectable_text;
 use super::views_tools;
 use super::Desktop;
 use super::Message;
@@ -103,13 +104,16 @@ pub(super) fn origin_post_bubble<'a>(
             if bubbles.iter().any(|b| b.message_id == origin_message_id) =>
         {
             Some(album_row(
+                state,
                 bubbles,
                 app,
                 palette,
-                false,
-                shimmer_phase,
-                0,
-                false,
+                super::views_media_grid::AlbumRowOptions {
+                    show_sender: false,
+                    shimmer_phase,
+                    decode_priority: 0,
+                    show_actions: false,
+                },
             ))
         }
         _ => None,
@@ -221,13 +225,16 @@ pub(super) fn message_item_with_view<'a>(
             )
         }
         Some(MessageListItem::Album { bubbles, .. }) => album_row(
+            state,
             bubbles,
             app,
             palette,
-            show_sender,
-            state.shimmer_phase(),
-            state.media_decode_priority(index),
-            view == BubbleView::Chat,
+            super::views_media_grid::AlbumRowOptions {
+                show_sender,
+                shimmer_phase: state.shimmer_phase(),
+                decode_priority: state.media_decode_priority(index),
+                show_actions: view == BubbleView::Chat,
+            },
         ),
         None => space().into(),
     }
@@ -423,6 +430,12 @@ fn bubble_row<'a>(
     let is_plain = bubble.rich_text.is_plain();
     let body_empty = body.is_empty();
     let spoiler_revealed = app.main.revealed_spoilers.contains(&bubble.message_id);
+    let selection_active = chat_mode && app.main.chat_pane.selection.active;
+    let selectable_content = if selection_active {
+        None
+    } else {
+        state.selectable_text_content(bubble.peer_id, bubble.message_id)
+    };
 
     let mut body_col = Column::new().spacing(4.0);
     if !body.is_empty() && !(is_sticker && sticker_image_rendered) {
@@ -430,12 +443,23 @@ fn bubble_row<'a>(
             body_col =
                 body_col.push(container(text(body).size(64.0)).padding(Padding::from([4.0, 10.0])));
         } else if is_plain {
-            body_col = body_col.push(text(body).size(palette.font_body as f32));
+            let visual: Element<'a, Message> = text(body).size(palette.font_body as f32).into();
+            body_col = body_col.push(views_selectable_text::overlay(
+                visual,
+                bubble.peer_id,
+                bubble.message_id,
+                selectable_content,
+                None,
+                palette.font_body as f32,
+                palette,
+            ));
         } else {
             body_col = body_col.push(rich_message_body(
                 bubble.message_id,
+                bubble.peer_id,
                 &bubble.rich_text,
                 spoiler_revealed,
+                selectable_content,
                 palette,
             ));
         }
@@ -570,7 +594,6 @@ fn bubble_row<'a>(
     };
 
     let is_selected = chat_mode && app.main.chat_pane.selection.is_selected(bubble.message_id);
-    let selection_active = chat_mode && app.main.chat_pane.selection.active;
 
     let mut bubble_card = container(bubble_inner)
         .max_width(style::MAX_BUBBLE_WIDTH)
@@ -591,7 +614,7 @@ fn bubble_row<'a>(
             if app.main.active_send_permissions().can_send_text && bubble.message_id.0 > 0 {
                 Message::ReplyTo(bubble.message_id)
             } else {
-                Message::OpenSelectText(bubble.message_id)
+                Message::Noop
             };
         let mut area = mouse_area(card).on_double_click(double_click);
         if selection_active {

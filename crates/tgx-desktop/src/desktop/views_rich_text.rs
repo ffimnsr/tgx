@@ -5,11 +5,12 @@ use std::borrow::Cow;
 use iced::widget::{button, container, rich_text, row, span, text, Column};
 use iced::{Border, Color, Element, Font, Length, Padding};
 
-use tgx_core::model::MessageId;
+use tgx_core::model::{MessageId, PeerId};
 use tgx_desktop::message_list::{LinkTarget, RichText};
 use tgx_desktop::theme::ThemePalette;
 
 use super::style;
+use super::views_selectable_text;
 use super::Message;
 
 /// Render a precomputed rich message body with click-to-reveal spoilers and
@@ -17,8 +18,10 @@ use super::Message;
 /// O(n) message lookups while scrolling long histories.
 pub fn rich_message_body<'a>(
     message_id: MessageId,
+    peer_id: PeerId,
     rich: &'a RichText,
     spoiler_revealed: bool,
+    selectable: Option<&'a iced::widget::text_editor::Content>,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let primary = style::color(palette.colors.text_primary);
@@ -88,6 +91,15 @@ pub fn rich_message_body<'a>(
             .on_link_click(Message::OpenLinkTarget)
             .into()
     };
+    let body = views_selectable_text::overlay(
+        body,
+        peer_id,
+        message_id,
+        selectable,
+        Some(rich),
+        14.0,
+        palette,
+    );
 
     let decorated: Element<'a, Message> = if has_blockquote {
         let quote_bg = style::color_alpha(

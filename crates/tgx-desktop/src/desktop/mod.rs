@@ -20,6 +20,9 @@ mod message;
 mod root;
 mod scroll_sync;
 mod scroll_sync_helpers;
+mod selectable_text;
+#[cfg(test)]
+mod selectable_text_tests;
 mod shared_media_actions;
 mod shimmer;
 mod streaming;
@@ -55,6 +58,7 @@ mod views_player;
 mod views_rail;
 mod views_rich_text;
 mod views_scheduled;
+mod views_selectable_text;
 mod views_settings;
 mod views_tools;
 mod voice_actions;
@@ -162,7 +166,7 @@ pub struct Desktop {
     pub(crate) call_rtc: call_bridge::CallRtcBridge,
     pub(crate) media_viewer_open: bool,
     pub(crate) video_frame_handle: Option<(u64, iced::widget::image::Handle)>,
-    pub(crate) select_text_editor: Option<(MessageId, iced::widget::text_editor::Content)>,
+    pub(crate) selectable_text: HashMap<(PeerId, MessageId), iced::widget::text_editor::Content>,
     pub(crate) forward_message_ids: Option<Vec<MessageId>>,
     pub(crate) history_cache: chat_cache::DesktopHistoryCache,
 }
@@ -228,7 +232,7 @@ impl Desktop {
             call_rtc: call_bridge::CallRtcBridge::default(),
             media_viewer_open: false,
             video_frame_handle: None,
-            select_text_editor: None,
+            selectable_text: HashMap::new(),
             forward_message_ids: None,
             history_cache: chat_cache::DesktopHistoryCache::default(),
         };
@@ -614,6 +618,14 @@ impl Desktop {
                 Task::none()
             }
             Message::CopyText(text) => self.copy_text_task(text),
+            Message::SelectableTextAction {
+                peer_id,
+                message_id,
+                action,
+            } => {
+                self.perform_selectable_text_action(peer_id, message_id, action);
+                Task::none()
+            }
             other if other.is_call_message() => self.handle_call_message(other),
             other => {
                 let sync = self.handle_sync_message(other);
