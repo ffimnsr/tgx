@@ -2,6 +2,8 @@
 
 mod actions;
 mod async_actions;
+mod call_actions;
+mod call_bridge;
 mod chat_cache;
 mod chat_list_menu_actions;
 mod comment_scroll;
@@ -24,10 +26,12 @@ mod style_ui;
 mod subscriptions;
 mod tasks;
 mod thumbnail_scheduler;
+mod tick;
 mod view;
 mod views_auth;
 mod views_bots;
 mod views_bubble_ui;
+mod views_calls;
 mod views_chat;
 mod views_chat_list;
 mod views_comments;
@@ -49,6 +53,7 @@ mod views_rich_text;
 mod views_scheduled;
 mod views_settings;
 mod views_tools;
+mod voice_actions;
 
 pub use message::{Message, WindowKey};
 pub use root::Root;
@@ -149,6 +154,8 @@ pub struct Desktop {
     pub(crate) settings_home: bool,
     pub(crate) info_tab: InfoTab,
     pub(crate) player: tgx_desktop::media::MediaPlaybackController,
+    pub(crate) voice_recorder: tgx_desktop::media::VoiceRecorder,
+    pub(crate) call_rtc: call_bridge::CallRtcBridge,
     pub(crate) media_viewer_open: bool,
     pub(crate) video_frame_handle: Option<(u64, iced::widget::image::Handle)>,
     pub(crate) select_text_editor: Option<(MessageId, iced::widget::text_editor::Content)>,
@@ -213,6 +220,8 @@ impl Desktop {
             settings_home: false,
             info_tab: InfoTab::Overview,
             player: tgx_desktop::media::MediaPlaybackController::new(),
+            voice_recorder: tgx_desktop::media::VoiceRecorder::new(),
+            call_rtc: call_bridge::CallRtcBridge::default(),
             media_viewer_open: false,
             video_frame_handle: None,
             select_text_editor: None,
@@ -251,7 +260,15 @@ impl Desktop {
                 | tgx_desktop::media::PlaybackStatus::Ended
                 | tgx_desktop::media::PlaybackStatus::Error(_)
         );
-        if playback_active || self.scroll_thumb_deadline.is_some() {
+        let voice_active = self
+            .app
+            .as_ref()
+            .is_some_and(|app| app.main.voice.is_active());
+        let calls_active = self
+            .app
+            .as_ref()
+            .is_some_and(|app| app.main.calls.needs_tick());
+        if playback_active || voice_active || calls_active || self.scroll_thumb_deadline.is_some() {
             return true;
         }
         let Some(app) = self.app.as_ref() else {
@@ -448,6 +465,9 @@ impl Desktop {
             }
             Message::LoadOlder => self.load_older_non_blocking(),
             Message::SendComposer => self.send_composer_non_blocking(),
+            message @ (Message::ToggleVoiceRecording
+            | Message::CancelVoiceRecording
+            | Message::FinishVoiceRecording) => self.handle_voice_message(message),
             Message::DownloadMedia(message_id) => {
                 let task = self.download_media_non_blocking(message_id);
                 self.sync_message_scroll();
@@ -549,117 +569,12 @@ impl Desktop {
                 Task::none()
             }
             Message::CopyText(text) => self.copy_text_task(text),
+            other if other.is_call_message() => self.handle_call_message(other),
             other => {
                 let sync = self.handle_sync_message(other);
                 let media_counts = self.ensure_shared_media_counts();
                 Task::batch([sync, media_counts])
             }
-        }
-    }
-
-    fn tick(&mut self) -> Task<Message> {
-        let now = Instant::now();
-        let now_unix = tgx_core::session::unix_timestamp() as i64;
-        let mut screen_changed = false;
-        let mut qr_command = None;
-        let mut draft_persist = None;
-        let mut search_command = None;
-        let mut chat_list_search_command = None;
-        let mut global_search_commands = Vec::new();
-        let mut tasks = Vec::new();
-
-        if let Some(app) = self.app.as_mut() {
-            app.tick_main();
-            app.auth.tick_flood();
-            app.tick_passcode(now);
-            let _ = app.tick_toasts(now);
-            if app.screen == Screen::Auth && app.runtime.is_some() {
-                match app.auth.tick_qr(now_unix) {
-                    tgx_desktop::auth::QrTickAction::Poll => {
-                        qr_command = Some(Command::PollQrLogin);
-                    }
-                    tgx_desktop::auth::QrTickAction::RefreshExpired => {
-                        qr_command = Some(Command::RequestQrLogin);
-                    }
-                    tgx_desktop::auth::QrTickAction::None => {}
-                }
-            }
-            if let Some(snapshot) = app.main.composer.tick_draft(now) {
-                app.main.composer.mark_draft_saved();
-                if let Some(store) = app.store.clone() {
-                    draft_persist = Some((store, snapshot));
-                }
-            }
-            search_command = app.message_search_tick_command(now);
-            chat_list_search_command = app.search_tick_command(now);
-            if app.runtime.is_some() {
-                global_search_commands = app.main.chat_list.global_search_commands();
-            }
-            screen_changed = self.last_screen != Some(app.screen);
-        }
-
-        self.player.poll();
-        self.sync_video_frame_handle();
-
-        for (peer_id, message_id, offset) in self.player.take_stream_requests() {
-            tasks.push(self.dispatch_command(Command::StreamMediaChunk {
-                peer_id,
-                message_id,
-                offset,
-                limit: tgx_core::api::raw_tl_stream::MEDIA_STREAM_CHUNK_SIZE as u32,
-            }));
-        }
-        if let Some((store, snapshot)) = draft_persist {
-            tasks.push(async_actions::persist_draft_task(store, snapshot));
-        }
-        if let Some(command) = search_command {
-            if let Some(runtime) = self.app.as_ref().and_then(|app| app.runtime.clone()) {
-                tasks.push(Task::perform(
-                    async move { runtime.send(command).await },
-                    Message::ChatSearchStarted,
-                ));
-            }
-        }
-        if let Some(command) = chat_list_search_command {
-            if let Some(runtime) = self.app.as_ref().and_then(|app| app.runtime.clone()) {
-                tasks.push(Task::perform(
-                    async move { runtime.send(command).await },
-                    Message::ChatListSearchStarted,
-                ));
-            }
-        }
-        for command in global_search_commands {
-            if let Some(runtime) = self.app.as_ref().and_then(|app| app.runtime.clone()) {
-                tasks.push(Task::perform(
-                    async move { runtime.send(command).await },
-                    Message::ChatGlobalSearchStarted,
-                ));
-            }
-        }
-        if let Some(command) = qr_command {
-            tasks.push(self.launch_auth_command(command));
-        }
-        let thumb_scan_ready = self
-            .scroll_thumb_deadline
-            .is_some_and(|deadline| now >= deadline);
-        if thumb_scan_ready {
-            self.scroll_thumb_deadline = None;
-        }
-
-        if screen_changed {
-            tasks.push(self.after_app_change());
-        } else {
-            self.sync_message_scroll();
-            tasks.push(self.message_scroll_task());
-            if self.scroll_thumb_deadline.is_none() {
-                tasks.push(self.media_thumbnail_task());
-            }
-        }
-
-        if tasks.is_empty() {
-            Task::none()
-        } else {
-            Task::batch(tasks)
         }
     }
 
@@ -684,6 +599,9 @@ impl Desktop {
         }
         self.closing = true;
         self.player.stop();
+        self.voice_recorder.cancel();
+        self.call_rtc.leave_group();
+        self.call_rtc.clear_one_to_one();
         let Some(app) = self.app.as_mut() else {
             return iced::exit();
         };
@@ -972,6 +890,10 @@ pub(crate) fn next_language(app: &App) -> String {
     locales[(current + 1) % locales.len()].clone()
 }
 
+#[cfg(test)]
+mod call_tests;
+#[cfg(test)]
+mod history_tests;
 #[cfg(test)]
 mod jump_tests;
 #[cfg(test)]

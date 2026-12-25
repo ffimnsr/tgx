@@ -590,6 +590,7 @@ fn untrusted_input_hardening_and_redaction_checks() {
         height: None,
         duration: None,
         downloadable: true,
+        waveform: None,
     };
     let summary = summarize_media(&media);
     assert_eq!(summary.policy, OpenPolicy::BlockedExecutable);

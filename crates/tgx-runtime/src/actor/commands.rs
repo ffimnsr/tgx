@@ -31,6 +31,10 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             }
         }
 
+        if command.is_call_command() {
+            self.handle_call_command(request_id, command).await;
+            return;
+        }
         match command {
             Command::RequestLoginCode { phone } => {
                 self.auth_request = Some(request_id);
@@ -517,6 +521,29 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     Ok(ActorReply::SentMany(sent))
                 });
             }
+            Command::SendVoice {
+                peer_id,
+                path,
+                duration_secs,
+                waveform,
+            } => {
+                let total = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+                self.emit(Event::UploadProgress {
+                    request_id,
+                    uploaded: 0,
+                    total,
+                })
+                .await;
+                let backend = self.backend.clone();
+                let cleanup_path = path.clone();
+                self.spawn_request(request_id, RequestKind::SendVoice, async move {
+                    let sent = backend
+                        .send_voice(peer_id, path, duration_secs, waveform)
+                        .await?;
+                    let _ = tokio::fs::remove_file(cleanup_path).await;
+                    Ok(ActorReply::Sent(sent))
+                });
+            }
             Command::EditMessage {
                 peer_id,
                 message_id,
@@ -846,6 +873,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 )
                 .await;
             }
+            _ => {}
         }
     }
 

@@ -153,6 +153,7 @@ mod tests {
             height: None,
             duration: None,
             downloadable: true,
+            waveform: None,
         }
     }
 

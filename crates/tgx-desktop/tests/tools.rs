@@ -241,6 +241,7 @@ async fn desktop_tools_flow_translates_opens_instant_view_and_uses_picker() {
             height: Some(512),
             duration: None,
             downloadable: true,
+            waveform: None,
         }),
         reply_to_message_id: None,
         grouped_id: None,

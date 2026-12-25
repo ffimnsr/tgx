@@ -4,8 +4,9 @@
 
 Superseded for audio/video playback and progressive streaming by TD-402 and TD-415
 (native GStreamer playback pipeline + `upload.getFile` chunked progressive
-streaming buffer + inline audio/video cards and Media Viewer controls).
-Voice message recording and waveform rendering (TD-403) remain deferred.
+streaming buffer + inline audio/video cards and Media Viewer controls), and for
+voice-message recording and waveform rendering by TD-403 (GStreamer Ogg Opus
+recorder, 5-bit waveform extraction/rendering, `sendMedia` audio attributes).
 
 ## Context
 
@@ -18,7 +19,8 @@ MVP UI should not expose dead play buttons.
 ## Decision
 
 - Audio/video playback, progressive streaming, voice-message recording, and
-  waveform rendering are deferred to post-MVP (TD-402, TD-403, TD-415).
+  waveform rendering were deferred to post-MVP (TD-402, TD-403, TD-415) and
+  have since been implemented.
 - Audio/video messages render as file/media rows with explicit download and
   save actions only.
 - The photo viewer remains image-only; no audio/video controls are shown.

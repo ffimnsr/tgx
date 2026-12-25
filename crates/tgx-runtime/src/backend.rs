@@ -6,17 +6,21 @@ use tgx_core::api::{
     ApiError, GlobalPeerKind, GlobalSearchFilter, HistoryDirection, PostsSearchFlood, SearchPage,
 };
 use tgx_core::model::{
-    AccountId, AvailableReaction, BotCallbackAnswer, BotCommand, ChatAdminRights, ChatFullInfo,
-    ChatStatistics, Dialog, Folder, FolderId, InlineBotResults, InstantViewPage, InviteInfo,
-    InviteLink, Message, MessageEntity, MessageId, MessageReaction, NewsFeedPage, NewsFeedType,
-    NewsPosition, Peer, PeerId, ReactionKind, ReplyMarkup, SharedMediaCounts, StickerCatalog,
-    TranslatedMessage,
+    AccountId, AvailableReaction, BotCallbackAnswer, BotCommand, CallId, CallSession,
+    ChatAdminRights, ChatFullInfo, ChatStatistics, Dialog, Folder, FolderId, GroupCallConnection,
+    GroupCallInfo, GroupCallParticipant, GroupCallParticipantEdit, InlineBotResults,
+    InstantViewPage, InviteInfo, InviteLink, Message, MessageEntity, MessageId, MessageReaction,
+    NewsFeedPage, NewsFeedType, NewsPosition, Peer, PeerId, ReactionKind, ReplyMarkup,
+    SharedMediaCounts, StickerCatalog, TranslatedMessage,
 };
 use tokio::sync::mpsc;
 
 /// Boxed future used by the backend trait so both real and fake backends stay
 /// object-free while remaining `Send + 'static` for actor tasks.
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
+
+/// Group-call metadata paired with its currently known participant list.
+pub type GroupCallSnapshot = (GroupCallInfo, Vec<GroupCallParticipant>);
 
 /// Throttled byte-progress callback for a managed file download.
 pub type DownloadProgressCallback = Arc<dyn Fn(u64, Option<u64>) + Send + Sync>;
@@ -137,6 +141,37 @@ pub enum BackendUpdate {
         peer_id: PeerId,
         message_id: MessageId,
         reactions: Vec<MessageReaction>,
+    },
+    /// Normalized one-to-one call state transition.
+    CallUpdated(CallSession),
+    /// Incoming opaque WebRTC signaling payload for an active call.
+    CallSignalingData {
+        call_id: CallId,
+        data: Vec<u8>,
+    },
+    /// Incoming call-specific error (for example fingerprint mismatch).
+    CallFailed {
+        call_id: CallId,
+        error: ApiError,
+    },
+    /// Group-call metadata/participant/connection update.
+    GroupCallUpdate(GroupCallUpdate),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupCallUpdate {
+    Call {
+        peer_id: Option<PeerId>,
+        call: GroupCallInfo,
+    },
+    Participants {
+        call_id: i64,
+        participants: Vec<GroupCallParticipant>,
+        version: i32,
+    },
+    Connection {
+        presentation: bool,
+        params: String,
     },
 }
 
@@ -293,6 +328,13 @@ pub trait RuntimeBackend: GlobalSearchBackend + Clone + Send + Sync + 'static {
         peer_id: PeerId,
         media_paths: Vec<String>,
     ) -> BoxFuture<Result<Vec<Message>, ApiError>>;
+    fn send_voice(
+        &self,
+        peer_id: PeerId,
+        path: String,
+        duration_secs: u32,
+        waveform: Vec<u8>,
+    ) -> BoxFuture<Result<Message, ApiError>>;
     fn edit_message(
         &self,
         peer_id: PeerId,
@@ -447,4 +489,54 @@ pub trait RuntimeBackend: GlobalSearchBackend + Clone + Send + Sync + 'static {
         &self,
         peer_id: PeerId,
     ) -> BoxFuture<Result<SharedMediaCounts, ApiError>>;
+
+    // Calls, group calls, screen sharing, and WebRTC (TD-405)
+    fn start_call(&self, peer_id: PeerId, video: bool) -> BoxFuture<Result<CallSession, ApiError>>;
+    fn accept_call(&self, call_id: CallId) -> BoxFuture<Result<CallSession, ApiError>>;
+    fn decline_call(&self, call_id: CallId) -> BoxFuture<Result<CallSession, ApiError>>;
+    fn end_call(&self, call_id: CallId) -> BoxFuture<Result<CallSession, ApiError>>;
+    fn send_call_signaling(
+        &self,
+        call_id: CallId,
+        data: Vec<u8>,
+    ) -> BoxFuture<Result<(), ApiError>>;
+    fn load_group_call(
+        &self,
+        peer_id: PeerId,
+    ) -> BoxFuture<Result<Option<GroupCallSnapshot>, ApiError>>;
+    fn start_group_call(
+        &self,
+        peer_id: PeerId,
+        title: Option<String>,
+    ) -> BoxFuture<Result<GroupCallSnapshot, ApiError>>;
+    fn join_group_call(
+        &self,
+        peer_id: PeerId,
+        muted: bool,
+        params: String,
+    ) -> BoxFuture<Result<Option<GroupCallConnection>, ApiError>>;
+    fn leave_group_call(&self, peer_id: PeerId) -> BoxFuture<Result<(), ApiError>>;
+    fn end_group_call(&self, peer_id: PeerId) -> BoxFuture<Result<(), ApiError>>;
+    fn invite_to_group_call(
+        &self,
+        peer_id: PeerId,
+        member_ids: Vec<PeerId>,
+    ) -> BoxFuture<Result<(), ApiError>>;
+    fn edit_group_call_participant(
+        &self,
+        peer_id: PeerId,
+        member_id: PeerId,
+        edit: GroupCallParticipantEdit,
+    ) -> BoxFuture<Result<(), ApiError>>;
+    fn set_group_call_screen_share(
+        &self,
+        peer_id: PeerId,
+        enabled: bool,
+        params: String,
+    ) -> BoxFuture<Result<Option<GroupCallConnection>, ApiError>>;
+    fn set_group_call_join_muted(
+        &self,
+        peer_id: PeerId,
+        join_muted: bool,
+    ) -> BoxFuture<Result<(), ApiError>>;
 }

@@ -77,6 +77,8 @@ fn jump_to_message_scrolls_desktop_virtual_list_and_keeps_target_until_user_scro
         settings_home: false,
         info_tab: InfoTab::Media,
         player: tgx_desktop::media::MediaPlaybackController::new(),
+        voice_recorder: tgx_desktop::media::VoiceRecorder::new(),
+        call_rtc: Default::default(),
         media_viewer_open: false,
         video_frame_handle: None,
         select_text_editor: None,

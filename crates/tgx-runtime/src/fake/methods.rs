@@ -187,6 +187,28 @@ impl FakeBackend {
         })
     }
 
+    pub(super) fn send_voice_impl(
+        &self,
+        peer_id: PeerId,
+        path: String,
+        duration_secs: u32,
+        waveform: Vec<u8>,
+    ) -> BoxFuture<Result<Message, ApiError>> {
+        let state = Arc::clone(&self.state);
+        Box::pin(async move {
+            let mut guard = state
+                .lock()
+                .map_err(|_| ApiError::Internal("fake lock".into()))?;
+            guard.calls.push(FakeCall::SendVoice {
+                peer_id,
+                path,
+                duration_secs,
+                waveform,
+            });
+            pop(&mut guard.voice_results, "SendVoice")
+        })
+    }
+
     pub(super) fn edit_message_impl(
         &self,
         peer_id: PeerId,

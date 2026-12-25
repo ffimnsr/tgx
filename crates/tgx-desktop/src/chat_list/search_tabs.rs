@@ -186,6 +186,7 @@ mod tests {
                 height: None,
                 duration: None,
                 downloadable: detectable,
+                waveform: None,
             }),
             reply_to_message_id: None,
             grouped_id: None,

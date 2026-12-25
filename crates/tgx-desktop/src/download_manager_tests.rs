@@ -12,6 +12,7 @@ fn media(name: Option<&str>, mime: Option<&str>, kind: MediaKind, size: Option<u
         height: None,
         duration: None,
         downloadable: true,
+        waveform: None,
     }
 }
 

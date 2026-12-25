@@ -9,6 +9,8 @@ pub mod raw_tl;
 pub mod raw_tl_admin;
 pub mod raw_tl_auth;
 pub mod raw_tl_bots;
+mod raw_tl_call_convert;
+pub mod raw_tl_calls;
 pub mod raw_tl_contacts;
 pub mod raw_tl_permissions;
 pub mod raw_tl_reactions;

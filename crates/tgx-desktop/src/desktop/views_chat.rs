@@ -22,6 +22,7 @@ use super::style;
 use super::style_ui;
 use super::view::error_text;
 use super::views_bots::composer_bot_overlays;
+use super::views_calls;
 use super::views_comments;
 use super::views_context_menu::selection_action_bar;
 use super::views_info;
@@ -64,6 +65,10 @@ pub fn chat_pane<'a>(
     let mut pane = Column::new().height(Fill).width(Fill);
     pane = pane.push(chat_header(app, peer_id, palette));
     pane = pane.push(style::divider_h(palette));
+    if let Some(panel) = views_calls::group_call_panel(app, peer_id, palette) {
+        pane = pane.push(panel);
+        pane = pane.push(style::divider_h(palette));
+    }
 
     if let Some(select_bar) = selection_action_bar(app, palette) {
         pane = pane.push(select_bar);
@@ -318,6 +323,48 @@ fn chat_header<'a>(
 
     header = header.push(title_block);
     header = header.push(space().width(Fill));
+
+    match peer.map(|peer| peer.kind) {
+        Some(PeerKind::User) => {
+            header = header.push(
+                button(icon(Icon::Phone, 19.0, secondary))
+                    .on_press(Message::StartCall {
+                        peer_id,
+                        video: false,
+                    })
+                    .padding(8.0)
+                    .style(move |_, status| style::icon_button(&palette, status)),
+            );
+            header = header.push(
+                button(icon(Icon::Video, 20.0, secondary))
+                    .on_press(Message::StartCall {
+                        peer_id,
+                        video: true,
+                    })
+                    .padding(8.0)
+                    .style(move |_, status| style::icon_button(&palette, status)),
+            );
+        }
+        Some(PeerKind::Group | PeerKind::Supergroup) => {
+            let in_call = app
+                .main
+                .calls
+                .room(peer_id)
+                .is_some_and(|room| room.loading || room.joined || room.is_active());
+            let tint = if in_call { accent } else { secondary };
+            header = header.push(
+                button(icon(Icon::Phone, 19.0, tint))
+                    .on_press(if in_call {
+                        Message::ToggleGroupCallExpanded(peer_id)
+                    } else {
+                        Message::LoadGroupCall(peer_id)
+                    })
+                    .padding(8.0)
+                    .style(move |_, status| style::icon_button(&palette, status)),
+            );
+        }
+        _ => {}
+    }
 
     let sched_tint = if app.main.scheduled.panel_open {
         accent
@@ -637,6 +684,17 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
             .width(Fill),
         );
     }
+    if let Some(error) = app.main.voice.error() {
+        stack_col = stack_col.push(
+            container(
+                text(error.to_string())
+                    .size(12)
+                    .color(style::color(palette.colors.status_error)),
+            )
+            .padding(Padding::from([4.0, 14.0]))
+            .width(Fill),
+        );
+    }
 
     if let Some(autocomplete) = views_tools::autocomplete_popup(app, palette) {
         stack_col = stack_col.push(autocomplete);
@@ -663,8 +721,30 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
     }
 
     let online = app.main.chat_list.connection() == ConnectionState::Connected;
+    if app.main.voice.is_recording() {
+        stack_col = stack_col.push(voice_recording_strip(app, palette));
+        return container(stack_col)
+            .width(Fill)
+            .style(move |_| style::surface(&palette))
+            .into();
+    }
+
     let send_state = app.main.composer.send_button_state(online);
     let send_enabled = send_state == SendButtonState::Enabled;
+
+    let voice_tint = if app.main.voice.is_active() {
+        accent
+    } else {
+        secondary
+    };
+    let voice_btn = button(icon(Icon::Mic, 19.0, voice_tint))
+        .on_press_maybe(
+            permissions
+                .can_send_media
+                .then_some(Message::ToggleVoiceRecording),
+        )
+        .padding(8.0)
+        .style(move |_, status| style::icon_button(&palette, status));
 
     let attach_btn = button(icon(Icon::Attach, 20.0, secondary))
         .on_press_maybe(
@@ -740,10 +820,17 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
         .padding(10.0)
         .style(move |_, status| style::send_circle_button(&palette, send_enabled, status));
 
-    let mut bar = row![attach_btn, input, fmt_btn, schedule_btn, emoji_btn]
-        .spacing(2.0)
-        .align_y(Alignment::Center)
-        .width(Fill);
+    let mut bar = row![
+        attach_btn,
+        input,
+        fmt_btn,
+        schedule_btn,
+        emoji_btn,
+        voice_btn
+    ]
+    .spacing(2.0)
+    .align_y(Alignment::Center)
+    .width(Fill);
 
     if !online {
         bar = bar.push(
@@ -826,4 +913,50 @@ fn context_strip<'a>(
     .padding(Padding::from([6.0, 12.0]))
     .width(Fill)
     .into()
+}
+
+fn voice_recording_strip<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> {
+    let accent = style::color(palette.colors.accent);
+    let secondary = style::color(palette.colors.text_secondary);
+    let error = style::color(palette.colors.status_error);
+    let bars = app.main.voice.display_bars();
+    let waveform = tgx_desktop::widgets::waveform::waveform(
+        bars.clone(),
+        1.0,
+        accent,
+        Color { a: 0.35, ..accent },
+        220.0,
+        26.0,
+    );
+    let mut strip = row![
+        container(icon(Icon::Mic, 18.0, accent))
+            .center_x(Length::Fixed(32.0))
+            .center_y(Length::Fixed(32.0))
+            .style(move |_| style::avatar_circle(palette.colors.accent, 32.0)),
+        text(app.main.voice.elapsed_label())
+            .size(13)
+            .font(style::font_semibold())
+            .color(secondary),
+        waveform,
+        space().width(Fill),
+        button(icon(Icon::Close, 17.0, secondary))
+            .on_press(Message::CancelVoiceRecording)
+            .padding(8.0)
+            .style(move |_, status| style::icon_button(&palette, status)),
+        button(icon(Icon::Stop, 18.0, Color::WHITE))
+            .on_press(Message::FinishVoiceRecording)
+            .padding(10.0)
+            .style(move |_, status| style::send_circle_button(&palette, true, status)),
+    ]
+    .spacing(8.0)
+    .align_y(Alignment::Center)
+    .padding(Padding::from([8.0, 12.0]))
+    .width(Fill);
+    if let Some(message) = app.main.voice.error() {
+        strip = strip.push(text(message).size(11).color(error));
+    }
+    container(strip)
+        .width(Fill)
+        .style(move |_| style::surface(&palette))
+        .into()
 }

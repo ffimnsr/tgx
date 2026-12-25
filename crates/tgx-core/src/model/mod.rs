@@ -1,5 +1,6 @@
 pub mod account;
 pub mod bots;
+pub mod call;
 pub mod community;
 pub mod dialog;
 pub mod folder;
@@ -10,10 +11,16 @@ pub mod news;
 pub mod peer;
 pub mod shared_media;
 pub mod tools;
+pub mod voice;
 
 pub use account::AccountInfo;
 pub use bots::{
     BotCallbackAnswer, BotCommand, InlineBotResult, InlineBotResults, KeyboardButton, ReplyMarkup,
+};
+pub use call::{
+    CallConnection, CallDirection, CallDiscardReason, CallMediaKind, CallProtocol, CallSession,
+    CallState, GroupCallConnection, GroupCallInfo, GroupCallParticipant, GroupCallParticipantEdit,
+    GroupCallRef,
 };
 pub use community::{
     apply_reaction_choice, AvailableReaction, ChatAdminRights, ChatFullInfo, ChatMember,
@@ -22,7 +29,7 @@ pub use community::{
 };
 pub use dialog::Dialog;
 pub use folder::{dialog_matches_folder, is_archive_folder, Folder, FolderRule};
-pub use ids::{AccountId, FolderId, LocalMessageId, MediaId, MessageId, PeerId, RequestId};
+pub use ids::{AccountId, CallId, FolderId, LocalMessageId, MediaId, MessageId, PeerId, RequestId};
 pub use media::{Media, MediaKind};
 pub use message::{Message, MessageComments, MessageEntity, SendState};
 pub use news::{NewsFeedPage, NewsFeedType, NewsPosition, NewsPost};
@@ -32,6 +39,7 @@ pub use tools::{
     InstantViewArticle, InstantViewBlock, InstantViewPage, Sticker, StickerCatalog, StickerSet,
     StickerSetKind, TranslatedMessage,
 };
+pub use voice::{pcm_s16_le_peaks, VoiceWaveform, MAX_WAVEFORM_BARS, MAX_WAVEFORM_VALUE};
 
 #[cfg(test)]
 mod tests {
@@ -98,6 +106,7 @@ mod tests {
                 height: Some(480),
                 duration: None,
                 downloadable: true,
+                waveform: None,
             }),
             reply_to_message_id: Some(MessageId(5)),
             grouped_id: Some(77),

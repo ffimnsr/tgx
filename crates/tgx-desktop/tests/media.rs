@@ -52,6 +52,7 @@ fn media_message(id: i32) -> Message {
             height: Some(4),
             duration: None,
             downloadable: true,
+            waveform: None,
         }),
         reply_to_message_id: None,
         grouped_id: None,

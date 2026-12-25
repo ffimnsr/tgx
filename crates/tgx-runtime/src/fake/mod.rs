@@ -1,4 +1,6 @@
 mod community;
+#[macro_use]
+mod calls;
 mod impl_backend;
 mod methods;
 mod shared_media;
@@ -11,16 +13,18 @@ use tokio::sync::mpsc;
 
 use tgx_core::api::{ApiError, HistoryDirection};
 use tgx_core::model::{
-    AccountId, AvailableReaction, BotCallbackAnswer, BotCommand, ChatAdminRights, ChatFullInfo,
-    ChatStatistics, Folder, FolderId, InlineBotResults, InstantViewPage, InviteInfo, InviteLink,
-    Message, MessageEntity, MessageId, NewsFeedPage, NewsFeedType, NewsPosition, Peer, PeerId,
-    ReactionKind, SharedMediaCounts, StickerCatalog, TranslatedMessage,
+    AccountId, AvailableReaction, BotCallbackAnswer, BotCommand, CallId, CallSession,
+    ChatAdminRights, ChatFullInfo, ChatStatistics, Folder, FolderId, GroupCallConnection,
+    GroupCallParticipantEdit, InlineBotResults, InstantViewPage, InviteInfo, InviteLink, Message,
+    MessageEntity, MessageId, NewsFeedPage, NewsFeedType, NewsPosition, Peer, PeerId, ReactionKind,
+    SharedMediaCounts, StickerCatalog, TranslatedMessage,
 };
 use tgx_core::session::{SessionLock, SessionOptions};
 
 use crate::backend::{
-    BoxFuture, CommentPage, DialogPage, DownloadProgressCallback, EmailCodeInfo, HistoryPage,
-    PasswordOutcome, QrLoginOutcome, RuntimeBackend, SessionInfo, SignInOutcome, UpdateEnvelope,
+    BoxFuture, CommentPage, DialogPage, DownloadProgressCallback, EmailCodeInfo, GroupCallSnapshot,
+    HistoryPage, PasswordOutcome, QrLoginOutcome, RuntimeBackend, SessionInfo, SignInOutcome,
+    UpdateEnvelope,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +134,12 @@ pub enum FakeCall {
     SendAlbum {
         peer_id: PeerId,
         paths: Vec<String>,
+    },
+    SendVoice {
+        peer_id: PeerId,
+        path: String,
+        duration_secs: u32,
+        waveform: Vec<u8>,
     },
     UploadFile {
         peer_id: PeerId,
@@ -282,6 +292,59 @@ pub enum FakeCall {
     LoadSharedMediaCounts {
         peer_id: PeerId,
     },
+    StartCall {
+        peer_id: PeerId,
+        video: bool,
+    },
+    AcceptCall {
+        call_id: CallId,
+    },
+    DeclineCall {
+        call_id: CallId,
+    },
+    EndCall {
+        call_id: CallId,
+    },
+    SendCallSignaling {
+        call_id: CallId,
+        data: Vec<u8>,
+    },
+    LoadGroupCall {
+        peer_id: PeerId,
+    },
+    StartGroupCall {
+        peer_id: PeerId,
+        title: Option<String>,
+    },
+    JoinGroupCall {
+        peer_id: PeerId,
+        muted: bool,
+        params: String,
+    },
+    LeaveGroupCall {
+        peer_id: PeerId,
+    },
+    EndGroupCall {
+        peer_id: PeerId,
+    },
+    InviteToGroupCall {
+        peer_id: PeerId,
+        member_ids: Vec<PeerId>,
+    },
+    EditGroupCallParticipant {
+        peer_id: PeerId,
+        member_id: PeerId,
+        edit: GroupCallParticipantEdit,
+    },
+    SetGroupCallScreenShare {
+        peer_id: PeerId,
+        enabled: bool,
+        params: String,
+    },
+    SetGroupCallJoinMuted {
+        peer_id: PeerId,
+        join_muted: bool,
+    },
 }
 
 struct FakeState {
@@ -321,6 +384,7 @@ struct FakeState {
     thumbnail_results: VecDeque<Result<Option<u64>, ApiError>>,
     stream_chunk_results: VecDeque<Result<tgx_core::api::raw_tl_stream::StreamChunk, ApiError>>,
     album_results: VecDeque<Result<Vec<Message>, ApiError>>,
+    voice_results: VecDeque<Result<Message, ApiError>>,
     edit_results: VecDeque<Result<Message, ApiError>>,
     delete_results: VecDeque<Result<(), ApiError>>,
     forward_results: VecDeque<Result<Vec<Message>, ApiError>>,
@@ -351,6 +415,20 @@ struct FakeState {
     chat_stats_results: VecDeque<Result<ChatStatistics, ApiError>>,
     shared_media_counts_results: VecDeque<Result<SharedMediaCounts, ApiError>>,
     leave_chat_results: VecDeque<Result<(), ApiError>>,
+    call_start_results: VecDeque<Result<CallSession, ApiError>>,
+    call_accept_results: VecDeque<Result<CallSession, ApiError>>,
+    call_decline_results: VecDeque<Result<CallSession, ApiError>>,
+    call_end_results: VecDeque<Result<CallSession, ApiError>>,
+    call_signaling_results: VecDeque<Result<(), ApiError>>,
+    group_call_load_results: VecDeque<Result<Option<GroupCallSnapshot>, ApiError>>,
+    group_call_start_results: VecDeque<Result<GroupCallSnapshot, ApiError>>,
+    group_call_join_results: VecDeque<Result<Option<GroupCallConnection>, ApiError>>,
+    group_call_leave_results: VecDeque<Result<(), ApiError>>,
+    group_call_end_results: VecDeque<Result<(), ApiError>>,
+    group_call_invite_results: VecDeque<Result<(), ApiError>>,
+    group_call_edit_results: VecDeque<Result<(), ApiError>>,
+    group_call_screen_results: VecDeque<Result<Option<GroupCallConnection>, ApiError>>,
+    group_call_join_muted_results: VecDeque<Result<(), ApiError>>,
     calls: Vec<FakeCall>,
     session_lock: Option<SessionLock>,
     shutdown_called: bool,
@@ -405,6 +483,7 @@ impl FakeBackend {
             thumbnail_results: VecDeque::new(),
             stream_chunk_results: VecDeque::new(),
             album_results: VecDeque::new(),
+            voice_results: VecDeque::new(),
             edit_results: VecDeque::new(),
             delete_results: VecDeque::new(),
             forward_results: VecDeque::new(),
@@ -435,6 +514,20 @@ impl FakeBackend {
             chat_stats_results: VecDeque::new(),
             shared_media_counts_results: VecDeque::new(),
             leave_chat_results: VecDeque::new(),
+            call_start_results: VecDeque::new(),
+            call_accept_results: VecDeque::new(),
+            call_decline_results: VecDeque::new(),
+            call_end_results: VecDeque::new(),
+            call_signaling_results: VecDeque::new(),
+            group_call_load_results: VecDeque::new(),
+            group_call_start_results: VecDeque::new(),
+            group_call_join_results: VecDeque::new(),
+            group_call_leave_results: VecDeque::new(),
+            group_call_end_results: VecDeque::new(),
+            group_call_invite_results: VecDeque::new(),
+            group_call_edit_results: VecDeque::new(),
+            group_call_screen_results: VecDeque::new(),
+            group_call_join_muted_results: VecDeque::new(),
             calls: Vec::new(),
             session_lock: None,
             shutdown_called: false,
@@ -485,13 +578,6 @@ impl FakeBackend {
             .lock()
             .map(|state| state.shutdown_called)
             .unwrap_or(false)
-    }
-
-    pub fn calls(&self) -> Vec<FakeCall> {
-        self.state
-            .lock()
-            .map(|state| state.calls.clone())
-            .unwrap_or_default()
     }
 
     pub fn lock_held(&self) -> bool {
@@ -695,6 +781,10 @@ impl FakeBackend {
 
     pub fn push_album(&self, result: Result<Vec<Message>, ApiError>) {
         lock_push(&self.state, |state| state.album_results.push_back(result));
+    }
+
+    pub fn push_send_voice(&self, result: Result<Message, ApiError>) {
+        lock_push(&self.state, |state| state.voice_results.push_back(result));
     }
 
     pub fn push_edit(&self, result: Result<Message, ApiError>) {

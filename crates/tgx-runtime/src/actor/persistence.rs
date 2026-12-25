@@ -261,6 +261,10 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
     pub(super) async fn handle_update(&mut self, envelope: UpdateEnvelope) {
         let UpdateEnvelope { cursor, payload } = envelope;
         let now = Instant::now();
+        if payload.is_call_update() {
+            self.handle_call_update(payload).await;
+            return;
+        }
 
         let gap_peer = match &payload {
             BackendUpdate::MessageUpsert(message) | BackendUpdate::MessageEdited(message) => {
@@ -573,6 +577,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     .await;
                 }
             }
+            _ => {}
         }
     }
 

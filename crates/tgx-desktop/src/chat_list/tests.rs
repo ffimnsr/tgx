@@ -135,6 +135,7 @@ fn media_and_service_messages_keep_chat_preview_text() {
         height: None,
         duration: None,
         downloadable: true,
+        waveform: None,
     });
     assert!(list.apply_event(&Event::MessageUpserted { message: photo }));
     assert_eq!(list.row(PeerId(10)).unwrap().last_message, "Photo");
@@ -158,6 +159,7 @@ fn media_and_service_messages_keep_chat_preview_text() {
         height: None,
         duration: None,
         downloadable: true,
+        waveform: None,
     });
     assert!(!list.apply_event(&Event::MessageUpserted { message: older }));
     assert_eq!(list.row(PeerId(10)).unwrap().last_message, "Photo");
@@ -519,6 +521,7 @@ fn media(kind: MediaKind, downloadable: bool) -> Media {
         height: None,
         duration: None,
         downloadable,
+        waveform: None,
     }
 }
 

@@ -250,18 +250,26 @@ pub(crate) fn convert_media(media: &GrammersMedia) -> Option<Media> {
             height: None,
             duration: None,
             downloadable: true,
+            waveform: None,
         }),
         GrammersMedia::Document(doc) => {
             let mime = doc.mime_type().map(str::to_string);
             let mime_lower = mime.as_deref().unwrap_or("").to_ascii_lowercase();
             let mut is_voice = false;
             let mut is_round_video = false;
+            let mut waveform = None;
             if let Some(grammers_client::tl::enums::Document::Document(raw_doc)) = &doc.raw.document
             {
                 for attr in &raw_doc.attributes {
                     match attr {
-                        grammers_client::tl::enums::DocumentAttribute::Audio(a) if a.voice => {
-                            is_voice = true;
+                        grammers_client::tl::enums::DocumentAttribute::Audio(a) => {
+                            if a.voice {
+                                is_voice = true;
+                            }
+                            if let Some(raw) = &a.waveform {
+                                waveform =
+                                    Some(tgx_core::model::VoiceWaveform::from_telegram_bytes(raw));
+                            }
                         }
                         grammers_client::tl::enums::DocumentAttribute::Video(v)
                             if v.round_message =>
@@ -303,6 +311,7 @@ pub(crate) fn convert_media(media: &GrammersMedia) -> Option<Media> {
                 height,
                 duration: doc.duration().map(|d| d.max(0.0).round() as u32),
                 downloadable: true,
+                waveform,
             })
         }
         GrammersMedia::Sticker(sticker) => Some(Media {
@@ -315,6 +324,7 @@ pub(crate) fn convert_media(media: &GrammersMedia) -> Option<Media> {
             height: None,
             duration: None,
             downloadable: true,
+            waveform: None,
         }),
         GrammersMedia::Contact(_)
         | GrammersMedia::Poll(_)
@@ -342,6 +352,7 @@ pub(crate) fn convert_media(media: &GrammersMedia) -> Option<Media> {
                 height: None,
                 duration: None,
                 downloadable: true,
+                waveform: None,
             })
         }
         _ => Some(Media {
@@ -354,6 +365,7 @@ pub(crate) fn convert_media(media: &GrammersMedia) -> Option<Media> {
             height: None,
             duration: None,
             downloadable: false,
+            waveform: None,
         }),
     }
 }
@@ -434,6 +446,47 @@ pub(crate) fn convert_update(update: GrammersUpdate) -> Vec<BackendUpdate> {
                         &update.reactions,
                     ),
                 }]
+            }
+            grammers_client::tl::enums::Update::PhoneCallSignalingData(update) => {
+                vec![BackendUpdate::CallSignalingData {
+                    call_id: tgx_core::model::CallId(update.phone_call_id),
+                    data: update.data,
+                }]
+            }
+            grammers_client::tl::enums::Update::GroupCall(update) => {
+                let peer_id = update
+                    .peer
+                    .clone()
+                    .and_then(tgx_core::api::raw_tl_calls::peer_enum_id);
+                tgx_core::api::raw_tl_calls::convert_update_group_call(update)
+                    .map(|call| {
+                        BackendUpdate::GroupCallUpdate(crate::backend::GroupCallUpdate::Call {
+                            peer_id,
+                            call,
+                        })
+                    })
+                    .into_iter()
+                    .collect()
+            }
+            grammers_client::tl::enums::Update::GroupCallParticipants(update) => {
+                let (call, participants, version) =
+                    tgx_core::api::raw_tl_calls::convert_group_call_participants(update);
+                vec![BackendUpdate::GroupCallUpdate(
+                    crate::backend::GroupCallUpdate::Participants {
+                        call_id: call.id,
+                        participants,
+                        version,
+                    },
+                )]
+            }
+            grammers_client::tl::enums::Update::GroupCallConnection(update) => {
+                let grammers_client::tl::enums::DataJson::Json(data) = update.params;
+                vec![BackendUpdate::GroupCallUpdate(
+                    crate::backend::GroupCallUpdate::Connection {
+                        presentation: update.presentation,
+                        params: data.data,
+                    },
+                )]
             }
             _ => Vec::new(),
         },

@@ -220,12 +220,29 @@ pub fn bubble_media_card<'a>(
         .spacing(2.0)
         .width(Fill);
 
-        if active {
-            let frac = if snap.duration_secs > 0.0 {
-                (snap.position_secs / snap.duration_secs).clamp(0.0, 1.0) as f32
-            } else {
-                0.0
-            };
+        let frac = if active && snap.duration_secs > 0.0 {
+            (snap.position_secs / snap.duration_secs).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        if media.kind == MediaKind::Voice {
+            let bars = media
+                .waveform
+                .as_ref()
+                .map(|waveform| waveform.display_bars(32))
+                .unwrap_or_else(|| tgx_core::model::VoiceWaveform::default().display_bars(32));
+            info_col = info_col.push(tgx_desktop::widgets::waveform::waveform(
+                bars,
+                frac,
+                accent,
+                Color {
+                    a: 0.32,
+                    ..secondary
+                },
+                200.0,
+                24.0,
+            ));
+        } else if active {
             info_col = info_col.push(scrubber_bar(
                 frac,
                 snap.buffered_ratio,

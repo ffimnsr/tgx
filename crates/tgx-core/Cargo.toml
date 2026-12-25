@@ -11,12 +11,15 @@ anyhow = "1"
 base64 = "0.22"
 dirs = "6.0.0"
 futures-core = "0.3"
+getrandom = "0.3"
 grammers-client = "0.12"
 grammers-session = { version = "0.12", default-features = false }
+num-bigint = "0.4"
 regex = "1"
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 thiserror = "2"
 tokio = { version = "1.52.0", features = ["full"] }
 toml = "1.1.2"

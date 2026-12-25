@@ -372,8 +372,8 @@ This section tracks the `tgx-desktop` work. Items are grouped by plan phase and 
 - [x] **TD-412** Multiple independent windows and detached account windows. **Done:** logical `WindowRegistry` (main, detached chat, detached account), cascade geometry/dedupe/focus/limits, independent per-window app/desktop state sharing runtime/store handles, iced daemon multi-window root with per-window runtime event fanout and resizing/closing, right-click chat-row context menu + header menu + account drawer detach actions, and lib/desktop tests.
 
 ## DEFERRED TASK BACKLOG No need to implement any of these item below.
-- [ ] **TD-403** Voice message recording and waveform rendering.
-- [ ] **TD-405** Calls, group calls, screen sharing, and WebRTC.
+- [x] **TD-403** Voice message recording and waveform rendering. **Done:** GStreamer Ogg Opus recorder with live peak capture and 5-bit waveform model (`VoiceWaveform`), `Command::SendVoice` upload + `documentAttributeAudio.waveform` conversion, recording strip with timer/cancel/stop and playback waveform rendering, runtime/desktop tests.
+- [x] **TD-405** Calls, group calls, screen sharing, and WebRTC. **Done:** raw TL `phone.*` call/group-call/signaling/presentation wrappers, call key exchange verification, runtime call/group-call state + update conversion + events, GStreamer `webrtcbin` C shim (audio/video/screen capture, receive chains, SDP/ICE), group-call `DataJSON` params builder/parser, call modal + group-call control strip/participant controls, desktop/runtime tests, ADR-0013.
 - [ ] **TD-406** Secret chats and end-to-end encryption.
 - [ ] **TD-407** Stories.
 - [ ] **TD-408** TON wallet, Premium, Stars, gifts, and payments.

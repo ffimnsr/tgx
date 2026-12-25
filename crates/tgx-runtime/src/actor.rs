@@ -14,10 +14,11 @@ use tgx_core::api::{
 };
 use tgx_core::client::CancellationToken;
 use tgx_core::model::{
-    AccountId, AccountInfo, AvailableReaction, BotCallbackAnswer, BotCommand, ChatFullInfo,
-    ChatStatistics, Dialog, Folder, InlineBotResults, InstantViewPage, InviteInfo, InviteLink,
-    LocalMessageId, Message, MessageId, NewsFeedPage, NewsPosition, Peer, PeerId, ReactionKind,
-    SendState, SharedMediaCounts, StickerCatalog, TranslatedMessage,
+    AccountId, AccountInfo, AvailableReaction, BotCallbackAnswer, BotCommand, CallSession,
+    ChatFullInfo, ChatStatistics, Dialog, Folder, GroupCallConnection, InlineBotResults,
+    InstantViewPage, InviteInfo, InviteLink, LocalMessageId, Message, MessageId, NewsFeedPage,
+    NewsPosition, Peer, PeerId, ReactionKind, SendState, SharedMediaCounts, StickerCatalog,
+    TranslatedMessage,
 };
 use tgx_core::retry::{flood_wait_seconds, is_invalid_session_error};
 use tgx_store::accounts::AccountRecord;
@@ -26,8 +27,8 @@ use tgx_store::chats::{DialogRecord, FolderRecord, PeerRecord};
 use tgx_store::messages::NewMessage;
 
 use crate::backend::{
-    BackendUpdate, CommentPage, DialogPage, EmailCodeInfo, HistoryPage, PasswordOutcome,
-    QrLoginOutcome, RuntimeBackend, SessionInfo, SignInOutcome, UpdateEnvelope,
+    BackendUpdate, CommentPage, DialogPage, EmailCodeInfo, GroupCallSnapshot, HistoryPage,
+    PasswordOutcome, QrLoginOutcome, RuntimeBackend, SessionInfo, SignInOutcome, UpdateEnvelope,
 };
 use crate::channel::{RuntimeHandle, RuntimeMessage};
 use crate::state::{PendingRead, PendingSend, RuntimeState};
@@ -144,6 +145,7 @@ enum RequestKind {
     PressBotCallback,
     SendMedia,
     SendAlbum,
+    SendVoice,
     UploadFile,
     DownloadMedia,
     DownloadMediaFile,
@@ -167,6 +169,20 @@ enum RequestKind {
     StopAccount,
     LogoutAccount,
     Reconnect,
+    StartCall,
+    AcceptCall,
+    DeclineCall,
+    EndCall,
+    SendCallSignaling,
+    LoadGroupCall,
+    StartGroupCall,
+    JoinGroupCall,
+    LeaveGroupCall,
+    EndGroupCall,
+    InviteToGroupCall,
+    EditGroupCallParticipant,
+    SetGroupCallScreenShare,
+    SetGroupCallJoinMuted,
 }
 
 enum ActorReply {
@@ -304,6 +320,26 @@ enum ActorReply {
     },
     Peer(Peer),
     Sessions(Vec<SessionInfo>),
+    Call(CallSession),
+    GroupCallLoaded {
+        peer_id: PeerId,
+        call: Option<GroupCallSnapshot>,
+    },
+    GroupCallStarted {
+        peer_id: PeerId,
+        call: GroupCallSnapshot,
+    },
+    GroupCallJoined {
+        peer_id: PeerId,
+        connection: Option<GroupCallConnection>,
+    },
+    GroupCallLeft {
+        peer_id: PeerId,
+    },
+    GroupCallScreenShare {
+        peer_id: PeerId,
+        connection: Option<GroupCallConnection>,
+    },
 }
 
 enum Completion {
@@ -514,6 +550,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
     }
 }
 
+mod calls;
 mod commands;
 mod community;
 mod community_events;

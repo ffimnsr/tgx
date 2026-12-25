@@ -39,7 +39,7 @@
 | Document download/save/resume | download manager / storage | **MVP** | Reuse tgx collision/resume/path safety |
 | Uploads / albums | uploader | **MVP** | Progress/cancel/retry |
 | Streaming audio/video playback | media player | **Deferred** (TD-400+) | Metadata/thumbnails may show |
-| Calls | `calls/` | **Deferred** (TD-400+) | Non-goal |
+| Calls | `calls/` | **Implemented** (TD-405) | 1:1 calls, group calls, screen sharing, GStreamer WebRTC |
 | Secret chats / encrypted chats | `data/` encrypted | **Deferred** (TD-400+) | Non-goal |
 | Stories | stories widgets | **Deferred** (TD-400+) | Non-goal |
 | Bots / inline keyboards / webviews | bots/webview | **Deferred** (TD-400+) | Non-goal |

@@ -1,7 +1,7 @@
 use crate::api::search::{GlobalPeerKind, GlobalSearchFilter};
 use crate::model::{
-    AccountId, ChatAdminRights, FolderId, MessageEntity, MessageId, NewsFeedType, NewsPosition,
-    PeerId, ReactionKind, RequestId,
+    AccountId, CallId, ChatAdminRights, FolderId, MessageEntity, MessageId, NewsFeedType,
+    NewsPosition, PeerId, ReactionKind, RequestId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -150,6 +150,13 @@ pub enum Command {
     SendAlbum {
         peer_id: PeerId,
         media_paths: Vec<String>,
+    },
+    /// Upload and send a recorded voice message with its waveform metadata.
+    SendVoice {
+        peer_id: PeerId,
+        path: String,
+        duration_secs: u32,
+        waveform: Vec<u8>,
     },
     EditMessage {
         peer_id: PeerId,
@@ -307,6 +314,66 @@ pub enum Command {
         peer_id: PeerId,
     },
 
+    // Calls, group calls, screen sharing, and WebRTC (TD-405)
+    StartCall {
+        peer_id: PeerId,
+        video: bool,
+    },
+    AcceptCall {
+        call_id: CallId,
+    },
+    DeclineCall {
+        call_id: CallId,
+    },
+    EndCall {
+        call_id: CallId,
+    },
+    SendCallSignaling {
+        call_id: CallId,
+        data: Vec<u8>,
+    },
+    LoadGroupCall {
+        peer_id: PeerId,
+    },
+    StartGroupCall {
+        peer_id: PeerId,
+        title: Option<String>,
+    },
+    JoinGroupCall {
+        peer_id: PeerId,
+        muted: bool,
+        params: String,
+    },
+    LeaveGroupCall {
+        peer_id: PeerId,
+    },
+    EndGroupCall {
+        peer_id: PeerId,
+    },
+    InviteToGroupCall {
+        peer_id: PeerId,
+        member_ids: Vec<PeerId>,
+    },
+    EditGroupCallParticipant {
+        peer_id: PeerId,
+        member_id: PeerId,
+        muted: Option<bool>,
+        volume: Option<i32>,
+        raise_hand: Option<bool>,
+        video_stopped: Option<bool>,
+        video_paused: Option<bool>,
+        presentation_paused: Option<bool>,
+    },
+    SetGroupCallScreenShare {
+        peer_id: PeerId,
+        enabled: bool,
+        params: String,
+    },
+    SetGroupCallJoinMuted {
+        peer_id: PeerId,
+        join_muted: bool,
+    },
+
     // News
     LoadNewsFeed {
         feed_type: NewsFeedType,
@@ -358,6 +425,27 @@ pub enum Command {
 }
 
 impl Command {
+    /// True for one-to-one call and group-call commands (TD-405).
+    pub fn is_call_command(&self) -> bool {
+        matches!(
+            self,
+            Self::StartCall { .. }
+                | Self::AcceptCall { .. }
+                | Self::DeclineCall { .. }
+                | Self::EndCall { .. }
+                | Self::SendCallSignaling { .. }
+                | Self::LoadGroupCall { .. }
+                | Self::StartGroupCall { .. }
+                | Self::JoinGroupCall { .. }
+                | Self::LeaveGroupCall { .. }
+                | Self::EndGroupCall { .. }
+                | Self::InviteToGroupCall { .. }
+                | Self::EditGroupCallParticipant { .. }
+                | Self::SetGroupCallScreenShare { .. }
+                | Self::SetGroupCallJoinMuted { .. }
+        )
+    }
+
     /// Commands explicitly deferred in the MVP contract.
     pub fn is_deferred_mvp(&self) -> bool {
         matches!(self, Self::SignUp { .. } | Self::UpdateFolderFilter { .. })
@@ -399,6 +487,7 @@ impl Command {
             Self::PressBotCallback { .. } => "PressBotCallback",
             Self::SendMedia { .. } => "SendMedia",
             Self::SendAlbum { .. } => "SendAlbum",
+            Self::SendVoice { .. } => "SendVoice",
             Self::EditMessage { .. } => "EditMessage",
             Self::DeleteMessages { .. } => "DeleteMessages",
             Self::ForwardMessages { .. } => "ForwardMessages",
@@ -438,6 +527,20 @@ impl Command {
             Self::EditChatTitle { .. } => "EditChatTitle",
             Self::LoadChatStatistics { .. } => "LoadChatStatistics",
             Self::LoadSharedMediaCounts { .. } => "LoadSharedMediaCounts",
+            Self::StartCall { .. } => "StartCall",
+            Self::AcceptCall { .. } => "AcceptCall",
+            Self::DeclineCall { .. } => "DeclineCall",
+            Self::EndCall { .. } => "EndCall",
+            Self::SendCallSignaling { .. } => "SendCallSignaling",
+            Self::LoadGroupCall { .. } => "LoadGroupCall",
+            Self::StartGroupCall { .. } => "StartGroupCall",
+            Self::JoinGroupCall { .. } => "JoinGroupCall",
+            Self::LeaveGroupCall { .. } => "LeaveGroupCall",
+            Self::EndGroupCall { .. } => "EndGroupCall",
+            Self::InviteToGroupCall { .. } => "InviteToGroupCall",
+            Self::EditGroupCallParticipant { .. } => "EditGroupCallParticipant",
+            Self::SetGroupCallScreenShare { .. } => "SetGroupCallScreenShare",
+            Self::SetGroupCallJoinMuted { .. } => "SetGroupCallJoinMuted",
             Self::LoadNewsFeed { .. } => "LoadNewsFeed",
             Self::ReadNewsFeed { .. } => "ReadNewsFeed",
             Self::SearchLocal { .. } => "SearchLocal",

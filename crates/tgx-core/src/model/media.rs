@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::ids::MediaId;
+use super::voice::VoiceWaveform;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,4 +66,7 @@ pub struct Media {
     pub duration: Option<u32>,
     #[serde(default)]
     pub downloadable: bool,
+    /// Voice waveform peaks (0..=31, max 63 bars) when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waveform: Option<VoiceWaveform>,
 }

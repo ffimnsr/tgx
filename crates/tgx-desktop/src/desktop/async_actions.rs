@@ -108,6 +108,8 @@ impl Desktop {
             }
         }
 
+        tasks.push(self.sync_call_bridge());
+
         if let Some(peer_id) = effects.history_loaded_peer {
             if active_peer == Some(peer_id) {
                 if let Some(app) = self.app.as_ref() {
@@ -157,6 +159,12 @@ impl Desktop {
                 tasks.push(self.dispatch_command(cmd));
             }
             return Task::batch(tasks);
+        }
+
+        // Cancel an in-progress voice recording when leaving its originating chat.
+        self.voice_recorder.cancel();
+        if let Some(app) = self.app.as_mut() {
+            app.main.voice.finish();
         }
 
         // Snapshot outgoing chat messages into the 64-chat LRU cache before switching.
@@ -718,6 +726,13 @@ impl Desktop {
         self.player.stop();
         self.video_frame_handle = None;
         self.media_viewer_open = false;
+        self.voice_recorder.cancel();
+        self.call_rtc.leave_group();
+        self.call_rtc.clear_one_to_one();
+        if let Some(app) = self.app.as_mut() {
+            app.main.voice.finish();
+            app.main.calls = tgx_desktop::calls::CallState::new();
+        }
 
         let cleanup = Task::future(async move {
             if clear_local_data {

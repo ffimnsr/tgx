@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use tgx_core::api::{ApiError, Command, RequestId};
-use tgx_core::model::{Media, MediaId, MediaKind, Message, MessageId, PeerId};
+use tgx_core::model::{Media, MediaId, MediaKind, Message, MessageId, PeerId, VoiceWaveform};
 
 use crate::i18n::MessageKey;
 
@@ -28,6 +28,7 @@ pub struct MediaViewState {
     pub height: Option<u32>,
     pub duration: Option<u32>,
     pub downloadable: bool,
+    pub waveform: Option<VoiceWaveform>,
     pub phase: MediaPhase,
     pub request_id: Option<RequestId>,
     pub thumbnail_path: Option<String>,
@@ -46,6 +47,7 @@ impl MediaViewState {
             height: media.height,
             duration: media.duration,
             downloadable: media.downloadable,
+            waveform: media.waveform.clone(),
             phase: MediaPhase::Placeholder,
             request_id: None,
             thumbnail_path: None,
@@ -486,6 +488,7 @@ mod tests {
             height: Some(480),
             duration: None,
             downloadable: true,
+            waveform: None,
         }
     }
 

@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use tgx_core::api::{AuthState, ConnectionState};
 use tgx_core::model::{
-    Dialog, Folder, FolderId, LocalMessageId, Message, MessageId, Peer, PeerId, RequestId,
-    SendState,
+    CallId, CallSession, Dialog, Folder, FolderId, GroupCallConnection, GroupCallInfo,
+    GroupCallParticipant, LocalMessageId, Message, MessageId, Peer, PeerId, RequestId, SendState,
 };
 use tokio::time::Instant;
 
@@ -27,6 +27,14 @@ pub(crate) struct TypingExpiry {
     pub deadline: Instant,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct RuntimeGroupCall {
+    pub call: GroupCallInfo,
+    pub participants: Vec<GroupCallParticipant>,
+    pub joined: bool,
+    pub connection: Option<GroupCallConnection>,
+}
+
 pub(crate) struct RuntimeState {
     pub auth_state: AuthState,
     pub connection: ConnectionState,
@@ -48,6 +56,9 @@ pub(crate) struct RuntimeState {
     pub flood_wait_until: Option<Instant>,
     pub auth_attempt: Option<u64>,
     pub active: bool,
+    pub calls: HashMap<CallId, CallSession>,
+    pub group_calls: HashMap<PeerId, RuntimeGroupCall>,
+    pub last_group_call_peer: Option<PeerId>,
 }
 
 impl RuntimeState {
@@ -73,6 +84,9 @@ impl RuntimeState {
             flood_wait_until: None,
             auth_attempt: None,
             active: false,
+            calls: HashMap::new(),
+            group_calls: HashMap::new(),
+            last_group_call_peer: None,
         }
     }
 
@@ -302,6 +316,63 @@ impl RuntimeState {
 
     pub fn set_flood_wait(&mut self, now: Instant, seconds: u64) {
         self.flood_wait_until = Some(now + std::time::Duration::from_secs(seconds.max(1)));
+    }
+
+    pub fn upsert_call(&mut self, call: CallSession) -> bool {
+        let changed = self.calls.get(&call.id) != Some(&call);
+        if changed {
+            self.calls.insert(call.id, call);
+        }
+        changed
+    }
+
+    /// Find the peer owning a group call by its Telegram call id.
+    pub fn group_call_peer_for_id(&self, call_id: i64) -> Option<PeerId> {
+        self.group_calls
+            .iter()
+            .find(|(_, group)| group.call.call.id == call_id)
+            .map(|(peer_id, _)| *peer_id)
+    }
+
+    /// Resolve the peer that a connection/participant update belongs to.
+    pub fn active_group_call_peer(&self) -> Option<PeerId> {
+        if let Some(peer_id) = self.last_group_call_peer {
+            if self.group_calls.contains_key(&peer_id) {
+                return Some(peer_id);
+            }
+        }
+        self.group_calls
+            .iter()
+            .find(|(_, group)| group.joined)
+            .map(|(peer_id, _)| *peer_id)
+            .or_else(|| self.group_calls.keys().next().copied())
+    }
+
+    pub fn update_group_call(
+        &mut self,
+        peer_id: PeerId,
+        call: GroupCallInfo,
+        participants: Option<Vec<GroupCallParticipant>>,
+    ) {
+        let existing = self.group_calls.remove(&peer_id);
+        let joined = existing.as_ref().is_some_and(|group| group.joined);
+        let connection = existing.as_ref().and_then(|group| group.connection.clone());
+        let participants = participants.unwrap_or_else(|| {
+            existing
+                .as_ref()
+                .map(|group| group.participants.clone())
+                .unwrap_or_default()
+        });
+        self.group_calls.insert(
+            peer_id,
+            RuntimeGroupCall {
+                call,
+                participants,
+                joined,
+                connection,
+            },
+        );
+        self.last_group_call_peer = Some(peer_id);
     }
 
     pub fn update_unread(&mut self, peer_id: PeerId, unread_count: u32) -> bool {

@@ -9,6 +9,7 @@ use tgx_core::session::unix_timestamp;
 
 use crate::banner::ConnectionBanner;
 use crate::bots::BotUiState;
+use crate::calls::CallState;
 use crate::chat_list::{
     ChatContextAction, ChatListContextMenu, ChatListState, ChatSearchTab, ContextActionOutcome,
 };
@@ -32,6 +33,7 @@ use crate::shared_media::SharedMediaCountsState;
 use crate::shortcuts::{Shortcut, ShortcutMap};
 use crate::tools::ToolsState;
 use crate::view_state::{MainPane, MainScreenStates, PaneStatus};
+use crate::voice::VoiceState;
 
 pub const HISTORY_PAGE_LIMIT: u32 = 50;
 const HISTORY_CACHE_CHATS: usize = 8;
@@ -135,6 +137,8 @@ pub struct MainState {
     pub focus: MainFocus,
     pub screens: MainScreenStates,
     pub downloads: DownloadUiState,
+    pub voice: VoiceState,
+    pub calls: CallState,
 }
 
 impl MainState {
@@ -175,6 +179,8 @@ impl MainState {
             focus: MainFocus::ChatList,
             screens: MainScreenStates::default(),
             downloads: DownloadUiState::default(),
+            voice: VoiceState::new(),
+            calls: CallState::new(),
         };
         state.refresh_screens();
         state
@@ -544,6 +550,7 @@ impl MainState {
         self.tools.apply_event(event);
         self.community.apply_event(event);
         self.shared_media.apply_event(event);
+        self.calls.apply_event(event);
         if matches!(
             event,
             Event::BotCommandsLoaded { .. } | Event::DialogsLoaded { .. }

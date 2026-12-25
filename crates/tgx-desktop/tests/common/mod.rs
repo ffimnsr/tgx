@@ -106,6 +106,7 @@ pub fn photo_message(peer_id: i64, id: i32) -> Message {
         height: Some(480),
         duration: None,
         downloadable: true,
+        waveform: None,
     });
     msg
 }

@@ -585,6 +585,16 @@ impl RuntimeBackend for FakeBackend {
         self.send_album_impl(peer_id, media_paths)
     }
 
+    fn send_voice(
+        &self,
+        peer_id: PeerId,
+        path: String,
+        duration_secs: u32,
+        waveform: Vec<u8>,
+    ) -> BoxFuture<Result<Message, ApiError>> {
+        self.send_voice_impl(peer_id, path, duration_secs, waveform)
+    }
+
     fn edit_message(
         &self,
         peer_id: PeerId,
@@ -892,7 +902,6 @@ impl RuntimeBackend for FakeBackend {
     fn load_blocked_peers(&self) -> BoxFuture<Result<Vec<Peer>, ApiError>> {
         self.load_blocked_peers_impl()
     }
-
     fn block_peer(&self, peer_id: PeerId) -> BoxFuture<Result<Vec<Peer>, ApiError>> {
         self.block_peer_impl(peer_id)
     }
@@ -920,7 +929,6 @@ impl RuntimeBackend for FakeBackend {
     fn check_invite_link(&self, link: String) -> BoxFuture<Result<InviteInfo, ApiError>> {
         self.check_invite_link_impl(link)
     }
-
     fn import_invite_link(&self, link: String) -> BoxFuture<Result<InviteInfo, ApiError>> {
         self.import_invite_link_impl(link)
     }
@@ -981,11 +989,11 @@ impl RuntimeBackend for FakeBackend {
     fn load_chat_statistics(&self, peer_id: PeerId) -> BoxFuture<Result<ChatStatistics, ApiError>> {
         self.load_chat_statistics_impl(peer_id)
     }
-
     fn load_shared_media_counts(
         &self,
         peer_id: PeerId,
     ) -> BoxFuture<Result<SharedMediaCounts, ApiError>> {
         self.load_shared_media_counts_impl(peer_id)
     }
+    fake_call_methods!();
 }

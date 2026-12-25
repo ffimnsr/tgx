@@ -542,6 +542,7 @@ mod tests {
             height: Some(64),
             duration: None,
             downloadable: true,
+            waveform: None,
         }
     }
 

@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use grammers_client::media::Downloadable;
+use grammers_client::media::{Downloadable, InputAudio};
+use grammers_client::message::InputMessage;
 
 use super::*;
 use crate::backend::DownloadProgressCallback;
@@ -67,6 +68,32 @@ impl GrammersBackend {
             .next()
             .map(|message| convert_message(&message))
             .ok_or_else(|| ApiError::Media("server returned no message".to_string()))
+    }
+
+    pub(super) async fn send_voice_impl(
+        &self,
+        peer_id: PeerId,
+        path: String,
+        duration_secs: u32,
+        waveform: Vec<u8>,
+    ) -> Result<Message, ApiError> {
+        let client = self.client().await?;
+        let peer_ref = self.resolve_peer_ref(peer_id).await?;
+        let uploaded = client
+            .upload_file(&path)
+            .await
+            .map_err(|error| ApiError::Media(error.to_string()))?;
+        let waveform = tgx_core::model::VoiceWaveform::from_telegram_bytes(&waveform);
+        let audio = InputAudio::new(uploaded)
+            .mime_type("audio/ogg")
+            .voice(true)
+            .duration(Duration::from_secs(duration_secs.max(1) as u64))
+            .waveform(Some(waveform.to_telegram_bytes()));
+        let message = client
+            .send_message(peer_ref, InputMessage::new().media(audio))
+            .await
+            .map_err(invocation_error)?;
+        Ok(convert_message(&message))
     }
 
     pub(super) async fn download_media_impl(

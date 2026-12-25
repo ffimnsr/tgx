@@ -2,7 +2,8 @@
 
 use tgx_core::api::{ApiError, Event, RequestId};
 use tgx_core::model::{
-    AccountId, FolderId, Message as CoreMessage, MessageId, NewsFeedType, PeerId, ReactionKind,
+    AccountId, CallId, FolderId, Message as CoreMessage, MessageId, NewsFeedType, PeerId,
+    ReactionKind,
 };
 
 use tgx_desktop::chat_list::ChatSearchTab;
@@ -127,6 +128,45 @@ pub enum Message {
     LoadOlder,
     ComposerInput(String),
     SendComposer,
+    ToggleVoiceRecording,
+    CancelVoiceRecording,
+    FinishVoiceRecording,
+
+    // Calls, group calls, screen sharing, WebRTC (TD-405)
+    StartCall {
+        peer_id: PeerId,
+        video: bool,
+    },
+    AcceptCall(CallId),
+    DeclineCall(CallId),
+    EndCall(CallId),
+    DismissCall,
+    ToggleCallMute,
+    ToggleCallVideo,
+    ToggleCallScreenShare,
+    LoadGroupCall(PeerId),
+    StartGroupCall(PeerId),
+    JoinGroupCall {
+        peer_id: PeerId,
+        muted: bool,
+    },
+    LeaveGroupCall(PeerId),
+    EndGroupCall(PeerId),
+    ToggleGroupCallExpanded(PeerId),
+    ToggleGroupCallMute(PeerId),
+    ToggleGroupCallVideo(PeerId),
+    ToggleGroupCallScreenShare(PeerId),
+    ToggleGroupJoinMuted(PeerId),
+    SetGroupCallParticipantMuted {
+        peer_id: PeerId,
+        member_id: PeerId,
+        muted: bool,
+    },
+    AdjustGroupCallParticipantVolume {
+        peer_id: PeerId,
+        member_id: PeerId,
+        delta: i32,
+    },
     ReplyTo(MessageId),
     CancelReplyOrEdit,
     OpenMessageContextMenu(MessageId),
@@ -343,4 +383,33 @@ pub enum Message {
         runtime_id: usize,
         events: Vec<Event>,
     },
+}
+
+impl Message {
+    /// True for call, group-call, and screen-sharing UI actions (TD-405).
+    pub(crate) fn is_call_message(&self) -> bool {
+        matches!(
+            self,
+            Self::StartCall { .. }
+                | Self::AcceptCall(_)
+                | Self::DeclineCall(_)
+                | Self::EndCall(_)
+                | Self::DismissCall
+                | Self::ToggleCallMute
+                | Self::ToggleCallVideo
+                | Self::ToggleCallScreenShare
+                | Self::LoadGroupCall(_)
+                | Self::StartGroupCall(_)
+                | Self::JoinGroupCall { .. }
+                | Self::LeaveGroupCall(_)
+                | Self::EndGroupCall(_)
+                | Self::ToggleGroupCallExpanded(_)
+                | Self::ToggleGroupCallMute(_)
+                | Self::ToggleGroupCallVideo(_)
+                | Self::ToggleGroupCallScreenShare(_)
+                | Self::ToggleGroupJoinMuted(_)
+                | Self::SetGroupCallParticipantMuted { .. }
+                | Self::AdjustGroupCallParticipantVolume { .. }
+        )
+    }
 }

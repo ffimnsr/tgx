@@ -12,6 +12,7 @@ pub mod app;
 pub mod auth;
 pub mod banner;
 pub mod bots;
+pub mod calls;
 pub mod chat_list;
 pub mod comments;
 pub mod community;
@@ -52,6 +53,7 @@ pub mod toast;
 pub mod tools;
 pub mod validation;
 pub mod view_state;
+pub mod voice;
 pub mod widgets;
 pub mod window;
 pub mod windows;
@@ -64,6 +66,7 @@ pub use auth::{
     AccessibilityChecklist, AuthFlow, AuthScreen, BackOutcome, FocusTarget, CODE_LENGTH,
 };
 pub use banner::ConnectionBanner;
+pub use calls::{CallSignal, CallState, GroupCallRoom, OneToOneCallUi};
 pub use chat_list::{
     visible_range, ChatContextAction, ChatListContextMenu, ChatListState, ChatRow, ChatSearch,
     ChatSearchTab, ContextActionOutcome, FolderTab, SearchPhase, VisibleRange,
@@ -128,6 +131,7 @@ pub use validation::{
     validate_password, validate_phone, validate_signup, Country,
 };
 pub use view_state::{MainPane, MainScreenStates, PaneStatus};
+pub use voice::{VoiceCapturePhase, VoiceState};
 pub use window::{DisplayBounds, WindowState};
 pub use windows::{
     detached_geometry, OpenWindowOutcome, WindowEntry, WindowId as LogicalWindowId, WindowRegistry,

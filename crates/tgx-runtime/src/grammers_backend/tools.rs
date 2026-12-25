@@ -392,6 +392,7 @@ fn sticker_message(
             height,
             duration: None,
             downloadable: true,
+            waveform: None,
         }),
         reply_to_message_id: reply_to,
         grouped_id: None,

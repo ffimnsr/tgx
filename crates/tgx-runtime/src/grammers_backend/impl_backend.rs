@@ -1,4 +1,5 @@
 use super::*;
+use crate::backend::GroupCallSnapshot;
 
 impl RuntimeBackend for GrammersBackend {
     fn subscribe_updates(&self) -> BoxFuture<Result<mpsc::Receiver<UpdateEnvelope>, ApiError>> {
@@ -539,6 +540,21 @@ impl RuntimeBackend for GrammersBackend {
         Box::pin(async move { backend.send_album_impl(peer_id, media_paths).await })
     }
 
+    fn send_voice(
+        &self,
+        peer_id: PeerId,
+        path: String,
+        duration_secs: u32,
+        waveform: Vec<u8>,
+    ) -> BoxFuture<Result<Message, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            backend
+                .send_voice_impl(peer_id, path, duration_secs, waveform)
+                .await
+        })
+    }
+
     fn edit_message(
         &self,
         peer_id: PeerId,
@@ -947,4 +963,5 @@ impl RuntimeBackend for GrammersBackend {
     ) -> BoxFuture<Result<tgx_core::model::SharedMediaCounts, ApiError>> {
         self.load_shared_media_counts_impl(peer_id)
     }
+    grammers_call_methods!();
 }

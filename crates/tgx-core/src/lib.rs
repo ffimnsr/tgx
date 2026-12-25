@@ -20,6 +20,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod call_crypto;
 pub mod client;
 pub mod config;
 pub mod error;

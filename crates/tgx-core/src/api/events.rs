@@ -1,10 +1,11 @@
 use crate::api::search::{GlobalPeerKind, GlobalSearchFilter, PostsSearchFlood};
 use crate::api::ApiError;
 use crate::model::{
-    AccountId, AccountInfo, AvailableReaction, BotCallbackAnswer, BotCommand, ChatFullInfo,
-    ChatStatistics, Dialog, Folder, InlineBotResults, InstantViewPage, InviteInfo, InviteLink,
-    LocalMessageId, Message, MessageId, MessageReaction, NewsFeedPage, NewsPosition, Peer, PeerId,
-    ReplyMarkup, RequestId, SharedMediaCounts, StickerCatalog, TranslatedMessage,
+    AccountId, AccountInfo, AvailableReaction, BotCallbackAnswer, BotCommand, CallId, CallSession,
+    ChatFullInfo, ChatStatistics, Dialog, Folder, GroupCallInfo, GroupCallParticipant,
+    InlineBotResults, InstantViewPage, InviteInfo, InviteLink, LocalMessageId, Message, MessageId,
+    MessageReaction, NewsFeedPage, NewsPosition, Peer, PeerId, ReplyMarkup, RequestId,
+    SharedMediaCounts, StickerCatalog, TranslatedMessage,
 };
 use serde::{Deserialize, Serialize};
 
@@ -371,6 +372,55 @@ pub enum Event {
     ChatLeft {
         request_id: RequestId,
         peer_id: PeerId,
+    },
+
+    // Calls, group calls, screen sharing, and WebRTC (TD-405)
+    CallUpdated {
+        call: CallSession,
+    },
+    CallSignalingData {
+        call_id: CallId,
+        data: Vec<u8>,
+    },
+    CallFailed {
+        #[serde(default)]
+        request_id: Option<RequestId>,
+        #[serde(default)]
+        call_id: Option<CallId>,
+        error: ApiError,
+    },
+    GroupCallLoaded {
+        request_id: RequestId,
+        peer_id: PeerId,
+        call: Option<GroupCallInfo>,
+        participants: Vec<GroupCallParticipant>,
+    },
+    GroupCallUpdated {
+        peer_id: PeerId,
+        call: GroupCallInfo,
+    },
+    GroupCallParticipantsUpdated {
+        peer_id: PeerId,
+        participants: Vec<GroupCallParticipant>,
+        version: i32,
+    },
+    GroupCallConnectionUpdated {
+        peer_id: PeerId,
+        presentation: bool,
+        params: String,
+    },
+    GroupCallJoined {
+        request_id: RequestId,
+        peer_id: PeerId,
+        params: Option<String>,
+    },
+    GroupCallLeft {
+        request_id: RequestId,
+        peer_id: PeerId,
+    },
+    GroupCallFailed {
+        request_id: RequestId,
+        error: ApiError,
     },
 
     // News

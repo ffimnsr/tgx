@@ -149,6 +149,7 @@ async fn tools_commands_emit_normalized_events_and_failures() {
         height: Some(64),
         duration: None,
         downloadable: true,
+        waveform: None,
     });
     sent.send_state = SendState::Sent;
     fake.push_sticker_send(Ok(sent.clone()));

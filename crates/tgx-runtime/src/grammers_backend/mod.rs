@@ -16,7 +16,10 @@ use tgx_core::api::{ApiError, ConnectionState, HistoryDirection};
 use tgx_core::auth::SessionOptions;
 use tgx_core::client::ResilientClient;
 use tgx_core::error::CoreError;
-use tgx_core::model::{AccountId, Folder, FolderId, Message, MessageId, Peer, PeerId};
+use tgx_core::model::{
+    AccountId, CallDiscardReason, CallId, CallSession, Folder, FolderId, GroupCallConnection,
+    GroupCallParticipantEdit, Message, MessageId, Peer, PeerId,
+};
 
 use crate::avatars::{
     avatar_cache_dir, avatar_file_path, cached_avatar_path, spawn_avatar_downloads, user_photo_id,
@@ -58,6 +61,9 @@ struct GrammersInner {
     stream_semaphore: Arc<Semaphore>,
     stream_locations:
         tokio::sync::Mutex<HashMap<(i64, i32), tgx_core::api::raw_tl_stream::MediaFileLocation>>,
+    self_user_id: Mutex<Option<i64>>,
+    tracked_calls: Mutex<HashMap<i64, calls::TrackedCall>>,
+    group_calls: Mutex<HashMap<i64, tgx_core::model::GroupCallRef>>,
 }
 
 /// Live grammers-backed implementation of [`RuntimeBackend`].
@@ -94,6 +100,9 @@ impl GrammersBackend {
                 thumb_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_THUMBNAIL_DOWNLOADS)),
                 stream_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_STREAM_CHUNKS)),
                 stream_locations: tokio::sync::Mutex::new(HashMap::new()),
+                self_user_id: Mutex::new(None),
+                tracked_calls: Mutex::new(HashMap::new()),
+                group_calls: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -175,6 +184,7 @@ impl GrammersBackend {
         updates: mpsc::Receiver<grammers_session::updates::UpdatesLike>,
     ) {
         let tx = self.inner.updates_tx.clone();
+        let backend = self.clone();
         tokio::spawn(async move {
             let mut stream = match client
                 .stream_updates(updates, UpdatesConfiguration { catch_up: true })
@@ -208,7 +218,29 @@ impl GrammersBackend {
                             }
                             _ => None,
                         };
-                        let mut payloads = convert_update(update);
+                        let first_markup = extra_markup.clone();
+                        let mut payloads = match update {
+                            grammers_client::update::Update::Raw(raw)
+                                if matches!(
+                                    raw.raw,
+                                    grammers_client::tl::enums::Update::PhoneCall(_)
+                                ) =>
+                            {
+                                match raw.raw {
+                                    grammers_client::tl::enums::Update::PhoneCall(call_update) => {
+                                        backend
+                                            .handle_phone_call_update(
+                                                &client,
+                                                call_update.phone_call,
+                                            )
+                                            .await
+                                    }
+                                    _ => Vec::new(),
+                                }
+                            }
+                            other => convert_update(other),
+                        };
+                        let extra_markup = first_markup;
                         if let Some(payload) = extra_markup {
                             payloads.push(payload);
                         }
@@ -273,6 +305,8 @@ fn is_empty_message(message: &grammers_client::message::Message) -> bool {
 }
 
 mod account_ops;
+#[macro_use]
+mod calls;
 mod comments;
 mod community;
 mod history;

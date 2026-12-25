@@ -129,6 +129,10 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         kind: RequestKind,
         reply: ActorReply,
     ) {
+        if kind.is_call_request() {
+            self.handle_call_reply(request_id, kind, reply).await;
+            return;
+        }
         let Some((kind, reply)) = self.handle_community_reply(request_id, kind, reply).await else {
             return;
         };
@@ -498,7 +502,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 self.persist_message(&message).await;
                 self.emit(Event::MessageUpserted { message }).await;
             }
-            (RequestKind::UploadFile, ActorReply::Sent(message)) => {
+            (RequestKind::UploadFile | RequestKind::SendVoice, ActorReply::Sent(message)) => {
                 self.state.upsert_message(message.clone());
                 self.persist_message(&message).await;
                 self.emit(Event::UploadFinished {
@@ -973,6 +977,10 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     error,
                 })
                 .await;
+            }
+            kind if kind.is_call_request() => {
+                self.handle_call_request_error(request_id, kind, error)
+                    .await;
             }
             // Thumbnails are best-effort decoration; failures must not surface as user errors.
             RequestKind::DownloadThumbnail => {}
