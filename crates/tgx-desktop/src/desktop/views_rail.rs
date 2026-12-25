@@ -39,6 +39,26 @@ pub fn folder_rail<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Messa
         ))
         .style(move |_, status| style::thin_scrollable(&palette, status));
 
+    let bookmarks_active = app.bookmarks.open;
+    let bookmarks_tint = if bookmarks_active {
+        style::color(palette.colors.rail_active)
+    } else {
+        icon_tint
+    };
+    let bookmarks_btn = button(
+        column![
+            icon(Icon::Bookmark, 20.0, bookmarks_tint),
+            text("Bookmarks".to_string()).size(10).color(bookmarks_tint),
+        ]
+        .spacing(4.0)
+        .align_x(Alignment::Center)
+        .width(Fill),
+    )
+    .on_press(Message::OpenBookmarks)
+    .width(Fill)
+    .padding(Padding::from([10.0, 4.0]))
+    .style(move |_, status| style::rail_button(&palette, bookmarks_active, status));
+
     let downloads_active = app.main.downloads.open;
     let downloads_tint = if downloads_active {
         style::color(palette.colors.rail_active)
@@ -112,9 +132,15 @@ pub fn folder_rail<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Messa
     .padding(Padding::from([10.0, 4.0]))
     .style(move |_, status| style::rail_button(&palette, false, status));
 
-    let rail_col = column![menu_btn, scrollable_folders, downloads_btn, settings_btn]
-        .height(Fill)
-        .width(Fill);
+    let rail_col = column![
+        menu_btn,
+        scrollable_folders,
+        bookmarks_btn,
+        downloads_btn,
+        settings_btn
+    ]
+    .height(Fill)
+    .width(Fill);
 
     container(rail_col)
         .width(Length::Fixed(style::RAIL_WIDTH))

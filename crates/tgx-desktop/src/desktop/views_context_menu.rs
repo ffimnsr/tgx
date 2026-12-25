@@ -143,6 +143,25 @@ pub fn message_context_menu_overlay<'a>(
             palette,
         ));
     }
+    if let Some(message) = msg.filter(|message| message.id.0 > 0 && message.service.is_none()) {
+        let bookmarked = app.is_message_bookmarked(message.peer_id, msg_id);
+        items = items.push(ctx_row(
+            Icon::Bookmark,
+            if bookmarked {
+                "Remove bookmark".to_string()
+            } else {
+                "Bookmark".to_string()
+            },
+            Message::ToggleBookmark(msg_id),
+            if bookmarked {
+                style::color(palette.colors.accent)
+            } else {
+                secondary
+            },
+            primary,
+            palette,
+        ));
+    }
     if has_text {
         items = items.push(ctx_row(
             Icon::Document,

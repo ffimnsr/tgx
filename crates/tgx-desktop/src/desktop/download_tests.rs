@@ -44,7 +44,11 @@ fn media_message(peer_id: PeerId, message_id: MessageId) -> CoreMessage {
     }
 }
 
-fn test_desktop(dir: &tempfile::TempDir, peer_id: PeerId, message: CoreMessage) -> Desktop {
+pub(super) fn test_desktop(
+    dir: &tempfile::TempDir,
+    peer_id: PeerId,
+    message: CoreMessage,
+) -> Desktop {
     let mut app = App::new_booting(dir.path().join("missing-config.toml"));
     app.screen = Screen::Main;
     app.storage
@@ -224,22 +228,19 @@ fn download_click_pushes_feedback_toast_and_syncs_message_bubble() {
         app.main.downloads.manager.items()[0].status,
         DownloadStatus::Queued
     );
-    assert!(app
-        .toasts
-        .toasts()
-        .any(|toast| toast.message == MessageKey::MainMediaDownloadQueued));
+    assert!(app.toasts.toasts().any(|toast| {
+        toast.message == tgx_desktop::toast::ToastMessage::Key(MessageKey::MainMediaDownloadQueued)
+    }));
     assert!(!desktop.message_items().is_empty());
 
     let id = app.main.downloads.manager.items()[0].id;
     let app = desktop.app.as_mut().unwrap();
     assert!(app.main.downloads.manager.note_started(id, RequestId(81)));
     let _ = desktop.update(Message::DownloadMedia(message_id));
-    assert!(desktop
-        .app()
-        .unwrap()
-        .toasts
-        .toasts()
-        .any(|toast| toast.message == MessageKey::MainMediaDownloadInProgress));
+    assert!(desktop.app().unwrap().toasts.toasts().any(|toast| {
+        toast.message
+            == tgx_desktop::toast::ToastMessage::Key(MessageKey::MainMediaDownloadInProgress)
+    }));
 }
 
 #[test]

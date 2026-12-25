@@ -71,10 +71,11 @@ pub enum Icon {
     Phone,
     PhoneOff,
     ScreenShare,
+    Bookmark,
 }
 
 impl Icon {
-    const ALL: [Icon; 63] = [
+    const ALL: [Icon; 64] = [
         Self::Menu,
         Self::Back,
         Self::Close,
@@ -138,6 +139,7 @@ impl Icon {
         Self::Phone,
         Self::PhoneOff,
         Self::ScreenShare,
+        Self::Bookmark,
     ];
 
     fn svg_handle(self) -> svg::Handle {
@@ -345,6 +347,9 @@ impl Icon {
             }
             Self::ScreenShare => {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="M12 14V8"/><path d="M9 11l3-3 3 3"/></svg>"#
+            }
+            Self::Bookmark => {
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>"#
             }
         }
     }

@@ -16,9 +16,15 @@ pub enum ToastAction {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToastMessage {
+    Key(MessageKey),
+    Text(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toast {
     pub id: u64,
-    pub message: MessageKey,
+    pub message: ToastMessage,
     pub action: Option<ToastAction>,
     pub created_at: Instant,
     pub ttl: Duration,
@@ -55,12 +61,36 @@ impl ToastQueue {
     }
 
     pub fn push(&mut self, message: MessageKey, action: Option<ToastAction>, now: Instant) -> u64 {
-        self.push_with_ttl(message, action, now, self.default_ttl)
+        self.push_message(ToastMessage::Key(message), action, now, self.default_ttl)
+    }
+
+    pub fn push_text(
+        &mut self,
+        text: impl Into<String>,
+        action: Option<ToastAction>,
+        now: Instant,
+    ) -> u64 {
+        self.push_message(
+            ToastMessage::Text(text.into()),
+            action,
+            now,
+            self.default_ttl,
+        )
     }
 
     pub fn push_with_ttl(
         &mut self,
         message: MessageKey,
+        action: Option<ToastAction>,
+        now: Instant,
+        ttl: Duration,
+    ) -> u64 {
+        self.push_message(ToastMessage::Key(message), action, now, ttl)
+    }
+
+    fn push_message(
+        &mut self,
+        message: ToastMessage,
         action: Option<ToastAction>,
         now: Instant,
         ttl: Duration,
@@ -161,5 +191,10 @@ mod tests {
         assert!(queue.is_empty());
         let fifth = queue.push(MessageKey::MainErrorTitle, None, later);
         assert_eq!(queue.dismiss(fifth).map(|toast| toast.id), Some(fifth));
+        let sixth = queue.push_text("Bookmark added", None, later);
+        assert_eq!(
+            queue.get(sixth).map(|toast| &toast.message),
+            Some(&ToastMessage::Text("Bookmark added".to_string()))
+        );
     }
 }

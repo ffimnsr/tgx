@@ -11,6 +11,7 @@ pub mod accounts_shell;
 pub mod app;
 pub mod auth;
 pub mod banner;
+pub mod bookmarks;
 pub mod bots;
 pub mod calls;
 pub mod chat_list;
@@ -66,6 +67,9 @@ pub use auth::{
     AccessibilityChecklist, AuthFlow, AuthScreen, BackOutcome, FocusTarget, CODE_LENGTH,
 };
 pub use banner::ConnectionBanner;
+pub use bookmarks::{
+    BookmarkEntry, BookmarkExportFormat, BookmarkNotice, BookmarkState, BOOKMARK_FILE_NAME,
+};
 pub use calls::{CallSignal, CallState, GroupCallRoom, OneToOneCallUi};
 pub use chat_list::{
     visible_range, ChatContextAction, ChatListContextMenu, ChatListState, ChatRow, ChatSearch,

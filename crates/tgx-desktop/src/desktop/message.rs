@@ -6,6 +6,7 @@ use tgx_core::model::{
     ReactionKind,
 };
 
+use tgx_desktop::bookmarks::BookmarkExportFormat;
 use tgx_desktop::chat_list::ChatSearchTab;
 use tgx_desktop::composer::formatting::{FormatStyle, SchedulePreset};
 use tgx_desktop::download_manager::{DownloadFilter, DownloadId};
@@ -173,6 +174,15 @@ pub enum Message {
     OpenMessageContextMenu(MessageId),
     OpenMessageContextMenuAt(MessageId, i32, i32),
     CloseMessageContextMenu,
+    ToggleBookmark(MessageId),
+    OpenBookmarks,
+    CloseBookmarks,
+    OpenBookmark(PeerId, MessageId),
+    RemoveBookmark(PeerId, MessageId),
+    ClearBookmarks,
+    ExportBookmarks(BookmarkExportFormat),
+    DismissBookmarkNotice,
+    BookmarkOpenExportFolder,
     ToggleChatHeaderMenu,
     CloseChatHeaderMenu,
     OpenComments(MessageId),

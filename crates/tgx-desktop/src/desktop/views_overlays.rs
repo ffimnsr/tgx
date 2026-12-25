@@ -348,9 +348,13 @@ pub fn toast_overlay<'a>(app: &'a App, palette: ThemePalette) -> Option<Element<
     }
     let mut stack_col = Column::new().spacing(8.0).align_x(Alignment::Center);
     for toast in app.toasts.toasts() {
+        let label = match &toast.message {
+            tgx_desktop::toast::ToastMessage::Key(key) => app.label(*key),
+            tgx_desktop::toast::ToastMessage::Text(text) => text.clone(),
+        };
         let pill = container(
             row![
-                text(app.label(toast.message)).size(13).color(Color::WHITE),
+                text(label).size(13).color(Color::WHITE),
                 button(icon(Icon::Close, 14.0, Color::WHITE))
                     .on_press(Message::DismissToast(toast.id))
                     .padding(4.0)

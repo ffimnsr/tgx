@@ -354,6 +354,15 @@ impl App {
         self.toasts.push(message, action, now)
     }
 
+    pub fn push_text_toast(
+        &mut self,
+        text: impl Into<String>,
+        action: Option<ToastAction>,
+        now: Instant,
+    ) -> u64 {
+        self.toasts.push_text(text, action, now)
+    }
+
     pub fn tick_toasts(&mut self, now: Instant) -> Vec<u64> {
         self.toasts.tick(now)
     }

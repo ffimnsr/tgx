@@ -13,6 +13,7 @@ use tgx_store::accounts::AccountRecord;
 use tgx_store::actor::StoreHandle;
 
 use crate::auth::{AccessibilityChecklist, AuthFlow, AuthScreen, BackOutcome, FocusTarget};
+use crate::bookmarks::{BookmarkState, BOOKMARK_FILE_NAME};
 use crate::error_boundary::RecoveryScreen;
 use crate::i18n::{LocaleCatalog, MessageKey};
 use crate::main_state::MainState;
@@ -172,6 +173,7 @@ pub struct App {
     pub notification_settings: NotificationSettings,
     pub notification_dispatcher: NotificationDispatcher<FakeNotificationBackend>,
     pub storage: StorageSettings,
+    pub bookmarks: BookmarkState,
     pub locale_catalog: LocaleCatalog,
     pub toasts: ToastQueue,
     pub platform: PlatformServices,
@@ -201,6 +203,7 @@ impl App {
                 .unwrap_or_default()
         };
         let window = WindowState::load(&window_state_path);
+        let bookmarks = BookmarkState::load(config_path.with_file_name(BOOKMARK_FILE_NAME));
         let mut theme = ThemeState::from_quick_settings(&quick.theme, SystemTheme::default());
         quick.appearance.apply(&mut theme);
         let main = MainState::new(window.width);
@@ -252,6 +255,7 @@ impl App {
             notification_settings: quick.notifications,
             notification_dispatcher,
             storage: quick.storage,
+            bookmarks,
             locale_catalog: LocaleCatalog::embedded(),
             toasts: ToastQueue::default(),
             platform: PlatformServices::new(),

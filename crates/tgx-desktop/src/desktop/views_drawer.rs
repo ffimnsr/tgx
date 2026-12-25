@@ -164,6 +164,14 @@ pub fn drawer_overlay<'a>(
         menu_items = menu_items.push(acc_col).push(style::divider_h(palette));
     }
 
+    let bookmark_count = app.active_bookmark_count();
+    let bookmarks_badge = (bookmark_count > 0).then(|| {
+        if bookmark_count > 99 {
+            "99+".to_string()
+        } else {
+            bookmark_count.to_string()
+        }
+    });
     let pending_downloads =
         app.main.downloads.manager.active_count() + app.main.downloads.manager.queued_count();
     let downloads_badge = (pending_downloads > 0).then(|| {
@@ -179,6 +187,14 @@ pub fn drawer_overlay<'a>(
             Icon::Globe,
             app.label(MessageKey::MainMenuNews),
             Message::OpenNews,
+            palette,
+            None,
+        ))
+        .push(drawer_row_with_badge(
+            Icon::Bookmark,
+            "Bookmarks".to_string(),
+            bookmarks_badge,
+            Message::OpenBookmarks,
             palette,
             None,
         ))

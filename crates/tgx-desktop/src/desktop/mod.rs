@@ -2,6 +2,7 @@
 
 mod actions;
 mod async_actions;
+mod bookmarks_actions;
 mod call_actions;
 mod call_bridge;
 mod chat_cache;
@@ -29,6 +30,7 @@ mod thumbnail_scheduler;
 mod tick;
 mod view;
 mod views_auth;
+mod views_bookmarks;
 mod views_bots;
 mod views_bubble_ui;
 mod views_calls;
@@ -502,6 +504,15 @@ impl Desktop {
             | Message::DownloadManagerStarted { .. }
             | Message::DownloadPersisted { .. }
             | Message::DownloadsLoaded(_)) => self.handle_download_manager_message(message),
+            message @ (Message::ToggleBookmark(_)
+            | Message::OpenBookmarks
+            | Message::CloseBookmarks
+            | Message::OpenBookmark(_, _)
+            | Message::RemoveBookmark(_, _)
+            | Message::ClearBookmarks
+            | Message::ExportBookmarks(_)
+            | Message::DismissBookmarkNotice
+            | Message::BookmarkOpenExportFolder) => self.handle_bookmark_message(message),
             Message::EscapePressed
                 if self
                     .app
@@ -509,6 +520,13 @@ impl Desktop {
                     .is_some_and(|app| app.main.chat_list_menu.is_some()) =>
             {
                 self.close_chat_list_menu()
+            }
+            Message::EscapePressed if self.app.as_ref().is_some_and(|app| app.bookmarks.open) => {
+                if let Some(app) = self.app.as_mut() {
+                    app.bookmarks.open = false;
+                    app.bookmarks.notice = None;
+                }
+                Task::none()
             }
             Message::EscapePressed
                 if self.app.as_ref().is_some_and(|app| {

@@ -12,9 +12,9 @@ use tgx_desktop::App;
 use super::style;
 use super::view::error_text;
 use super::{
-    views_calls, views_chat, views_chat_list, views_context_menu, views_downloads, views_drawer,
-    views_info, views_news, views_overlays, views_player, views_rail, views_settings, Desktop,
-    Message,
+    views_bookmarks, views_calls, views_chat, views_chat_list, views_context_menu, views_downloads,
+    views_drawer, views_info, views_news, views_overlays, views_player, views_rail, views_settings,
+    Desktop, Message,
 };
 
 pub fn main_view<'a>(
@@ -169,6 +169,10 @@ pub fn main_view<'a>(
         layers.push(location);
     }
 
+    if let Some(bookmarks) = views_bookmarks::bookmarks_modal(app, palette) {
+        layers.push(bookmarks);
+    }
+
     if let Some(call) = views_calls::call_overlay(state, app, palette) {
         layers.push(call);
     }
@@ -243,6 +247,9 @@ pub fn detached_chat_view<'a>(
     }
     if let Some(external_link) = views_overlays::external_link_modal(app, palette) {
         layers.push(external_link);
+    }
+    if let Some(bookmarks) = views_bookmarks::bookmarks_modal(app, palette) {
+        layers.push(bookmarks);
     }
     if let Some(call) = views_calls::call_overlay(state, app, palette) {
         layers.push(call);
