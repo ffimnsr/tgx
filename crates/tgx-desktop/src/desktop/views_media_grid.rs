@@ -17,7 +17,7 @@ use super::style_ui;
 use super::views_bubble_ui;
 use super::views_community;
 use super::views_messages::{align_bubble, bubble_footer, with_floating_share};
-use super::views_selectable_text;
+use super::views_rich_text::rich_message_body;
 use super::{Desktop, Message};
 
 pub(super) const HERO_MEDIA_HEIGHT: f32 = 240.0;
@@ -78,20 +78,7 @@ pub fn album_row<'a>(
         grid = grid.push(r);
     }
 
-    let caption: Option<(&'a MessageBubble, std::borrow::Cow<'a, str>)> =
-        bubbles.iter().find_map(|b| {
-            if b.rich_text.is_empty() {
-                return None;
-            }
-            match b.rich_text.single_plain_text() {
-                Some(text) if !text.is_empty() => Some((b, std::borrow::Cow::Borrowed(text))),
-                Some(_) => None,
-                None => {
-                    let text = b.rich_text.plain_text();
-                    (!text.is_empty()).then_some((b, std::borrow::Cow::Owned(text)))
-                }
-            }
-        });
+    let caption_bubble = album_caption_bubble(bubbles);
 
     let is_channel = app
         .main
@@ -126,7 +113,7 @@ pub fn album_row<'a>(
         );
     }
 
-    if caption.is_none() && !has_reactions {
+    if caption_bubble.is_none() && !has_reactions {
         let ts_pill = views_bubble_ui::floating_media_timestamp(first);
         inner = inner.push(stack![
             grid,
@@ -140,15 +127,15 @@ pub fn album_row<'a>(
     } else {
         inner = inner.push(grid);
         let mut bottom = column![].spacing(5.0).width(Fill);
-        if let Some((caption_bubble, caption)) = caption {
-            let visual: Element<'a, Message> = text(caption).size(14).into();
-            bottom = bottom.push(views_selectable_text::overlay(
-                visual,
-                caption_bubble.peer_id,
+        if let Some(caption_bubble) = caption_bubble {
+            bottom = bottom.push(rich_message_body(
                 caption_bubble.message_id,
+                caption_bubble.peer_id,
+                &caption_bubble.rich_text,
+                app.main
+                    .revealed_spoilers
+                    .contains(&caption_bubble.message_id),
                 state.selectable_text_content(caption_bubble.peer_id, caption_bubble.message_id),
-                None,
-                14.0,
                 palette,
             ));
         }
@@ -201,6 +188,18 @@ pub fn album_row<'a>(
     };
 
     align_bubble(wrapped, first, outbound, show_sender)
+}
+
+fn album_caption_bubble(bubbles: &[MessageBubble]) -> Option<&MessageBubble> {
+    bubbles.iter().find(|bubble| {
+        if bubble.rich_text.is_empty() {
+            return false;
+        }
+        match bubble.rich_text.single_plain_text() {
+            Some(text) => !text.is_empty(),
+            None => !bubble.rich_text.plain_text().is_empty(),
+        }
+    })
 }
 
 fn album_tile<'a>(
@@ -385,4 +384,58 @@ fn with_video_overlay<'a>(
     }
 
     stack(layers).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tgx_core::model::{MessageEntity, MessageId, PeerId, SendState};
+    use tgx_desktop::message_list::{render, MessageHeader};
+
+    fn bubble(id: i32, text: &str, entities: &[MessageEntity]) -> MessageBubble {
+        MessageBubble {
+            message_id: MessageId(id),
+            local_id: None,
+            peer_id: PeerId(10),
+            date: 100,
+            header: MessageHeader {
+                sender_id: PeerId(10),
+                sender_name: "Ada".into(),
+                avatar_initials: "A".into(),
+                avatar_color: 0,
+                avatar_path: None,
+                time: "12:00".into(),
+                edited: false,
+                outbound: false,
+            },
+            rich_text: render(text, entities),
+            media: None,
+            reply: None,
+            forward: None,
+            send_state: SendState::Sent,
+            send_error: None,
+            reactions: Vec::new(),
+            comment_count: None,
+            album_id: Some(1),
+            album_index: 0,
+            album_len: 2,
+        }
+    }
+
+    #[test]
+    fn album_caption_keeps_formatted_rich_text_for_nonempty_bubble() {
+        let entities = vec![MessageEntity {
+            kind: "hashtag".into(),
+            offset: 3,
+            length: 5,
+            url: None,
+            document_id: None,
+        }];
+        let caption = bubble(2, "标签：#直播录屏", &entities);
+        let empty = bubble(1, "", &[]);
+        let bubbles = [empty, caption];
+        let got = album_caption_bubble(&bubbles).expect("caption bubble");
+        assert_eq!(got.message_id, MessageId(2));
+        assert!(got.rich_text.spans.iter().any(|span| span.style.hashtag));
+    }
 }

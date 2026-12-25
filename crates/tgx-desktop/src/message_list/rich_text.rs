@@ -455,4 +455,30 @@ mod tests {
         assert_eq!(rich.spans.len(), 1);
         assert!(!rich.spans[0].style.bold);
     }
+
+    #[test]
+    fn overlapping_bold_hashtag_entities_keep_hashtag_targets() {
+        let text = "标签：#直播录屏 #stripchat";
+        let entities = vec![
+            entity("bold", 0, 3, None),
+            entity("hashtag", 3, 5, None),
+            entity("bold", 3, 5, None),
+            entity("bold", 8, 1, None),
+            entity("hashtag", 9, 10, None),
+            entity("bold", 9, 10, None),
+        ];
+        let rich = render(text, &entities);
+        assert_eq!(rich.plain_text(), text);
+        let hashtags: Vec<&RichSpan> = rich
+            .spans
+            .iter()
+            .filter(|span| span.style.hashtag)
+            .collect();
+        assert_eq!(hashtags.len(), 2);
+        assert!(matches!(&hashtags[0].target, Some(LinkTarget::Hashtag(v)) if v == "#直播录屏"));
+        assert!(matches!(&hashtags[1].target, Some(LinkTarget::Hashtag(v)) if v == "#stripchat"));
+        assert_eq!(rich.links.len(), 2);
+        assert_eq!(rich.links[0].text, "#直播录屏");
+        assert_eq!(rich.links[1].text, "#stripchat");
+    }
 }
