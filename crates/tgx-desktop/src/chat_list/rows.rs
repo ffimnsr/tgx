@@ -77,6 +77,13 @@ pub fn format_unread_count(count: u32) -> String {
     }
 }
 
+/// Whether a dialog is muted at `now`.
+pub fn dialog_is_muted(dialog: &Dialog, now: i64) -> bool {
+    dialog
+        .mute_until
+        .is_some_and(|until| until > now || until == i64::MAX)
+}
+
 pub fn row_for(
     dialog: &Dialog,
     peer: Option<&Peer>,
@@ -88,9 +95,7 @@ pub fn row_for(
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| format!("Chat {}", dialog.peer_id.0));
     let now = unix_timestamp() as i64;
-    let muted = dialog
-        .mute_until
-        .is_some_and(|until| until > now || until == i64::MAX);
+    let muted = dialog_is_muted(dialog, now);
     ChatRow {
         peer_id: dialog.peer_id,
         title: title.clone(),
@@ -117,19 +122,29 @@ pub enum ChatContextAction {
     Pin,
     Mute,
     MarkRead,
+    MarkUnread,
     Archive,
+    LeaveChat,
 }
 
 impl ChatContextAction {
-    pub const ALL: &'static [ChatContextAction] =
-        &[Self::Pin, Self::Mute, Self::MarkRead, Self::Archive];
+    pub const ALL: &'static [ChatContextAction] = &[
+        Self::Pin,
+        Self::Mute,
+        Self::MarkRead,
+        Self::MarkUnread,
+        Self::Archive,
+        Self::LeaveChat,
+    ];
 
     pub fn label_key(self) -> MessageKey {
         match self {
             Self::Pin => MessageKey::MainActionPin,
             Self::Mute => MessageKey::MainActionMute,
             Self::MarkRead => MessageKey::MainActionMarkRead,
+            Self::MarkUnread => MessageKey::MainActionMarkUnread,
             Self::Archive => MessageKey::MainActionArchive,
+            Self::LeaveChat => MessageKey::MainActionLeaveGroup,
         }
     }
 }
@@ -161,12 +176,16 @@ pub fn context_action_outcome(
             peer_id,
             up_to_message_id: dialog.last_message_id.unwrap_or(MessageId(0)),
         }),
-        ChatContextAction::Pin | ChatContextAction::Mute | ChatContextAction::Archive => {
-            ContextActionOutcome::Deferred {
-                action,
-                message: MessageKey::MainActionUnavailable,
-            }
+        ChatContextAction::LeaveChat => {
+            ContextActionOutcome::Command(Command::LeaveChat { peer_id })
         }
+        ChatContextAction::Pin
+        | ChatContextAction::Mute
+        | ChatContextAction::MarkUnread
+        | ChatContextAction::Archive => ContextActionOutcome::Deferred {
+            action,
+            message: MessageKey::MainActionUnavailable,
+        },
     }
 }
 
@@ -181,5 +200,27 @@ mod tests {
         assert_eq!(format_unread_count(99_999), "99999");
         assert_eq!(format_unread_count(100_000), "99999+");
         assert_eq!(format_unread_count(u32::MAX), "99999+");
+    }
+
+    #[test]
+    fn dialog_is_muted_handles_forever_and_expired_deadlines() {
+        let mut dialog = Dialog {
+            peer_id: PeerId(10),
+            folder_id: None,
+            pinned: false,
+            unread_count: 0,
+            read_inbox_max_id: 0,
+            read_outbox_max_id: 0,
+            last_message_id: None,
+            last_message_date: None,
+            mute_until: None,
+            sort_key: 1,
+        };
+        assert!(!dialog_is_muted(&dialog, 100));
+        dialog.mute_until = Some(i64::MAX);
+        assert!(dialog_is_muted(&dialog, 100));
+        dialog.mute_until = Some(200);
+        assert!(dialog_is_muted(&dialog, 100));
+        assert!(!dialog_is_muted(&dialog, 200));
     }
 }

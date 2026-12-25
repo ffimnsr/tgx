@@ -301,6 +301,19 @@ fn context_actions_route_mark_read_and_defer_unsupported() {
         }
     );
     assert_eq!(
+        list.context_action(PeerId(10), ChatContextAction::MarkUnread),
+        ContextActionOutcome::Deferred {
+            action: ChatContextAction::MarkUnread,
+            message: MessageKey::MainActionUnavailable,
+        }
+    );
+    assert_eq!(
+        list.context_action(PeerId(10), ChatContextAction::LeaveChat),
+        ContextActionOutcome::Command(Command::LeaveChat {
+            peer_id: PeerId(10),
+        })
+    );
+    assert_eq!(
         list.context_action(PeerId(99), ChatContextAction::MarkRead),
         ContextActionOutcome::Error {
             message: MessageKey::MainChatNotFound,

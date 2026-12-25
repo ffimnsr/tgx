@@ -154,14 +154,14 @@ impl Root {
             }
         }
         for (runtime_id, runtime) in runtimes {
-            subs.push(
-                subscriptions::runtime_events(runtime).map(move |message| match message {
+            subs.push(subscriptions::runtime_events(runtime).with(runtime_id).map(
+                |(runtime_id, message)| match message {
                     Message::RuntimeEvents(events) => {
                         Message::RuntimeEventsFor { runtime_id, events }
                     }
                     other => other,
-                }),
-            );
+                },
+            ));
         }
 
         subs.push(subscriptions::decoded_images());
@@ -198,7 +198,10 @@ impl Root {
                 let window_id = *window_id;
                 subs.push(
                     subscriptions::video_frames(pipeline_id, rx)
-                        .map(move |message| Message::Secondary(window_id, Box::new(message))),
+                        .with(window_id)
+                        .map(|(window_id, message)| {
+                            Message::Secondary(window_id, Box::new(message))
+                        }),
                 );
             }
         }

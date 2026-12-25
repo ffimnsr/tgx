@@ -17,8 +17,8 @@ use crate::i18n::MessageKey;
 use crate::view_state::PaneStatus;
 
 pub use rows::{
-    avatar_color, avatar_initials, context_action_outcome, dialog_matches_folder, format_time,
-    format_unread_count, row_for, ChatContextAction, ChatListContextMenu, ChatRow,
+    avatar_color, avatar_initials, context_action_outcome, dialog_is_muted, dialog_matches_folder,
+    format_time, format_unread_count, row_for, ChatContextAction, ChatListContextMenu, ChatRow,
     ContextActionOutcome, FolderTab, MAX_UNREAD_DISPLAY,
 };
 pub use search::{ChatSearch, ChatSearchDeepLink, SearchPhase, SEARCH_DEBOUNCE};
