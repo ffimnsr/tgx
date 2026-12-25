@@ -311,6 +311,8 @@ mod comments;
 mod community;
 mod history;
 mod impl_backend;
+#[cfg(feature = "video-thumbnails")]
+mod local_video_thumb;
 mod media;
 mod news;
 mod raw_convert;

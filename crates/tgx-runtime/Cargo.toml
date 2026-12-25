@@ -6,6 +6,10 @@ rust-version = "1.88"
 description = "Telegram runtime actors and service boundary for tgx"
 license = "MIT"
 
+[features]
+default = []
+video-thumbnails = ["dep:gstreamer", "dep:gstreamer-app"]
+
 [dependencies]
 tgx-core = { path = "../tgx-core" }
 tgx-store = { path = "../tgx-store" }
@@ -16,6 +20,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
 anyhow = "1"
+gstreamer = { version = "0.23", optional = true }
+gstreamer-app = { version = "0.23", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

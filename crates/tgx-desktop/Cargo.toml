@@ -27,7 +27,7 @@ serde_json = "1"
 sha2 = "0.10"
 zeroize = "1"
 tgx-core = { path = "../tgx-core" }
-tgx-runtime = { path = "../tgx-runtime" }
+tgx-runtime = { path = "../tgx-runtime", features = ["video-thumbnails"] }
 tgx-store = { path = "../tgx-store" }
 tokio = { version = "1.52.0", features = ["full"] }
 

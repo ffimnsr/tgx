@@ -222,7 +222,7 @@ impl GrammersBackend {
         }
         let candidates = extract_message_thumbnails(&message);
         if candidates.is_empty() {
-            return Ok(None);
+            return try_local_video_thumbnail(&client, &message, target_path).await;
         }
         let kinds: Vec<ThumbnailCandidateKind> =
             candidates.iter().map(thumbnail_candidate_kind).collect();
@@ -250,10 +250,31 @@ impl GrammersBackend {
                 }
             }
         }
+        if let Ok(Some(size)) = try_local_video_thumbnail(&client, &message, target_path).await {
+            return Ok(Some(size));
+        }
         Err(last_error.unwrap_or_else(|| {
             ApiError::Media("thumbnail download produced an empty file".to_string())
         }))
     }
+}
+
+#[cfg(feature = "video-thumbnails")]
+async fn try_local_video_thumbnail(
+    client: &Client,
+    message: &grammers_client::message::Message,
+    target_path: &str,
+) -> Result<Option<u64>, ApiError> {
+    super::local_video_thumb::generate_local_video_thumbnail(client, message, target_path).await
+}
+
+#[cfg(not(feature = "video-thumbnails"))]
+async fn try_local_video_thumbnail(
+    _client: &Client,
+    _message: &grammers_client::message::Message,
+    _target_path: &str,
+) -> Result<Option<u64>, ApiError> {
+    Ok(None)
 }
 
 async fn write_thumbnail(
