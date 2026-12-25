@@ -8,11 +8,14 @@ use tgx_core::model::{
     ChatMember, ChatMemberRole, ChatStatistics, InviteInfo, MessageId, MessageReaction, Peer,
     PeerId,
 };
+use tgx_desktop::chat_list::{avatar_color, avatar_initials};
 use tgx_desktop::community::CommunityState;
 use tgx_desktop::theme::ThemePalette;
 use tgx_desktop::App;
 
+use super::icons::{icon, Icon};
 use super::style;
+use super::style_ui;
 use super::Message;
 
 pub fn reaction_chips<'a>(
@@ -41,15 +44,23 @@ pub fn reaction_chips<'a>(
                 .style(move |_, status| style::bubble_chip_button(&palette, entry.chosen, status)),
         );
     }
+    let add_tint = if open {
+        accent
+    } else {
+        iced::Color {
+            a: 0.45,
+            ..secondary
+        }
+    };
     chips = chips.push(
-        button(text("＋").size(12).color(secondary))
+        button(text("＋").size(11).color(add_tint))
             .on_press(if open {
                 Message::CloseReactionPicker
             } else {
                 Message::OpenReactionPicker(message_id)
             })
-            .padding(Padding::from([2.0, 7.0]))
-            .style(move |_, status| style::bubble_chip_button(&palette, open, status)),
+            .padding(Padding::from([1.0, 5.0]))
+            .style(move |_, status| style_ui::subtle_reaction_add(&palette, open, status)),
     );
     chips.into()
 }
@@ -630,11 +641,27 @@ pub fn admin_members_tab<'a>(
         }
     }
     col = col.push(
-        button(text("Leave Chat").size(11))
-            .on_press(Message::AdminLeave)
-            .padding(Padding::from([6.0, 10.0]))
-            .width(Fill)
-            .style(move |_, status| style::danger_button(&palette, status)),
+        button(
+            row![
+                icon(
+                    Icon::Logout,
+                    16.0,
+                    style::color(palette.colors.status_error)
+                ),
+                text("Leave Chat")
+                    .size(13)
+                    .font(style::font_medium())
+                    .color(style::color(palette.colors.status_error)),
+                space().width(Fill),
+            ]
+            .spacing(10.0)
+            .align_y(Alignment::Center)
+            .width(Fill),
+        )
+        .on_press(Message::AdminLeave)
+        .padding(Padding::from([8.0, 10.0]))
+        .width(Fill)
+        .style(move |_, status| style_ui::info_danger_row(&palette, status)),
     );
 
     // Members list
@@ -751,30 +778,38 @@ fn member_row<'a>(member: &'a ChatMember, palette: ThemePalette) -> Element<'a, 
     }
     let name = peer_name(&member.user);
     let rank = member.rank.clone().unwrap_or_default();
+    let avatar = style::avatar_widget(
+        member.user.avatar_ref.as_deref(),
+        avatar_initials(&name),
+        avatar_color(member.user.id),
+        34.0,
+        12,
+    );
     container(
         row![
+            avatar,
             column![
-                text(style::truncate_line(&name, 24))
+                text(style::truncate_width(&name, 128.0, 12.5))
                     .size(12)
-                    .font(style::font_medium())
+                    .font(style::font_semibold())
                     .color(primary),
                 text(if rank.is_empty() {
                     role_label.to_string()
                 } else {
                     format!("{role_label} · {rank}")
                 })
-                .size(10)
+                .size(11)
                 .color(secondary),
             ]
-            .spacing(1.0),
-            space().width(Fill),
+            .spacing(1.0)
+            .width(Fill),
             actions,
         ]
-        .spacing(6.0)
+        .spacing(8.0)
         .align_y(Alignment::Center)
         .width(Fill),
     )
-    .padding(Padding::from([4.0, 2.0]))
+    .padding(Padding::from([5.0, 2.0]))
     .width(Fill)
     .into()
 }

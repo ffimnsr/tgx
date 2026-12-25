@@ -18,7 +18,7 @@ pub fn inline_keyboard_view<'a>(
     rows: &'a [Vec<KeyboardButton>],
     palette: ThemePalette,
 ) -> Element<'a, Message> {
-    let accent = style::color(palette.colors.accent);
+    let primary = style::color(palette.colors.text_primary);
     let mut grid = Column::new().spacing(4.0).width(Fill);
 
     for btn_row in rows {
@@ -47,14 +47,14 @@ pub fn inline_keyboard_view<'a>(
                     container(
                         text(format!("{label}{suffix}"))
                             .size(12)
-                            .font(style::font_semibold())
-                            .color(accent),
+                            .font(style::font_medium())
+                            .color(primary),
                     )
                     .center_x(Fill)
                     .width(Fill),
                 )
                 .on_press(msg)
-                .padding(Padding::from([6.0, 10.0]))
+                .padding(Padding::from([7.0, 10.0]))
                 .width(Fill)
                 .style(move |_, status| style::bubble_inline_button(&palette, status)),
             );

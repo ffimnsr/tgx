@@ -68,6 +68,25 @@ pub(super) fn load_info_tab_command(
 ) -> Option<Command> {
     let kind = app.main.chat_list.peer(peer_id)?.kind;
     match tab {
+        InfoTab::Overview
+            if matches!(
+                kind,
+                PeerKind::Group | PeerKind::Supergroup | PeerKind::Channel
+            ) =>
+        {
+            let already_loaded = app
+                .main
+                .community
+                .admin
+                .as_ref()
+                .is_some_and(|info| info.peer_id == peer_id);
+            if already_loaded || app.main.community.admin_loading || app.main.community.admin_error
+            {
+                None
+            } else {
+                Some(app.main.community.load_chat_admin_command(peer_id))
+            }
+        }
         InfoTab::Members
             if matches!(
                 kind,
@@ -277,5 +296,81 @@ impl Desktop {
             _ => {}
         }
         commands
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tgx_core::model::{Dialog, Peer};
+
+    #[test]
+    fn overview_tab_loads_chat_admin_once_for_groups_and_channels() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut app = tgx_desktop::App::new_booting(dir.path().join("config.toml"));
+        let channel = PeerId(100);
+        let user = PeerId(200);
+        app.main.chat_list.apply_dialogs(
+            vec![
+                Dialog {
+                    peer_id: channel,
+                    folder_id: None,
+                    pinned: false,
+                    unread_count: 0,
+                    read_inbox_max_id: 0,
+                    read_outbox_max_id: 0,
+                    last_message_id: None,
+                    last_message_date: None,
+                    mute_until: None,
+                    sort_key: 1,
+                },
+                Dialog {
+                    peer_id: user,
+                    folder_id: None,
+                    pinned: false,
+                    unread_count: 0,
+                    read_inbox_max_id: 0,
+                    read_outbox_max_id: 0,
+                    last_message_id: None,
+                    last_message_date: None,
+                    mute_until: None,
+                    sort_key: 0,
+                },
+            ],
+            vec![
+                Peer {
+                    id: channel,
+                    kind: PeerKind::Channel,
+                    username: Some("news".into()),
+                    display_name: "News".into(),
+                    phone: None,
+                    avatar_ref: None,
+                    send_permissions: None,
+                },
+                Peer {
+                    id: user,
+                    kind: PeerKind::User,
+                    username: None,
+                    display_name: "Alice".into(),
+                    phone: None,
+                    avatar_ref: None,
+                    send_permissions: None,
+                },
+            ],
+        );
+
+        assert_eq!(
+            load_info_tab_command(&mut app, user, InfoTab::Overview),
+            None
+        );
+        assert_eq!(
+            load_info_tab_command(&mut app, channel, InfoTab::Overview),
+            Some(Command::LoadChatAdmin { peer_id: channel })
+        );
+        // Second call while loading does not spam duplicate requests.
+        assert_eq!(
+            load_info_tab_command(&mut app, channel, InfoTab::Overview),
+            None
+        );
     }
 }

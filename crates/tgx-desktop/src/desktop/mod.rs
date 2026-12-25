@@ -18,6 +18,7 @@ mod shared_media_actions;
 mod shimmer;
 mod streaming;
 mod style;
+mod style_ui;
 mod subscriptions;
 mod tasks;
 mod thumbnail_scheduler;
@@ -32,6 +33,7 @@ mod views_context_menu;
 mod views_downloads;
 mod views_drawer;
 mod views_info;
+mod views_info_shared;
 mod views_main;
 mod views_messages;
 mod views_news;
@@ -76,7 +78,9 @@ pub const INITIAL_WINDOW_HEIGHT: u32 = 720;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum InfoTab {
     #[default]
+    Overview,
     Media,
+    Videos,
     Files,
     Links,
     Members,
@@ -204,7 +208,7 @@ impl Desktop {
             closing: false,
             drawer_accounts_open: false,
             settings_home: false,
-            info_tab: InfoTab::Media,
+            info_tab: InfoTab::Overview,
             player: tgx_desktop::media::MediaPlaybackController::new(),
             media_viewer_open: false,
             video_frame_handle: None,

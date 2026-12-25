@@ -5,7 +5,7 @@
 use iced::widget::{button, column, container, image, row, space, stack, text, Row};
 use iced::{Alignment, Border, Color, ContentFit, Element, Fill, Length, Padding};
 
-use tgx_core::model::{MediaKind, MessageId};
+use tgx_core::model::{MediaKind, MessageId, PeerKind};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::media::format_size;
 use tgx_desktop::media::player::{format_media_time, PlaybackSnapshot, PlaybackStatus};
@@ -16,8 +16,11 @@ use tgx_desktop::App;
 
 use super::icons::{icon, Icon};
 use super::style;
-use super::views_messages::{align_bubble, bubble_footer};
+use super::style_ui;
+use super::views_messages::{align_bubble, bubble_footer, with_floating_share};
 use super::{Desktop, Message};
+
+const DOC_BUBBLE_WIDTH: f32 = 340.0;
 
 const MEDIA_CONTROL_INNER_WIDTH: f32 = style::MAX_BUBBLE_WIDTH - 22.0;
 const MEDIA_CIRCLE_SIZE: f32 = 38.0;
@@ -49,11 +52,14 @@ fn media_title_budget(has_viewer: bool, has_download: bool) -> f32 {
 }
 
 pub(super) fn media_bubble_width(bubble: &MessageBubble) -> Option<Length> {
-    bubble
-        .media
-        .as_ref()
-        .filter(|media| media.kind != MediaKind::Sticker)
-        .map(|_| Length::Fixed(style::MAX_BUBBLE_WIDTH))
+    let media = bubble.media.as_ref()?;
+    match media.kind {
+        MediaKind::Sticker => None,
+        MediaKind::Photo | MediaKind::Video | MediaKind::Animation | MediaKind::VideoNote => {
+            Some(Length::Fixed(style::MAX_BUBBLE_WIDTH))
+        }
+        _ => Some(Length::Fixed(DOC_BUBBLE_WIDTH)),
+    }
 }
 
 /// Render a media card inside a message bubble:
@@ -75,7 +81,7 @@ pub fn album_row<'a>(
     };
     let outbound = first.header.outbound;
 
-    let mut grid = column![].spacing(4.0).width(Fill);
+    let mut grid = column![].spacing(3.0).width(Fill);
     grid = grid.push(album_tile(
         first,
         palette,
@@ -84,8 +90,14 @@ pub fn album_row<'a>(
         shimmer_phase,
         decode_priority,
     ));
-    for chunk in bubbles[1..].chunks(2) {
-        let mut r = row![].spacing(4.0).width(Fill);
+    let tail = &bubbles[1..];
+    let chunk_size = if tail.len() == 3 || tail.len() >= 5 {
+        3
+    } else {
+        2
+    };
+    for chunk in tail.chunks(chunk_size) {
+        let mut r = row![].spacing(3.0).width(Fill);
         for item in chunk {
             r = r.push(album_tile(
                 item,
@@ -113,13 +125,23 @@ pub fn album_row<'a>(
         }
     });
 
+    let is_channel = app
+        .main
+        .chat_list
+        .peer(first.peer_id)
+        .is_some_and(|peer| peer.kind == PeerKind::Channel);
     let mut inner = column![].spacing(6.0).width(Fill);
-    if !outbound && show_sender {
+    if !outbound && (show_sender || is_channel) {
+        let sender_color = if is_channel {
+            style::color(palette.colors.accent)
+        } else {
+            style::color(first.header.avatar_color)
+        };
         inner = inner.push(
             text(first.header.sender_name.as_str())
                 .size(13)
                 .font(style::font_semibold())
-                .color(style::color(first.header.avatar_color)),
+                .color(sender_color),
         );
     }
     inner = inner.push(grid);
@@ -132,17 +154,19 @@ pub fn album_row<'a>(
             .align_x(Alignment::End),
     );
 
-    align_bubble(
-        container(inner)
-            .padding(Padding::from([8.0, 10.0]))
-            .width(Length::Fixed(style::MAX_BUBBLE_WIDTH))
-            .max_width(style::MAX_BUBBLE_WIDTH)
-            .style(move |_| style::bubble(&palette, outbound))
-            .into(),
-        first,
-        outbound,
-        show_sender,
-    )
+    let bubble_el: Element<'a, Message> = container(inner)
+        .padding(Padding::from([8.0, 10.0]))
+        .width(Length::Fixed(style::MAX_BUBBLE_WIDTH))
+        .max_width(style::MAX_BUBBLE_WIDTH)
+        .style(move |_| style::bubble(&palette, outbound))
+        .into();
+    let wrapped = if show_actions && !outbound && first.message_id.0 > 0 {
+        with_floating_share(bubble_el, first.message_id, palette)
+    } else {
+        bubble_el
+    };
+
+    align_bubble(wrapped, first, outbound, show_sender)
 }
 
 const HERO_MEDIA_HEIGHT: f32 = 240.0;
@@ -180,7 +204,7 @@ fn album_tile<'a>(
         )
     };
     let visual = if playable {
-        with_video_overlay(visual, height)
+        with_video_overlay(visual, height, media, height >= HERO_MEDIA_HEIGHT)
     } else {
         visual
     };
@@ -229,7 +253,7 @@ fn media_preview<'a>(
         )
     };
     let preview = if is_video_kind(media.kind) {
-        with_video_overlay(visual, height)
+        with_video_overlay(visual, height, Some(media), true)
     } else {
         visual
     };
@@ -301,29 +325,83 @@ pub(super) fn viewer_download_button<'a>(
     (status, download_button)
 }
 
-fn with_video_overlay<'a>(visual: Element<'a, Message>, height: f32) -> Element<'a, Message> {
-    let play = container(
-        text("▶")
-            .size(18)
-            .font(style::font_bold())
-            .color(Color::WHITE),
-    )
-    .center_x(Length::Fixed(46.0))
-    .center_y(Length::Fixed(46.0))
-    .style(|_| {
-        container::Style::default()
-            .background(Color::from_rgba(0.0, 0.0, 0.0, 0.45))
-            .border(iced::Border::default().rounded(23.0))
-    });
-    stack![
+fn with_video_overlay<'a>(
+    visual: Element<'a, Message>,
+    height: f32,
+    media: Option<&MediaViewState>,
+    show_size: bool,
+) -> Element<'a, Message> {
+    let play_size = if height >= HERO_MEDIA_HEIGHT {
+        48.0
+    } else {
+        34.0
+    };
+    let play_icon_size = if height >= HERO_MEDIA_HEIGHT {
+        20.0
+    } else {
+        14.0
+    };
+    let play = container(icon(Icon::Play, play_icon_size, Color::WHITE))
+        .center_x(Length::Fixed(play_size))
+        .center_y(Length::Fixed(play_size))
+        .style(move |_| {
+            container::Style::default()
+                .background(Color::from_rgba(0.0, 0.0, 0.0, 0.52))
+                .border(iced::Border::default().rounded(play_size / 2.0))
+        });
+
+    let mut layers: Vec<Element<'a, Message>> = vec![
         visual,
         container(play)
             .width(Fill)
             .height(Length::Fixed(height))
             .center_x(Fill)
             .center_y(Fill)
-    ]
-    .into()
+            .into(),
+    ];
+
+    if let Some(media) = media {
+        let dur = media.duration.map(|s| format_media_time(s as f64));
+        let size = show_size.then(|| format_size(media.size));
+        if dur.is_some() || size.is_some() {
+            let mut lines = column![].spacing(1.0);
+            if let Some(dur) = dur {
+                lines = lines.push(
+                    text(dur)
+                        .size(11)
+                        .font(style::font_semibold())
+                        .color(Color::WHITE),
+                );
+            }
+            if let Some(size) = size {
+                lines = lines.push(
+                    text(size)
+                        .size(10)
+                        .color(Color::from_rgba(1.0, 1.0, 1.0, 0.86)),
+                );
+            }
+            let downloaded = matches!(media.phase, MediaPhase::Downloaded { .. });
+            let mut pill_row = row![].spacing(6.0).align_y(Alignment::Center);
+            if show_size && !downloaded {
+                pill_row = pill_row.push(icon(Icon::Download, 13.0, Color::WHITE));
+            }
+            pill_row = pill_row.push(lines);
+            let badge = container(pill_row)
+                .padding(Padding::from([4.0, 8.0]))
+                .style(|_| style_ui::media_overlay_badge());
+            layers.push(
+                container(badge)
+                    .width(Fill)
+                    .height(Length::Fixed(height))
+                    .align_left(Fill)
+                    .align_top(Fill)
+                    .padding(8.0)
+                    .into(),
+            );
+        }
+    }
+
+    stack(layers).into()
 }
 
 pub fn bubble_media_card<'a>(
@@ -504,20 +582,25 @@ pub fn bubble_media_card<'a>(
         Message::DownloadMedia(message_id)
     };
 
-    let circle_btn = button(
-        container(icon(badge_icon, 18.0, Color::WHITE))
-            .center_x(Length::Fixed(38.0))
-            .center_y(Length::Fixed(38.0))
-            .style(move |_| style::avatar_circle(palette.colors.accent, 38.0)),
-    )
-    .on_press(on_click.clone())
-    .padding(0)
-    .style(|_, _| button::Style::default());
-
     let title = media
         .file_name
         .clone()
         .unwrap_or_else(|| format!("{} #{}", media.kind.label(), message_id.0));
+
+    let badge_hex = if is_photo {
+        palette.colors.accent
+    } else {
+        style_ui::file_badge_color(&title, palette.colors.accent)
+    };
+    let circle_btn = button(
+        container(icon(badge_icon, 19.0, Color::WHITE))
+            .center_x(Length::Fixed(42.0))
+            .center_y(Length::Fixed(42.0))
+            .style(move |_| style::avatar_circle(badge_hex, 42.0)),
+    )
+    .on_press(on_click.clone())
+    .padding(0)
+    .style(|_, _| button::Style::default());
 
     let mut sub = format_size(media.size);
     if let Some(progress) = media.progress() {
@@ -546,22 +629,23 @@ pub fn bubble_media_card<'a>(
     ) {
         card = card.push(preview);
     }
+    let title_budget = if is_photo { 320.0 } else { 244.0 };
     card.push(
         row![
+            circle_btn,
             column![
-                text(style::truncate_line(&title, 28))
+                text(style::truncate_width(&title, title_budget, 13.5))
                     .size(13)
-                    .font(style::font_medium()),
-                text(sub).size(11).color(secondary),
+                    .font(style::font_semibold()),
+                text(sub).size(12).color(secondary),
             ]
             .spacing(2.0)
             .width(Fill),
-            circle_btn,
         ]
-        .spacing(10.0)
+        .spacing(12.0)
         .align_y(Alignment::Center)
         .width(Fill)
-        .padding(Padding::from([4.0, 0.0])),
+        .padding(Padding::from([3.0, 0.0])),
     )
     .into()
 }

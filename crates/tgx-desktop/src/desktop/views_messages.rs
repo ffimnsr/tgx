@@ -9,15 +9,16 @@ use iced::{
     Alignment, Color, Element, Event, Fill, Length, Padding, Point, Rectangle, Size, Theme,
 };
 
-use tgx_core::model::{MediaKind, SendState};
+use tgx_core::model::{ChatMemberRole, MediaKind, PeerKind, SendState};
 use tgx_desktop::comments::comments_label;
 use tgx_desktop::i18n::MessageKey;
-use tgx_desktop::message_list::{MessageBubble, MessageListItem};
+use tgx_desktop::message_list::{MessageBubble, MessageContextAction, MessageListItem};
 use tgx_desktop::theme::ThemePalette;
 use tgx_desktop::App;
 
 use super::icons::{icon, Icon};
 use super::style;
+use super::style_ui;
 use super::views_bots::inline_keyboard_view;
 use super::views_community;
 use super::views_player::{album_row, bubble_media_card, media_bubble_width};
@@ -491,17 +492,63 @@ fn bubble_row<'a>(
     let chat_mode = view == BubbleView::Chat;
     let outbound = bubble.header.outbound;
     let accent = style::color(palette.colors.accent);
+    let primary = style::color(palette.colors.text_primary);
     let secondary = style::color(palette.colors.text_secondary);
+    let is_channel = app
+        .main
+        .chat_list
+        .peer(bubble.peer_id)
+        .is_some_and(|peer| peer.kind == PeerKind::Channel);
 
     let mut content = Column::new().spacing(4.0);
 
-    if !outbound && show_sender {
-        content = content.push(
-            text(bubble.header.sender_name.as_str())
-                .size(13)
-                .font(style::font_semibold())
-                .color(style::color(bubble.header.avatar_color)),
-        );
+    if !outbound && (show_sender || is_channel) {
+        let role_tag = if show_sender {
+            app.main
+                .community
+                .admin
+                .as_ref()
+                .filter(|info| info.peer_id == bubble.peer_id)
+                .and_then(|info| {
+                    info.members
+                        .iter()
+                        .find(|m| m.user.id == bubble.header.sender_id)
+                })
+                .and_then(|m| match m.role {
+                    ChatMemberRole::Owner => Some("owner"),
+                    ChatMemberRole::Administrator => Some("admin"),
+                    _ => None,
+                })
+        } else {
+            None
+        };
+        let sender_color = if is_channel {
+            accent
+        } else {
+            style::color(bubble.header.avatar_color)
+        };
+        if let Some(role) = role_tag {
+            content = content.push(
+                row![
+                    text(bubble.header.sender_name.as_str())
+                        .size(13)
+                        .font(style::font_semibold())
+                        .color(sender_color),
+                    space().width(Fill),
+                    text(role).size(11).color(secondary),
+                ]
+                .spacing(8.0)
+                .align_y(Alignment::Center)
+                .width(Fill),
+            );
+        } else {
+            content = content.push(
+                text(bubble.header.sender_name.as_str())
+                    .size(13)
+                    .font(style::font_semibold())
+                    .color(sender_color),
+            );
+        }
     }
 
     if let Some(forward) = &bubble.forward {
@@ -537,14 +584,14 @@ fn bubble_row<'a>(
                             .color(accent),
                         text(style::truncate_line(&reply.preview, 42))
                             .size(12)
-                            .color(secondary),
+                            .color(Color { a: 0.86, ..primary }),
                     ]
                     .spacing(1.0),
                 ]
                 .spacing(8.0)
                 .align_y(Alignment::Center),
             )
-            .padding(Padding::from([4.0, 8.0]))
+            .padding(Padding::from([5.0, 9.0]))
             .style(move |_| style::reply_quote(&palette, outbound)),
         )
         .on_press(Message::JumpTo(reply.message_id))
@@ -638,18 +685,26 @@ fn bubble_row<'a>(
     if chat_mode {
         if let Some(count) = bubble.comment_count {
             let accent = style::color(palette.colors.accent);
+            content = content.push(style::divider_h(palette));
             content = content.push(
                 button(
                     row![
-                        icon(Icon::Comment, 13.0, accent),
-                        text(comments_label(count)).size(12).color(accent),
+                        icon(Icon::Comment, 14.0, accent),
+                        text(comments_label(count))
+                            .size(12)
+                            .font(style::font_medium())
+                            .color(accent),
+                        space().width(Fill),
+                        icon(Icon::ChevronRight, 14.0, accent),
                     ]
-                    .spacing(6.0)
-                    .align_y(Alignment::Center),
+                    .spacing(8.0)
+                    .align_y(Alignment::Center)
+                    .width(Fill),
                 )
                 .on_press(Message::OpenComments(bubble.message_id))
-                .padding(Padding::from([2.0, 4.0]))
-                .style(move |_, status| style::bubble_action_button(&palette, status)),
+                .padding(Padding::from([6.0, 2.0]))
+                .width(Fill)
+                .style(move |_, status| style_ui::comment_strip_button(&palette, status)),
             );
         }
     }
@@ -703,7 +758,7 @@ fn bubble_row<'a>(
     }
 
     let mut bubble_card = container(col)
-        .padding(Padding::from([7.0, 11.0]))
+        .padding(Padding::from([8.0, 12.0]))
         .max_width(style::MAX_BUBBLE_WIDTH)
         .style(move |_| {
             let mut st = style::bubble(&palette, outbound);
@@ -729,7 +784,38 @@ fn bubble_row<'a>(
         card
     };
 
-    align_bubble(interactive, bubble, outbound, show_sender)
+    let show_share =
+        chat_mode && !outbound && bubble.message_id.0 > 0 && (is_channel || bubble.media.is_some());
+    let wrapped = if show_share {
+        with_floating_share(interactive, bubble.message_id, palette)
+    } else {
+        interactive
+    };
+
+    align_bubble(wrapped, bubble, outbound, show_sender)
+}
+
+pub(super) fn with_floating_share<'a>(
+    card: Element<'a, Message>,
+    message_id: tgx_core::model::MessageId,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let share_btn = button(
+        container(icon(Icon::Share, 14.0, Color::WHITE))
+            .center_x(Length::Fixed(30.0))
+            .center_y(Length::Fixed(30.0)),
+    )
+    .on_press(Message::RunMessageContextAction(
+        message_id,
+        MessageContextAction::Forward,
+    ))
+    .padding(0)
+    .style(move |_, status| style_ui::floating_share_button(&palette, status));
+
+    row![card, share_btn]
+        .spacing(8.0)
+        .align_y(Alignment::End)
+        .into()
 }
 
 pub(super) fn align_bubble<'a>(
@@ -776,16 +862,14 @@ pub(super) fn bubble_footer<'a>(
         style::color(palette.colors.text_secondary)
     };
     let reply_tint = Color {
-        a: 0.85,
+        a: 0.48,
         ..meta_color
     };
 
-    let mut stack = Column::new().spacing(2.0).align_x(Alignment::End);
-    if bubble.header.edited {
-        stack = stack.push(text("edited").size(10).color(meta_color));
-    }
-
     let mut meta = Row::new().spacing(4.0).align_y(Alignment::Center);
+    if bubble.header.edited {
+        meta = meta.push(text("edited").size(10).color(meta_color));
+    }
     meta = meta.push(text(bubble.header.time.as_str()).size(11).color(meta_color));
 
     if outbound {
@@ -811,16 +895,16 @@ pub(super) fn bubble_footer<'a>(
             .push(
                 button(icon(Icon::Reply, 11.0, reply_tint))
                     .on_press(Message::ReplyTo(bubble.message_id))
-                    .padding(Padding::from([2.0, 5.0]))
+                    .padding(Padding::from([2.0, 3.0]))
                     .style(move |_, status| style::bubble_action_button(&palette, status)),
             )
             .push(
                 button(text("⋯").size(11).color(reply_tint))
                     .on_press(Message::OpenMessageContextMenu(bubble.message_id))
-                    .padding(Padding::from([2.0, 5.0]))
+                    .padding(Padding::from([1.0, 4.0]))
                     .style(move |_, status| style::bubble_action_button(&palette, status)),
             );
     }
 
-    stack.push(meta).into()
+    meta.into()
 }

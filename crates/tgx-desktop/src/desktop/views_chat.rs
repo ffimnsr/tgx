@@ -19,10 +19,12 @@ use tgx_desktop::App;
 
 use super::icons::{icon, Icon};
 use super::style;
+use super::style_ui;
 use super::view::error_text;
 use super::views_bots::composer_bot_overlays;
 use super::views_comments;
 use super::views_context_menu::selection_action_bar;
+use super::views_info;
 use super::views_messages::{message_item, message_row_key};
 use super::views_player::mini_player_bar;
 use super::views_scheduled::{formatting_toolbar, schedule_picker_strip, scheduled_messages_panel};
@@ -162,8 +164,25 @@ pub fn chat_pane<'a>(
             .padding(0)
             .style(move |_, status| style::fab_button(&palette, status));
 
+            let fab_widget: Element<'_, Message> = if app.main.header.unread_count > 0 {
+                let badge = container(
+                    text(app.main.header.unread_count.to_string())
+                        .size(11)
+                        .font(style::font_semibold())
+                        .color(Color::WHITE),
+                )
+                .padding(Padding::from([2.0, 7.0]))
+                .style(move |_| style_ui::unread_fab_badge(&palette));
+                column![badge, fab]
+                    .spacing(4.0)
+                    .align_x(Alignment::Center)
+                    .into()
+            } else {
+                fab.into()
+            };
+
             message_stack_items.push(
-                container(fab)
+                container(fab_widget)
                     .width(Fill)
                     .height(Fill)
                     .align_right(Fill)
@@ -244,6 +263,12 @@ fn chat_header<'a>(
     };
 
     let peer = app.main.chat_list.peer(peer_id);
+    let admin = app
+        .main
+        .community
+        .admin
+        .as_ref()
+        .filter(|info| info.peer_id == peer_id);
     let avatar_path = app
         .main
         .header
@@ -251,19 +276,20 @@ fn chat_header<'a>(
         .as_deref()
         .or_else(|| peer.and_then(|p| p.avatar_ref.as_deref()));
 
-    let avatar = style::avatar_widget(avatar_path, avatar_initials, avatar_color, 38.0, 14);
+    let avatar = style::avatar_widget(avatar_path, avatar_initials, avatar_color, 36.0, 13);
 
     let status_text = match app.main.header.status() {
-        ChatStatus::Typing => app.label(MessageKey::MainTyping),
-        ChatStatus::Online => app.label(MessageKey::MainOnline),
-        ChatStatus::Offline => "last seen recently".to_string(),
-        ChatStatus::Unknown => peer
-            .and_then(|p| p.username.as_deref().map(|u| format!("@{u}")))
-            .unwrap_or_else(|| match peer.map(|p| p.kind) {
-                Some(PeerKind::Channel) => "Channel".to_string(),
-                Some(PeerKind::Group | PeerKind::Supergroup) => "Group".to_string(),
-                _ => "last seen recently".to_string(),
-            }),
+        ChatStatus::Typing | ChatStatus::Online | ChatStatus::Offline => {
+            views_info::peer_subtitle(app, peer, admin)
+        }
+        ChatStatus::Unknown => {
+            if admin.and_then(|info| info.member_count).is_some() {
+                views_info::peer_subtitle(app, peer, admin)
+            } else {
+                peer.and_then(|p| p.username.as_deref().map(|u| format!("@{u}")))
+                    .unwrap_or_else(|| views_info::peer_subtitle(app, peer, admin))
+            }
+        }
     };
     let status_color = if app.main.header.typing || app.main.header.online == Some(true) {
         accent
@@ -651,9 +677,9 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
     } else {
         secondary
     };
-    let emoji_btn = button(text("😊").size(17).color(picker_tint))
+    let emoji_btn = button(icon(Icon::Smile, 20.0, picker_tint))
         .on_press(Message::ToggleEmojiPicker)
-        .padding(Padding::from([4.0, 7.0]))
+        .padding(8.0)
         .style(move |_, status| style::icon_button(&palette, status));
 
     let fmt_tint = if app.main.scheduled.toolbar_open {
@@ -682,14 +708,23 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
         .padding(8.0)
         .style(move |_, status| style::icon_button(&palette, status));
 
-    let mut input = text_input(
-        &app.label(MessageKey::ComposerPlaceholder),
-        &app.main.composer.text,
-    )
-    .padding(Padding::from([12.0, 6.0]))
-    .size(palette.font_body as f32)
-    .style(move |_, status| style::composer_input(&palette, status))
-    .width(Fill);
+    let is_channel = app
+        .main
+        .chat_pane
+        .peer_id
+        .and_then(|id| app.main.chat_list.peer(id))
+        .is_some_and(|p| p.kind == PeerKind::Channel);
+    let placeholder = if is_channel {
+        "Broadcast a message...".to_string()
+    } else {
+        app.label(MessageKey::ComposerPlaceholder)
+    };
+
+    let mut input = text_input(&placeholder, &app.main.composer.text)
+        .padding(Padding::from([12.0, 6.0]))
+        .size(palette.font_body as f32)
+        .style(move |_, status| style::composer_input(&palette, status))
+        .width(Fill);
     if permissions.can_send_text {
         input = input
             .on_input(Message::ComposerInput)
@@ -702,8 +737,8 @@ fn composer_area<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message
         .padding(10.0)
         .style(move |_, status| style::send_circle_button(&palette, send_enabled, status));
 
-    let mut bar = row![attach_btn, emoji_btn, fmt_btn, input, schedule_btn]
-        .spacing(4.0)
+    let mut bar = row![attach_btn, input, fmt_btn, schedule_btn, emoji_btn]
+        .spacing(2.0)
         .align_y(Alignment::Center)
         .width(Fill);
 

@@ -14,8 +14,8 @@ use tgx_desktop::theme::{ResolvedTheme, ThemePalette};
 pub const RAIL_WIDTH: f32 = 72.0;
 pub const CHAT_LIST_WIDTH_WIDE: f32 = 320.0;
 pub const CHAT_LIST_WIDTH_MEDIUM: f32 = 280.0;
-pub const INFO_PANEL_WIDTH: f32 = 300.0;
-pub const HEADER_HEIGHT: f32 = 52.0;
+pub const INFO_PANEL_WIDTH: f32 = 320.0;
+pub const HEADER_HEIGHT: f32 = 54.0;
 pub const DRAWER_WIDTH: f32 = 280.0;
 pub const SETTINGS_MODAL_WIDTH: f32 = 420.0;
 pub const MAX_BUBBLE_WIDTH: f32 = 460.0;
@@ -219,16 +219,16 @@ pub fn bubble(palette: &ThemePalette, outbound: bool) -> container::Style {
     };
     let radius = if outbound {
         Radius {
-            top_left: 12.0,
-            top_right: 12.0,
+            top_left: 14.0,
+            top_right: 14.0,
             bottom_right: 4.0,
-            bottom_left: 12.0,
+            bottom_left: 14.0,
         }
     } else {
         Radius {
-            top_left: 12.0,
-            top_right: 12.0,
-            bottom_right: 12.0,
+            top_left: 14.0,
+            top_right: 14.0,
+            bottom_right: 14.0,
             bottom_left: 4.0,
         }
     };
@@ -463,15 +463,15 @@ fn bubble_button_background(
     Color { a: alpha, ..tint }
 }
 
-/// Message bubble footer actions (reply, context menu) stay legible at rest
-/// instead of blending into the bubble background until hovered.
+/// Message bubble footer actions (reply, context menu) stay ultra-subtle at
+/// rest like Telegram Desktop and brighten cleanly on hover.
 pub fn bubble_action_button(palette: &ThemePalette, status: button::Status) -> button::Style {
     button::Style {
         background: Some(Background::Color(bubble_button_background(
-            palette, status, 0.10,
+            palette, status, 0.03,
         ))),
-        text_color: color(palette.colors.text_primary),
-        border: Border::default().rounded(10.0),
+        text_color: color(palette.colors.text_secondary),
+        border: Border::default().rounded(8.0),
         shadow: Shadow::default(),
         snap: true,
     }
@@ -497,17 +497,15 @@ pub fn bubble_chip_button(
     }
 }
 
-/// Inline keyboard buttons rendered inside a bot message bubble.
+/// Inline keyboard buttons rendered as Telegram Desktop translucent tiles.
 pub fn bubble_inline_button(palette: &ThemePalette, status: button::Status) -> button::Style {
+    let rest_alpha = if is_dark(palette) { 0.08 } else { 0.06 };
     button::Style {
         background: Some(Background::Color(bubble_button_background(
-            palette, status, 0.06,
+            palette, status, rest_alpha,
         ))),
-        text_color: color(palette.colors.accent),
-        border: Border::default()
-            .color(color_alpha(palette.colors.accent, 0.35))
-            .width(1.0)
-            .rounded(8.0),
+        text_color: color(palette.colors.text_primary),
+        border: Border::default().rounded(8.0),
         shadow: Shadow::default(),
         snap: true,
     }
