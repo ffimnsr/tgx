@@ -16,6 +16,7 @@ use tgx_desktop::composer::{ComposerSendPlan, DraftSnapshot, OutboxEntry};
 use tgx_desktop::event_sync::EventSyncEffects;
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::main_shell::{message_from_record, ACTIVE_FOLDER_SETTING};
+use tgx_desktop::main_state::ChatOpenMode;
 use tgx_desktop::media::ChunkRequestCallback;
 use tgx_desktop::message_list::initial_window_limit;
 use tgx_desktop::Screen;
@@ -95,7 +96,11 @@ impl Desktop {
         }
 
         if let Some((peer_id, message_id)) = effects.resolved_open_chat {
-            tasks.push(self.open_chat_non_blocking(peer_id, message_id));
+            tasks.push(self.open_chat_non_blocking_with_mode(
+                peer_id,
+                message_id,
+                ChatOpenMode::Forward,
+            ));
         }
 
         if screen_changed {
@@ -134,6 +139,15 @@ impl Desktop {
         peer_id: PeerId,
         jump_message: Option<MessageId>,
     ) -> Task<Message> {
+        self.open_chat_non_blocking_with_mode(peer_id, jump_message, ChatOpenMode::Replace)
+    }
+
+    pub(super) fn open_chat_non_blocking_with_mode(
+        &mut self,
+        peer_id: PeerId,
+        jump_message: Option<MessageId>,
+        mode: ChatOpenMode,
+    ) -> Task<Message> {
         // Re-clicking the currently open chat must not wipe its loaded messages.
         let already_open = self
             .app
@@ -142,6 +156,9 @@ impl Desktop {
         if already_open {
             let mut jump_cmd = None;
             if let Some(app) = self.app.as_mut() {
+                if mode == ChatOpenMode::Replace {
+                    app.main.clear_chat_back_stack();
+                }
                 app.main.news.close();
                 app.main.close_chat_list_menu();
                 if let Some(message_id) = jump_message {
@@ -207,7 +224,7 @@ impl Desktop {
                 None
             };
             let self_peer_id = super::chat_cache::resolve_self_peer_id(app);
-            app.main.open_chat(peer_id);
+            app.main.open_chat_with_mode(peer_id, mode);
             if !app.main.chat_pane.cached_loaded {
                 if let Some(messages) = cached_ram {
                     app.main.apply_cached_history(peer_id, messages);

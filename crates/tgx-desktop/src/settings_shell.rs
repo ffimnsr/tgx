@@ -392,7 +392,7 @@ impl App {
                 let resolved = self.resolve_deep_link_peer(username.as_deref(), *peer_id);
                 let navigated = resolved.is_some();
                 if let Some(peer_id) = resolved {
-                    self.main.open_chat(peer_id);
+                    self.main.open_chat_forward(peer_id);
                 }
                 DeepLinkRouteOutcome {
                     action,
@@ -408,7 +408,7 @@ impl App {
                 let resolved = self.resolve_deep_link_peer(username.as_deref(), *peer_id);
                 let navigated = resolved.is_some();
                 if let Some(peer_id) = resolved {
-                    self.main.open_chat(peer_id);
+                    self.main.open_chat_forward(peer_id);
                     let _ = self.main.jump_to_message(*message_id);
                 }
                 DeepLinkRouteOutcome {

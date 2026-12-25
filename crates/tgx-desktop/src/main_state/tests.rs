@@ -322,6 +322,39 @@ fn selection_prepares_cached_and_live_history_and_mark_read() {
 }
 
 #[test]
+fn link_forward_navigation_builds_and_pops_chat_back_stack() {
+    let mut state = state_with_chats(1400);
+    state.open_chat(PeerId(10));
+    assert_eq!(state.chat_back_target(), None);
+
+    state.open_chat_forward(PeerId(11));
+    assert_eq!(state.chat_pane.peer_id, Some(PeerId(11)));
+    assert_eq!(state.chat_back_target(), Some(PeerId(10)));
+
+    assert!(state.open_chat_with_mode(PeerId(10), ChatOpenMode::Back));
+    assert_eq!(state.chat_pane.peer_id, Some(PeerId(10)));
+    assert_eq!(state.chat_back_target(), None);
+    assert!(!state.open_chat_with_mode(PeerId(10), ChatOpenMode::Back));
+
+    state.open_chat_forward(PeerId(11));
+    assert_eq!(state.chat_back_target(), Some(PeerId(10)));
+    state.open_chat(PeerId(11));
+    assert_eq!(state.chat_back_target(), None);
+}
+
+#[test]
+fn forward_navigation_to_stacked_chat_unwinds_to_that_entry() {
+    let mut state = state_with_chats(1400);
+    state.open_chat(PeerId(10));
+    state.open_chat_forward(PeerId(11));
+    assert_eq!(state.chat_back_target(), Some(PeerId(10)));
+
+    state.open_chat_forward(PeerId(10));
+    assert_eq!(state.chat_pane.peer_id, Some(PeerId(10)));
+    assert_eq!(state.chat_back_target(), None);
+}
+
+#[test]
 fn helper_row_and_context_action_are_reachable() {
     let mut state = state_with_chats(1400);
     assert_eq!(

@@ -264,6 +264,15 @@ impl App {
     /// Select a chat: load cached history immediately, mark it read, focus the
     /// composer, and request the live history page.
     pub async fn select_chat(&mut self, peer_id: PeerId) -> Result<Vec<Command>, MessageKey> {
+        self.select_chat_with_mode(peer_id, crate::main_state::ChatOpenMode::Replace)
+            .await
+    }
+
+    pub async fn select_chat_with_mode(
+        &mut self,
+        peer_id: PeerId,
+        mode: crate::main_state::ChatOpenMode,
+    ) -> Result<Vec<Command>, MessageKey> {
         if self.main.chat_list.dialog(peer_id).is_none() {
             return Err(MessageKey::MainChatNotFound);
         }
@@ -283,7 +292,7 @@ impl App {
                     .and_then(|id| id.0.parse::<i64>().ok())
                     .map(PeerId)
             });
-        self.main.open_chat(peer_id);
+        self.main.open_chat_with_mode(peer_id, mode);
         if !self.main.chat_pane.cached_loaded {
             if let Some(store) = self.store.clone() {
                 if let Ok(records) = store

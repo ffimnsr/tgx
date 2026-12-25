@@ -237,10 +237,16 @@ fn chat_header<'a>(
         .align_y(Alignment::Center)
         .width(Fill);
 
-    if app.main.layout.mode == LayoutMode::Narrow {
+    let show_wide_back = app.main.chat_back_target().is_some();
+    if app.main.layout.mode == LayoutMode::Narrow || show_wide_back {
+        let back_message = if show_wide_back {
+            Message::ChatBack
+        } else {
+            Message::MainBack
+        };
         header = header.push(
             button(icon(Icon::Back, 20.0, secondary))
-                .on_press(Message::MainBack)
+                .on_press(back_message)
                 .padding(8.0)
                 .style(move |_, status| style::icon_button(&palette, status)),
         );

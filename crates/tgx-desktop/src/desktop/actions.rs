@@ -134,6 +134,7 @@ impl Desktop {
                     self.status_error = None;
                 }
             }
+            Message::ChatBack => return self.chat_back_non_blocking(),
             Message::ToggleDrawer => {
                 if app.main.menu.open {
                     app.main.close_menu();

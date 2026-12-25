@@ -125,6 +125,7 @@ pub enum Message {
     ViewportHeightMeasured(f32),
     JumpToBottom,
     MainBack,
+    ChatBack,
     LoadOlder,
     ComposerInput(String),
     SendComposer,

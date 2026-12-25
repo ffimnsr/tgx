@@ -104,6 +104,17 @@ pub struct IncomingStreamChunk {
     pub eof: bool,
 }
 
+/// How a chat switch affects the link-navigation back stack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatOpenMode {
+    /// Normal chat-list selection: clears any link return stack.
+    Replace,
+    /// Link or username jump: remember the current chat for the header back button.
+    Forward,
+    /// Header back button: pop the previous chat from the return stack.
+    Back,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MainState {
     pub width: u32,
@@ -112,6 +123,7 @@ pub struct MainState {
     pub chat_list: ChatListState,
     pub chat_list_menu: Option<ChatListContextMenu>,
     pub chat_pane: ChatPaneState,
+    pub chat_back_stack: Vec<PeerId>,
     pub comments: Option<CommentsThreadState>,
     pub community: CommunityState,
     pub shared_media: SharedMediaCountsState,
@@ -154,6 +166,7 @@ impl MainState {
             chat_list: ChatListState::new(),
             chat_list_menu: None,
             chat_pane: ChatPaneState::default(),
+            chat_back_stack: Vec::new(),
             comments: None,
             community: CommunityState::default(),
             shared_media: SharedMediaCountsState::default(),
@@ -281,6 +294,57 @@ impl MainState {
     }
 
     pub fn open_chat(&mut self, peer_id: PeerId) {
+        let _ = self.open_chat_with_mode(peer_id, ChatOpenMode::Replace);
+    }
+
+    /// Open a chat reached from a message link, mention, or deep link while
+    /// keeping the session stack that powers the header back button.
+    pub fn open_chat_forward(&mut self, peer_id: PeerId) {
+        let _ = self.open_chat_with_mode(peer_id, ChatOpenMode::Forward);
+    }
+
+    pub fn open_chat_with_mode(&mut self, peer_id: PeerId, mode: ChatOpenMode) -> bool {
+        let target = match mode {
+            ChatOpenMode::Replace => {
+                self.chat_back_stack.clear();
+                peer_id
+            }
+            ChatOpenMode::Forward => {
+                if self.chat_pane.peer_id != Some(peer_id) {
+                    if let Some(index) = self.chat_back_stack.iter().position(|id| *id == peer_id) {
+                        self.chat_back_stack.truncate(index);
+                    } else if let Some(current) = self.chat_pane.peer_id {
+                        if self.chat_back_stack.last().copied() != Some(current) {
+                            self.chat_back_stack.push(current);
+                        }
+                    }
+                }
+                peer_id
+            }
+            ChatOpenMode::Back => {
+                let Some(target) = self.chat_back_stack.pop() else {
+                    return false;
+                };
+                if target != peer_id {
+                    self.chat_back_stack.push(target);
+                    return false;
+                }
+                target
+            }
+        };
+        self.open_chat_inner(target);
+        true
+    }
+
+    pub fn chat_back_target(&self) -> Option<PeerId> {
+        self.chat_back_stack.last().copied()
+    }
+
+    pub fn clear_chat_back_stack(&mut self) {
+        self.chat_back_stack.clear();
+    }
+
+    fn open_chat_inner(&mut self, peer_id: PeerId) {
         self.comments = None;
         self.chat_list_menu = None;
         if self
@@ -416,6 +480,7 @@ impl MainState {
             return true;
         }
         if self.chat_pane.peer_id.take().is_some() {
+            self.chat_back_stack.clear();
             self.chat_pane = ChatPaneState::default();
             self.header = ChatHeaderState::default();
             self.composer.clear_peer();

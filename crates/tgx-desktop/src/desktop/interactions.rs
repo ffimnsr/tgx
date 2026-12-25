@@ -8,6 +8,7 @@ use iced::Task;
 use tgx_core::api::Command;
 use tgx_core::model::{MessageId, PeerId};
 use tgx_desktop::i18n::MessageKey;
+use tgx_desktop::main_state::ChatOpenMode;
 use tgx_desktop::message_links::LinkOpenOutcome;
 use tgx_desktop::message_list::{LinkTarget, MessageListItem};
 use tgx_desktop::platform;
@@ -62,7 +63,18 @@ impl Desktop {
                 };
             }
         }
-        self.open_chat_non_blocking(peer_id, message_id)
+        self.open_chat_non_blocking_with_mode(peer_id, message_id, ChatOpenMode::Forward)
+    }
+
+    pub(crate) fn chat_back_non_blocking(&mut self) -> Task<Message> {
+        let Some(target) = self
+            .app
+            .as_ref()
+            .and_then(|app| app.main.chat_back_target())
+        else {
+            return Task::none();
+        };
+        self.open_chat_non_blocking_with_mode(target, None, ChatOpenMode::Back)
     }
 
     pub(crate) fn jump_to_message(&mut self, message_id: MessageId) -> Task<Message> {

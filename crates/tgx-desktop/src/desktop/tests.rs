@@ -853,3 +853,138 @@ fn runtime_events_batch_syncs_messages_even_alongside_stream_chunks() {
         MessageListItem::Message(bubble) if bubble.message_id == MessageId(501)
     )));
 }
+
+#[test]
+fn link_open_shows_chat_back_and_returns_to_previous_chat() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut app = App::new_booting(dir.path().join("missing-config.toml"));
+    app.screen = Screen::Main;
+    let source = PeerId(10);
+    let target = PeerId(20);
+    app.main.chat_list.apply_dialogs(
+        vec![
+            tgx_core::model::Dialog {
+                peer_id: source,
+                folder_id: None,
+                pinned: false,
+                unread_count: 0,
+                read_inbox_max_id: 0,
+                read_outbox_max_id: 0,
+                last_message_id: None,
+                last_message_date: None,
+                mute_until: None,
+                sort_key: 2,
+            },
+            tgx_core::model::Dialog {
+                peer_id: target,
+                folder_id: None,
+                pinned: false,
+                unread_count: 0,
+                read_inbox_max_id: 0,
+                read_outbox_max_id: 0,
+                last_message_id: None,
+                last_message_date: None,
+                mute_until: None,
+                sort_key: 1,
+            },
+        ],
+        vec![
+            tgx_core::model::Peer {
+                id: source,
+                kind: tgx_core::model::PeerKind::Supergroup,
+                username: None,
+                display_name: "Source".into(),
+                phone: None,
+                avatar_ref: None,
+                send_permissions: None,
+            },
+            tgx_core::model::Peer {
+                id: target,
+                kind: tgx_core::model::PeerKind::Supergroup,
+                username: None,
+                display_name: "Target".into(),
+                phone: None,
+                avatar_ref: None,
+                send_permissions: None,
+            },
+        ],
+    );
+    let mut desktop = Desktop {
+        app: Some(app),
+        paths: DesktopPaths {
+            config_path: dir.path().join("config.toml"),
+            db_path: dir.path().join("store.db"),
+            session_path: dir.path().join("session"),
+            cache_root: None,
+        },
+        message_scroll: VirtualList::estimated(
+            0,
+            DEFAULT_MESSAGE_ESTIMATE,
+            520.0,
+            MESSAGE_OVERSCAN,
+        ),
+        message_items: Vec::new(),
+        message_index: HashMap::new(),
+        comment_scroll: VirtualList::estimated(
+            0,
+            DEFAULT_MESSAGE_ESTIMATE,
+            520.0,
+            MESSAGE_OVERSCAN,
+        ),
+        comment_items: Vec::new(),
+        last_comment_revision: 0,
+        last_comment_origin: None,
+        last_comment_peers_revision: 0,
+        applied_comment_scroll_offset: 0.0,
+        comment_scroll_targets: Vec::new(),
+        comment_stick_bottom: true,
+        last_render_revision: 0,
+        last_non_append_revision: 0,
+        last_peers_revision: 0,
+        cached_message_count: 0,
+        applied_scroll_offset: 0.0,
+        programmatic_scroll_targets: Vec::new(),
+        scroll_thumb_deadline: None,
+        shimmer_frame: 0,
+        last_chat: None,
+        last_first_message: None,
+        last_screen: Some(Screen::Main),
+        window_height: INITIAL_WINDOW_HEIGHT,
+        runtime_starting: false,
+        status_error: None,
+        closing: false,
+        drawer_accounts_open: false,
+        settings_home: false,
+        info_tab: InfoTab::Media,
+        player: tgx_desktop::media::MediaPlaybackController::new(),
+        voice_recorder: tgx_desktop::media::VoiceRecorder::new(),
+        call_rtc: Default::default(),
+        media_viewer_open: false,
+        video_frame_handle: None,
+        select_text_editor: None,
+        forward_message_ids: None,
+        history_cache: crate::desktop::chat_cache::DesktopHistoryCache::default(),
+    };
+
+    let _ = desktop.update(Message::OpenChat(source));
+    assert_eq!(desktop.app().unwrap().main.chat_pane.peer_id, Some(source));
+    assert_eq!(desktop.app().unwrap().main.chat_back_target(), None);
+
+    let _ = desktop.open_link_target(tgx_desktop::message_list::LinkTarget::Url(
+        "https://t.me/c/20/42".into(),
+    ));
+    assert_eq!(desktop.app().unwrap().main.chat_pane.peer_id, Some(target));
+    assert_eq!(desktop.app().unwrap().main.chat_back_target(), Some(source));
+
+    let _ = desktop.update(Message::ChatBack);
+    assert_eq!(desktop.app().unwrap().main.chat_pane.peer_id, Some(source));
+    assert_eq!(desktop.app().unwrap().main.chat_back_target(), None);
+
+    // Normal chat-list selection from a link history clears the back button.
+    let _ = desktop.open_link_target(tgx_desktop::message_list::LinkTarget::Url(
+        "https://t.me/c/20/42".into(),
+    ));
+    assert_eq!(desktop.app().unwrap().main.chat_back_target(), Some(source));
+    let _ = desktop.update(Message::OpenChat(target));
+    assert_eq!(desktop.app().unwrap().main.chat_back_target(), None);
+}

@@ -176,7 +176,10 @@ impl App {
             return Vec::new();
         };
         self.ensure_chat_peer(peer.clone());
-        let mut commands = match self.select_chat(peer.id).await {
+        let mut commands = match self
+            .select_chat_with_mode(peer.id, crate::main_state::ChatOpenMode::Forward)
+            .await
+        {
             Ok(commands) => commands,
             Err(key) => {
                 self.deep_link_notice = Some(key);
