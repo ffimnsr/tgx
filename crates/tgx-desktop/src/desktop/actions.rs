@@ -69,6 +69,11 @@ impl Desktop {
                 }
                 return Task::none();
             }
+            Message::ChatSearchTab(tab) => {
+                if app.set_search_tab(tab) {
+                    return views_chat_list::scroll_to_top();
+                }
+            }
             Message::ClearChatSearch => {
                 if app.set_search_query(String::new(), Instant::now()) {
                     return views_chat_list::scroll_to_top();

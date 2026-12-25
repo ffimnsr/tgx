@@ -5,6 +5,7 @@ use tgx_core::model::{
     AccountId, FolderId, Message as CoreMessage, MessageId, NewsFeedType, PeerId, ReactionKind,
 };
 
+use tgx_desktop::chat_list::ChatSearchTab;
 use tgx_desktop::composer::formatting::{FormatStyle, SchedulePreset};
 use tgx_desktop::download_manager::{DownloadFilter, DownloadId};
 use tgx_desktop::i18n::MessageKey;
@@ -50,6 +51,7 @@ pub enum Message {
     CacheCleared(bool),
     AccountsSynced(Vec<AccountRecord>),
     ChatSearchStarted(Result<RequestId, ApiError>),
+    ChatListSearchStarted(Result<RequestId, ApiError>),
     AuthCommandReady(Result<RequestId, ApiError>),
     CommandReady(Result<RequestId, ApiError>),
     Tick,
@@ -95,6 +97,7 @@ pub enum Message {
     NewsSearchSubmit,
     ChatSearch(String),
     ChatSearchSubmit,
+    ChatSearchTab(ChatSearchTab),
     ClearChatSearch,
     RefreshChats,
     ReconnectRuntime,

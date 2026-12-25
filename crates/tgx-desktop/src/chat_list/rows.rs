@@ -2,7 +2,9 @@
 
 use tgx_core::api::Command;
 pub use tgx_core::model::dialog_matches_folder;
-use tgx_core::model::{is_archive_folder, Dialog, Folder, FolderId, MessageId, Peer, PeerId};
+use tgx_core::model::{
+    is_archive_folder, Dialog, Folder, FolderId, Message, MessageId, Peer, PeerId,
+};
 use tgx_core::session::unix_timestamp;
 
 use crate::i18n::MessageKey;
@@ -22,6 +24,8 @@ pub struct ChatRow {
     pub pinned: bool,
     pub muted: bool,
     pub typing: bool,
+    /// Target message for search-hit rows; regular chat rows use `None`.
+    pub message_id: Option<MessageId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +112,33 @@ pub fn row_for(
         pinned: dialog.pinned,
         muted,
         typing,
+        message_id: None,
+    }
+}
+
+/// Build a chat-row view model for a message search hit. The row keeps the
+/// peer avatar/title while showing the matched message snippet and time so
+/// clicking it can jump straight to that message.
+pub fn message_row_for(dialog: Option<&Dialog>, peer: Option<&Peer>, message: &Message) -> ChatRow {
+    let title = peer
+        .map(|peer| peer.display_name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| format!("Chat {}", message.peer_id.0));
+    let now = unix_timestamp() as i64;
+    let muted = dialog.is_some_and(|dialog| dialog_is_muted(dialog, now));
+    ChatRow {
+        peer_id: message.peer_id,
+        title: title.clone(),
+        avatar_initials: avatar_initials(&title),
+        avatar_color: avatar_color(message.peer_id),
+        avatar_path: peer.and_then(|peer| peer.avatar_ref.clone()),
+        last_message: message.preview_line().unwrap_or_default(),
+        last_message_time: Some(format_time(message.date)),
+        unread_count: 0,
+        pinned: false,
+        muted,
+        typing: false,
+        message_id: Some(message.id),
     }
 }
 

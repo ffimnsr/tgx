@@ -506,3 +506,106 @@ fn folder_and_search_changes_reset_scroll_offset() {
     assert!(!list.set_query("ali", Instant::now()));
     assert_eq!(list.scroll_offset, 120.0);
 }
+
+fn media(kind: MediaKind, downloadable: bool) -> Media {
+    Media {
+        id: MediaId(format!("media:{kind:?}")),
+        kind,
+        mime_type: None,
+        size: None,
+        file_name: None,
+        width: None,
+        height: None,
+        duration: None,
+        downloadable,
+    }
+}
+
+#[test]
+fn search_tabs_filter_dialogs_and_message_results() {
+    let mut list = ChatListState::new();
+    let mut channel = peer(10, "Alice Channel");
+    channel.kind = PeerKind::Channel;
+    let mut bot = peer(11, "Alice Bot");
+    bot.kind = PeerKind::Bot;
+    let user = peer(12, "Alice User");
+    list.apply_dialogs(
+        vec![dialog(10, 0, 100), dialog(11, 0, 90), dialog(12, 0, 80)],
+        vec![channel, bot, user],
+    );
+    let now = Instant::now();
+    assert!(list.set_query("alice", now));
+    assert_eq!(list.search_tab(), ChatSearchTab::Chats);
+    assert_eq!(list.row_count(), 3);
+
+    assert!(list.set_search_tab(ChatSearchTab::Channels));
+    assert_eq!(list.peer_ids(), &[PeerId(10)]);
+    assert!(list.set_search_tab(ChatSearchTab::Apps));
+    assert_eq!(list.peer_ids(), &[PeerId(11)]);
+    assert_eq!(list.search_tab(), ChatSearchTab::Apps);
+    assert!(!list.set_search_tab(ChatSearchTab::Apps));
+
+    // Deep links always resolve on the Chats tab, overriding the active tab.
+    let mut alice = peer(20, "Alice Link");
+    alice.username = Some("AliceLink".to_string());
+    list.apply_dialogs(vec![dialog(20, 0, 70)], vec![alice]);
+    assert!(list.set_query("https://t.me/AliceLink/42", now));
+    assert_eq!(list.search_tab(), ChatSearchTab::Chats);
+    assert_eq!(list.peer_ids(), &[PeerId(20)]);
+    assert_eq!(
+        list.search_deep_link_message(PeerId(20)),
+        Some(MessageId(42))
+    );
+
+    // Content tabs render filtered message hits as chat-style rows.
+    let mut photo = message(1, 10, "alice photo");
+    photo.media = Some(media(MediaKind::Photo, true));
+    let mut video = message(2, 10, "alice video");
+    video.media = Some(media(MediaKind::Video, true));
+    assert!(list.set_search_tab(ChatSearchTab::Photos));
+    assert!(list.peer_ids().is_empty());
+    assert_eq!(list.row_count(), 0);
+    assert!(matches!(
+        list.status(),
+        PaneStatus::Empty {
+            message: MessageKey::MainSearchNoResults
+        }
+    ));
+
+    assert!(list.set_query("alice", now));
+    assert!(list.tick_search(now + SEARCH_DEBOUNCE).is_some());
+    list.begin_search_request(RequestId(50));
+    assert!(list.apply_event(&Event::SearchResults {
+        request_id: RequestId(50),
+        query: "alice".to_string(),
+        messages: vec![photo, video],
+    }));
+    assert_eq!(list.search_phase(), SearchPhase::Results);
+    assert_eq!(list.row_count(), 1);
+    let rows = list.rows();
+    assert_eq!(rows[0].message_id, Some(MessageId(1)));
+    assert_eq!(rows[0].title, "Alice Channel");
+    assert_eq!(rows[0].last_message, "alice photo");
+    assert!(matches!(list.status(), PaneStatus::Ready));
+
+    assert!(list.set_search_tab(ChatSearchTab::Videos));
+    assert_eq!(list.row_count(), 1);
+    assert_eq!(list.rows()[0].message_id, Some(MessageId(2)));
+
+    // Chats tab keeps the matching chat rows and appends individual message hits.
+    assert!(list.set_search_tab(ChatSearchTab::Chats));
+    assert_eq!(list.row_count(), 6);
+    let chat_rows = list.rows();
+    assert_eq!(chat_rows.len(), 6);
+    assert_eq!(chat_rows[4].message_id, Some(MessageId(1)));
+    assert_eq!(chat_rows[5].message_id, Some(MessageId(2)));
+
+    assert!(list.set_search_tab(ChatSearchTab::Files));
+    assert_eq!(list.row_count(), 0);
+    assert_eq!(list.search_phase(), SearchPhase::NoResults);
+
+    // Clearing the search restores the normal chat list and Chats tab.
+    assert!(list.set_query("", now));
+    assert_eq!(list.search_tab(), ChatSearchTab::Chats);
+    assert_eq!(list.row_count(), 4);
+}

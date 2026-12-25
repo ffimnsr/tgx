@@ -89,6 +89,38 @@ fn test_root() -> Root {
 }
 
 #[test]
+fn chat_list_search_tabs_and_debounce_tick_wire_through_desktop() {
+    let mut root = test_root();
+    let _ = root.main.update(Message::ChatSearch("ada".to_string()));
+    assert_eq!(
+        root.main.app().unwrap().main.chat_list.search().query(),
+        "ada"
+    );
+    assert_eq!(
+        root.main.app().unwrap().main.chat_list.search_tab(),
+        tgx_desktop::chat_list::ChatSearchTab::Chats
+    );
+    assert!(root.main.needs_housekeeping_tick());
+
+    let _ = root.main.update(Message::ChatSearchTab(
+        tgx_desktop::chat_list::ChatSearchTab::Channels,
+    ));
+    assert_eq!(
+        root.main.app().unwrap().main.chat_list.search_tab(),
+        tgx_desktop::chat_list::ChatSearchTab::Channels
+    );
+    assert_eq!(root.main.app().unwrap().main.chat_list.row_count(), 0);
+
+    let _ = root.main.update(Message::ChatSearchTab(
+        tgx_desktop::chat_list::ChatSearchTab::Chats,
+    ));
+    assert_eq!(root.main.app().unwrap().main.chat_list.row_count(), 1);
+
+    let _ = root.main.update(Message::ClearChatSearch);
+    assert!(!root.main.needs_housekeeping_tick());
+}
+
+#[test]
 fn opening_chat_row_in_new_window_creates_independent_window_and_dedupes() {
     let mut root = test_root();
     let _ = root.update(Message::OpenChatListContextMenu(PeerId(42), Some((20, 30))));

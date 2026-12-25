@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use tgx_core::api::{Command, RequestId};
 use tgx_core::model::{Message, MessageId, PeerId};
 
+use crate::chat_list::search_tabs::ChatSearchTab;
 use crate::deep_links::{parse_deep_link, DeepLinkAction};
 
 pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(120);
@@ -32,6 +33,8 @@ pub struct ChatSearch {
     pub deadline: Option<Instant>,
     pub pending_request_id: Option<RequestId>,
     pub result_peers: Vec<PeerId>,
+    pub result_messages: Vec<Message>,
+    pub tab: ChatSearchTab,
     pub deep_link: Option<ChatSearchDeepLink>,
 }
 
@@ -43,6 +46,8 @@ impl Default for ChatSearch {
             deadline: None,
             pending_request_id: None,
             result_peers: Vec::new(),
+            result_messages: Vec::new(),
+            tab: ChatSearchTab::Chats,
             deep_link: None,
         }
     }
@@ -72,13 +77,33 @@ impl ChatSearch {
         self.deep_link = parse_chat_search_deep_link(&self.query);
         self.pending_request_id = None;
         self.result_peers.clear();
+        self.result_messages.clear();
         if self.query.is_empty() {
             self.phase = SearchPhase::Idle;
             self.deadline = None;
+            self.tab = ChatSearchTab::Chats;
         } else {
+            if self.deep_link.is_some() {
+                // Deep links always resolve to the target chat row.
+                self.tab = ChatSearchTab::Chats;
+            }
             self.phase = SearchPhase::Debouncing;
             self.deadline = Some(now + SEARCH_DEBOUNCE);
         }
+        true
+    }
+
+    pub fn tab(&self) -> ChatSearchTab {
+        self.tab
+    }
+
+    /// Select a search category tab. The query and in-flight request keep
+    /// running; only the result filter changes.
+    pub fn set_tab(&mut self, tab: ChatSearchTab) -> bool {
+        if self.tab == tab {
+            return false;
+        }
+        self.tab = tab;
         true
     }
 
@@ -117,6 +142,7 @@ impl ChatSearch {
         }
         self.pending_request_id = None;
         self.result_peers = messages.iter().map(|message| message.peer_id).collect();
+        self.result_messages = messages.to_vec();
         self.phase = if self.result_peers.is_empty() {
             SearchPhase::NoResults
         } else {
@@ -132,15 +158,30 @@ impl ChatSearch {
 
     /// Local text match plus runtime result peers.
     pub fn matches(&self, peer_id: PeerId, title: &str, preview: &str) -> bool {
+        self.matches_fields(peer_id, title, preview, None)
+    }
+
+    /// Local match across chat title, last-message preview, and username.
+    pub fn matches_fields(
+        &self,
+        peer_id: PeerId,
+        title: &str,
+        preview: &str,
+        username: Option<&str>,
+    ) -> bool {
         if self.query.is_empty() {
             return true;
         }
         if self.result_peers.contains(&peer_id) {
             return true;
         }
-        let needle = self.query.to_ascii_lowercase();
-        title.to_ascii_lowercase().contains(&needle)
-            || preview.to_ascii_lowercase().contains(&needle)
+        let needle = self.query.trim().trim_start_matches('@').to_lowercase();
+        if needle.is_empty() {
+            return false;
+        }
+        title.to_lowercase().contains(&needle)
+            || preview.to_lowercase().contains(&needle)
+            || username.is_some_and(|value| value.to_lowercase().contains(&needle))
     }
 }
 
@@ -235,6 +276,37 @@ mod tests {
 
         assert!(search.set_query("https://example.com", now));
         assert!(search.deep_link().is_none());
+    }
+
+    #[test]
+    fn deep_link_forces_chats_tab_and_clearing_resets_tab() {
+        let mut search = ChatSearch::new();
+        let now = Instant::now();
+        assert!(search.set_tab(ChatSearchTab::Photos));
+        assert_eq!(search.tab(), ChatSearchTab::Photos);
+        assert!(!search.set_tab(ChatSearchTab::Photos));
+
+        assert!(search.set_query("https://t.me/aliceLink/42", now));
+        assert_eq!(search.tab(), ChatSearchTab::Chats);
+
+        assert!(search.set_tab(ChatSearchTab::Videos));
+        assert!(search.set_query("", now));
+        assert_eq!(search.tab(), ChatSearchTab::Chats);
+    }
+
+    #[test]
+    fn username_and_at_prefixed_queries_match_chat_fields() {
+        let mut search = ChatSearch::new();
+        let now = Instant::now();
+        search.set_query("@AliceLink", now);
+        assert!(search.matches_fields(PeerId(1), "Alice", "hi", Some("alicelink")));
+        assert!(search.matches(PeerId(1), "AliceLink", "hi"));
+        assert!(!search.matches_fields(PeerId(1), "Bob", "hi", Some("bob")));
+        assert!(search.matches_fields(PeerId(1), "Alice", "hi", Some("alicelink")));
+        assert!(!search.matches_fields(PeerId(1), "Bob", "hi", Some("alice_other")));
+
+        search.set_query("@", now);
+        assert!(!search.matches_fields(PeerId(1), "Alice", "hi", Some("alice")));
     }
 
     #[test]

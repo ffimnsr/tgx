@@ -16,7 +16,7 @@ use tgx_store::messages::{MessageRecord, PageDirection};
 use tgx_store::outbox::OutboxRecord;
 
 use crate::app::{App, Screen};
-use crate::chat_list::{ChatContextAction, ContextActionOutcome};
+use crate::chat_list::{ChatContextAction, ChatSearchTab, ContextActionOutcome};
 use crate::composer::{ComposerSendPlan, DraftSnapshot, Outbox, OutboxEntry};
 use crate::error_boundary::{RecoveryAction, RecoveryOutcome, RecoveryScreen, StartupFailure};
 use crate::i18n::MessageKey;
@@ -410,6 +410,11 @@ impl App {
     /// Update the chat-list search query (input seam for the UI search field).
     pub fn set_search_query(&mut self, query: impl Into<String>, now: Instant) -> bool {
         self.main.set_search_query(query, now)
+    }
+
+    /// Select a chat-list search category tab.
+    pub fn set_search_tab(&mut self, tab: ChatSearchTab) -> bool {
+        self.main.set_search_tab(tab)
     }
 
     /// Poll the local search debounce timer. Returns the command to send when

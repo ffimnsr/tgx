@@ -56,11 +56,8 @@ pub fn parse_deep_link(input: &str) -> DeepLinkAction {
             .split_once("://")
             .map(|(_, rest)| rest)
             .unwrap_or("");
-        let host = rest.split('/').next().unwrap_or("").to_ascii_lowercase();
-        if matches!(
-            host.as_str(),
-            "t.me" | "www.t.me" | "telegram.me" | "telegram.dog"
-        ) {
+        let host = rest.split('/').next().unwrap_or("");
+        if is_telegram_host(host) {
             return parse_web_link(rest);
         }
         return DeepLinkAction::ExternalUrl {
@@ -68,15 +65,25 @@ pub fn parse_deep_link(input: &str) -> DeepLinkAction {
             requires_confirmation: true,
         };
     }
-    if lower.starts_with("t.me/")
-        || lower.starts_with("www.t.me/")
-        || lower.starts_with("telegram.me/")
-    {
+    let host = lower.split('/').next().unwrap_or("");
+    if is_telegram_host(host) {
         return parse_web_link(trimmed);
     }
     DeepLinkAction::Unsupported {
         reason: "unsupported or unsafe URL scheme".into(),
     }
+}
+
+fn is_telegram_host(host: &str) -> bool {
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "t.me"
+            | "www.t.me"
+            | "telegram.me"
+            | "www.telegram.me"
+            | "telegram.dog"
+            | "www.telegram.dog"
+    )
 }
 
 fn parse_tg_scheme(input: &str) -> DeepLinkAction {
@@ -89,7 +96,7 @@ fn parse_tg_scheme(input: &str) -> DeepLinkAction {
             let username = params
                 .iter()
                 .find(|(key, _)| key == "domain")
-                .map(|(_, value)| value.clone())
+                .map(|(_, value)| value.trim_start_matches('@').to_string())
                 .filter(|value| valid_username(value));
             let message_id = params
                 .iter()
@@ -164,27 +171,26 @@ fn parse_tg_scheme(input: &str) -> DeepLinkAction {
 
 fn parse_web_link(rest: &str) -> DeepLinkAction {
     let (without_scheme, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let path = without_scheme
-        .trim_start_matches("https://")
-        .trim_start_matches("http://")
-        .trim_start_matches("www.")
-        .trim_matches('/');
+    let without_scheme = without_scheme
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(without_scheme);
+    let path = without_scheme.trim_matches('/');
     let parts: Vec<&str> = path.split('/').collect();
     if parts.is_empty() || parts[0].is_empty() {
         return DeepLinkAction::Unsupported {
             reason: "empty t.me path".into(),
         };
     }
-    let host = parts[0].to_ascii_lowercase();
-    if matches!(host.as_str(), "t.me" | "telegram.me" | "telegram.dog") {
-        if parts.len() < 2 {
+    if is_telegram_host(parts[0]) {
+        if parts.len() < 2 || parts[1].is_empty() {
             return DeepLinkAction::Unsupported {
                 reason: "empty t.me path".into(),
             };
         }
         return parse_web_link(&with_query(parts[1..].join("/"), query));
     }
-    if parts[0] == "s" && parts.len() >= 3 {
+    if parts[0] == "s" && parts.len() >= 2 {
         return parse_web_link(&with_query(parts[1..].join("/"), query));
     }
     let query_message_id = query_message_id(query);
@@ -226,12 +232,12 @@ fn parse_web_link(rest: &str) -> DeepLinkAction {
                 },
             }
         }
-        ["joinchat", invite] | ["+", invite] if valid_invite(invite) => {
-            let _ = query;
-            DeepLinkAction::Join {
-                invite: (*invite).to_string(),
-            }
-        }
+        ["joinchat", invite] if valid_invite(invite) => DeepLinkAction::Join {
+            invite: (*invite).to_string(),
+        },
+        [invite] if invite.strip_prefix('+').is_some_and(valid_invite) => DeepLinkAction::Join {
+            invite: invite.trim_start_matches('+').to_string(),
+        },
         _ => DeepLinkAction::Unsupported {
             reason: "unsupported t.me path".into(),
         },
@@ -366,6 +372,54 @@ mod tests {
                 username: None,
                 peer_id: Some(PeerId(12345)),
                 message_id: MessageId(8)
+            }
+        );
+        // Telegram web domains and www variants normalize to the same routes.
+        assert_eq!(
+            parse_deep_link("https://www.t.me/alice/9"),
+            DeepLinkAction::OpenMessage {
+                username: Some("alice".into()),
+                peer_id: None,
+                message_id: MessageId(9)
+            }
+        );
+        assert_eq!(
+            parse_deep_link("telegram.me/alice?post=11"),
+            DeepLinkAction::OpenMessage {
+                username: Some("alice".into()),
+                peer_id: None,
+                message_id: MessageId(11)
+            }
+        );
+        assert_eq!(
+            parse_deep_link("www.telegram.dog/alice"),
+            DeepLinkAction::OpenChat {
+                username: Some("alice".into()),
+                peer_id: None
+            }
+        );
+        // Public preview links resolve to the channel message.
+        assert_eq!(
+            parse_deep_link("https://t.me/s/alice/7"),
+            DeepLinkAction::OpenMessage {
+                username: Some("alice".into()),
+                peer_id: None,
+                message_id: MessageId(7)
+            }
+        );
+        // Plus invites are accepted without a slash after the plus.
+        assert_eq!(
+            parse_deep_link("https://t.me/+abc_DEF-123"),
+            DeepLinkAction::Join {
+                invite: "abc_DEF-123".into()
+            }
+        );
+        assert_eq!(
+            parse_deep_link("tg://resolve?domain=@alice&post=3"),
+            DeepLinkAction::OpenMessage {
+                username: Some("alice".into()),
+                peer_id: None,
+                message_id: MessageId(3)
             }
         );
         assert!(matches!(

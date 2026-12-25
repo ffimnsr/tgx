@@ -10,7 +10,7 @@ use tgx_core::session::unix_timestamp;
 use crate::banner::ConnectionBanner;
 use crate::bots::BotUiState;
 use crate::chat_list::{
-    ChatContextAction, ChatListContextMenu, ChatListState, ContextActionOutcome,
+    ChatContextAction, ChatListContextMenu, ChatListState, ChatSearchTab, ContextActionOutcome,
 };
 use crate::comments::CommentsThreadState;
 use crate::community::CommunityState;
@@ -377,6 +377,13 @@ impl MainState {
     /// Update the local chat-list search query and refresh pane states.
     pub fn set_search_query(&mut self, query: impl Into<String>, now: std::time::Instant) -> bool {
         let changed = self.chat_list.set_query(query, now);
+        self.refresh_screens();
+        changed
+    }
+
+    /// Select a chat-list search category tab (Chats, Channels, Photos, ...).
+    pub fn set_search_tab(&mut self, tab: ChatSearchTab) -> bool {
+        let changed = self.chat_list.set_search_tab(tab);
         self.refresh_screens();
         changed
     }

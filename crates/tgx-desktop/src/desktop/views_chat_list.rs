@@ -2,10 +2,12 @@
 //! (in Medium/Narrow modes), connection banner, and virtualized 64px chat rows.
 
 use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, scrollable, space, text, text_input, Column};
+use iced::widget::{
+    button, column, container, row, scrollable, space, text, text_input, Column, Row,
+};
 use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
-use tgx_desktop::chat_list::{format_unread_count, ChatRow, DEFAULT_ROW_HEIGHT};
+use tgx_desktop::chat_list::{format_unread_count, ChatRow, ChatSearchTab, DEFAULT_ROW_HEIGHT};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::layout::{FolderRailPlacement, LayoutMode};
 use tgx_desktop::theme::ThemePalette;
@@ -101,7 +103,9 @@ pub fn chat_list_pane<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
     let mut pane = Column::new().height(Fill).width(Fill);
     pane = pane.push(header);
 
-    if app.main.layout.folder_rail != FolderRailPlacement::Side {
+    if !query.is_empty() {
+        pane = pane.push(search_tabs_bar(app, palette));
+    } else if app.main.layout.folder_rail != FolderRailPlacement::Side {
         pane = pane.push(views_rail::compact_folder_strip(app, palette));
     }
 
@@ -148,26 +152,48 @@ pub fn chat_list_pane<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Me
 
     let (range, rows) = app.main.chat_list.visible_rows();
     if rows.is_empty() {
-        let key = app
-            .main
-            .chat_list
-            .status()
-            .message_key()
-            .unwrap_or(MessageKey::MainNoChats);
+        let searching = app.main.chat_list.search().is_active();
+        let key = if searching {
+            MessageKey::MainSearchNoResultsTitle
+        } else {
+            app.main
+                .chat_list
+                .status()
+                .message_key()
+                .unwrap_or(MessageKey::MainNoChats)
+        };
+        let icon_kind = if searching {
+            Icon::Search
+        } else {
+            Icon::FolderAll
+        };
+        let mut empty = column![
+            icon(icon_kind, 32.0, secondary),
+            text(app.label(key)).size(14).color(secondary),
+        ]
+        .spacing(10.0)
+        .align_x(Alignment::Center);
+        if searching {
+            empty = empty.push(
+                text(key_text(
+                    app,
+                    MessageKey::MainSearchNoResultsQuery,
+                    &[(
+                        "query".to_string(),
+                        app.main.chat_list.search().query().to_string(),
+                    )],
+                ))
+                .size(12)
+                .color(secondary),
+            );
+        }
         pane = pane.push(
-            container(
-                column![
-                    icon(Icon::FolderAll, 32.0, secondary),
-                    text(app.label(key)).size(14).color(secondary),
-                ]
-                .spacing(10.0)
-                .align_x(Alignment::Center),
-            )
-            .width(Fill)
-            .height(Fill)
-            .center_x(Fill)
-            .center_y(Fill)
-            .padding(20.0),
+            container(empty)
+                .width(Fill)
+                .height(Fill)
+                .center_x(Fill)
+                .center_y(Fill)
+                .padding(20.0),
         );
     } else {
         let total = app.main.chat_list.row_count();
@@ -221,6 +247,61 @@ fn chat_list_width(app: &App) -> f32 {
         LayoutMode::Medium => style::CHAT_LIST_WIDTH_MEDIUM,
         LayoutMode::Narrow => app.main.width as f32,
     }
+}
+
+fn search_tabs_bar<'a>(app: &'a App, palette: ThemePalette) -> Element<'a, Message> {
+    let active_tab = app.main.chat_list.search_tab();
+    let mut strip = Row::new().spacing(2.0).padding(Padding::from([0.0, 8.0]));
+    for tab in ChatSearchTab::ALL {
+        let active = *tab == active_tab;
+        let label_color = if active {
+            style::color(palette.colors.text_primary)
+        } else {
+            style::color(palette.colors.text_secondary)
+        };
+        let underline = container(space())
+            .width(Fill)
+            .height(Length::Fixed(2.5))
+            .style(move |_| {
+                container::Style::default().background(if active {
+                    style::color(palette.colors.accent)
+                } else {
+                    Color::TRANSPARENT
+                })
+            });
+        let tab_btn = button(
+            column![
+                container(
+                    text(app.label(tab.label_key()))
+                        .size(13)
+                        .font(if active {
+                            style::font_semibold()
+                        } else {
+                            style::font_regular()
+                        })
+                        .color(label_color),
+                )
+                .padding(Padding::from([8.0, 8.0])),
+                underline,
+            ]
+            .align_x(Alignment::Center),
+        )
+        .on_press(Message::ChatSearchTab(*tab))
+        .padding(0)
+        .style(move |_, status| style::list_item_button(&palette, false, status));
+        strip = strip.push(tab_btn);
+    }
+    column![
+        scrollable(strip)
+            .direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::new().width(4).scroller_width(4),
+            ))
+            .style(move |_, status| style::thin_scrollable(&palette, status))
+            .width(Fill),
+        style::divider_h(palette),
+    ]
+    .width(Fill)
+    .into()
 }
 
 fn chat_details_width(app: &App) -> f32 {
@@ -340,13 +421,16 @@ fn chat_row<'a>(app: &'a App, row_data: ChatRow, palette: ThemePalette) -> Eleme
 
     let details = column![top_line, bottom_line].spacing(4.0).width(Fill);
 
-    let open_action = match app
-        .main
-        .chat_list
-        .search_deep_link_message(row_data.peer_id)
-    {
+    let open_action = match row_data.message_id {
         Some(message_id) => Message::OpenChatAt(row_data.peer_id, message_id),
-        None => Message::OpenChat(row_data.peer_id),
+        None => match app
+            .main
+            .chat_list
+            .search_deep_link_message(row_data.peer_id)
+        {
+            Some(message_id) => Message::OpenChatAt(row_data.peer_id, message_id),
+            None => Message::OpenChat(row_data.peer_id),
+        },
     };
 
     let peer_id = row_data.peer_id;

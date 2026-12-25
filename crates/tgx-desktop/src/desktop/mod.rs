@@ -267,6 +267,10 @@ impl Desktop {
                 app.main.message_search.phase,
                 tgx_desktop::search::MessageSearchPhase::Debouncing
             )
+            || matches!(
+                app.main.chat_list.search_phase(),
+                tgx_desktop::chat_list::SearchPhase::Debouncing
+            )
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -355,6 +359,14 @@ impl Desktop {
                 if let Ok(req_id) = result {
                     if let Some(app) = self.app.as_mut() {
                         app.note_message_search_request(req_id);
+                    }
+                }
+                Task::none()
+            }
+            Message::ChatListSearchStarted(result) => {
+                if let Ok(req_id) = result {
+                    if let Some(app) = self.app.as_mut() {
+                        app.note_search_request(req_id);
                     }
                 }
                 Task::none()
@@ -543,6 +555,7 @@ impl Desktop {
         let mut qr_command = None;
         let mut draft_persist = None;
         let mut search_command = None;
+        let mut chat_list_search_command = None;
         let mut tasks = Vec::new();
 
         if let Some(app) = self.app.as_mut() {
@@ -568,6 +581,7 @@ impl Desktop {
                 }
             }
             search_command = app.message_search_tick_command(now);
+            chat_list_search_command = app.search_tick_command(now);
             screen_changed = self.last_screen != Some(app.screen);
         }
 
@@ -590,6 +604,14 @@ impl Desktop {
                 tasks.push(Task::perform(
                     async move { runtime.send(command).await },
                     Message::ChatSearchStarted,
+                ));
+            }
+        }
+        if let Some(command) = chat_list_search_command {
+            if let Some(runtime) = self.app.as_ref().and_then(|app| app.runtime.clone()) {
+                tasks.push(Task::perform(
+                    async move { runtime.send(command).await },
+                    Message::ChatListSearchStarted,
                 ));
             }
         }

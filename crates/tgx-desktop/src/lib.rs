@@ -66,7 +66,7 @@ pub use auth::{
 pub use banner::ConnectionBanner;
 pub use chat_list::{
     visible_range, ChatContextAction, ChatListContextMenu, ChatListState, ChatRow, ChatSearch,
-    ContextActionOutcome, FolderTab, SearchPhase, VisibleRange,
+    ChatSearchTab, ContextActionOutcome, FolderTab, SearchPhase, VisibleRange,
 };
 pub use comments::{comments_label, CommentsThreadState, COMMENTS_PAGE_LIMIT};
 pub use composer::{
