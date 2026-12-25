@@ -1,6 +1,9 @@
 use std::path::Path;
 
 use grammers_client::media::Downloadable;
+use tgx_core::thumbnail::MIN_USABLE_THUMBNAIL_DIM;
+
+use crate::thumbnail_cache::usable_cached_thumbnail_size;
 
 use super::*;
 
@@ -95,6 +98,40 @@ fn ranked_thumbnail_candidates(thumbs: Vec<PhotoSize>) -> Vec<PhotoSize> {
     ordered
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ThumbnailCandidateKind {
+    Downloadable,
+    InlinePreview,
+    StrippedFallback,
+}
+
+fn thumbnail_candidate_kind(thumb: &PhotoSize) -> ThumbnailCandidateKind {
+    match thumb {
+        PhotoSize::Size(_) | PhotoSize::Progressive(_) => ThumbnailCandidateKind::Downloadable,
+        PhotoSize::Cached(size)
+            if size.width.max(size.height) >= MIN_USABLE_THUMBNAIL_DIM as i32 =>
+        {
+            ThumbnailCandidateKind::InlinePreview
+        }
+        _ => ThumbnailCandidateKind::StrippedFallback,
+    }
+}
+
+/// When a real downloadable preview exists, never fall back to an inline
+/// stripped LQIP: return the download error so the request can retry instead
+/// of persisting a blurry thumbnail that looks valid.
+fn plan_thumbnail_attempts(kinds: &[ThumbnailCandidateKind]) -> Vec<usize> {
+    let has_downloadable = kinds.contains(&ThumbnailCandidateKind::Downloadable);
+    kinds
+        .iter()
+        .enumerate()
+        .filter(|(_, kind)| {
+            !(has_downloadable && **kind == ThumbnailCandidateKind::StrippedFallback)
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
 fn extract_message_thumbnails(message: &grammers_client::message::Message) -> Vec<PhotoSize> {
     let Some(media) = message.media() else {
         return Vec::new();
@@ -138,10 +175,8 @@ impl GrammersBackend {
             .await
             .map_err(|_| ApiError::Internal("thumbnail limiter closed".to_string()))?;
 
-        if let Ok(meta) = tokio::fs::metadata(target_path).await {
-            if meta.len() > 0 {
-                return Ok(Some(meta.len()));
-            }
+        if let Some(size) = usable_cached_thumbnail_size(Path::new(target_path)).await {
+            return Ok(Some(size));
         }
 
         let key = (peer_id.0, message_id.0);
@@ -155,19 +190,21 @@ impl GrammersBackend {
         let client = self.client().await?;
 
         if let Some(thumb) = cached {
-            match write_thumbnail(&client, &thumb, target_path).await {
-                Ok(Some(size)) => return Ok(Some(size)),
-                Ok(None) => {
-                    if let Ok(mut cache) = self.inner.thumb_cache.lock() {
-                        cache.remove(&key);
+            if thumbnail_candidate_kind(&thumb) != ThumbnailCandidateKind::StrippedFallback {
+                match write_thumbnail(&client, &thumb, target_path).await {
+                    Ok(Some(size)) => return Ok(Some(size)),
+                    Ok(None) => {
+                        if let Ok(mut cache) = self.inner.thumb_cache.lock() {
+                            cache.remove(&key);
+                        }
                     }
-                }
-                Err(error) if is_thumb_ref_stale(&error) => {
-                    if let Ok(mut cache) = self.inner.thumb_cache.lock() {
-                        cache.remove(&key);
+                    Err(error) if is_thumb_ref_stale(&error) => {
+                        if let Ok(mut cache) = self.inner.thumb_cache.lock() {
+                            cache.remove(&key);
+                        }
                     }
+                    Err(error) => return Err(error),
                 }
-                Err(error) => return Err(error),
             }
         }
 
@@ -179,19 +216,27 @@ impl GrammersBackend {
         let Some(message) = messages.into_iter().flatten().next() else {
             return Ok(None);
         };
+        if crate::grammers_backend::is_empty_message(&message) {
+            self.notify_message_deleted(peer_id, message_id);
+            return Ok(None);
+        }
         let candidates = extract_message_thumbnails(&message);
         if candidates.is_empty() {
             return Ok(None);
         }
+        let kinds: Vec<ThumbnailCandidateKind> =
+            candidates.iter().map(thumbnail_candidate_kind).collect();
+        let attempts = plan_thumbnail_attempts(&kinds);
         let mut last_error = None;
-        for thumb in candidates {
-            match write_thumbnail(&client, &thumb, target_path).await {
+        for index in attempts {
+            let thumb = &candidates[index];
+            match write_thumbnail(&client, thumb, target_path).await {
                 Ok(Some(size)) => {
                     if let Ok(mut cache) = self.inner.thumb_cache.lock() {
                         if cache.len() >= MAX_CACHED_THUMB_LOCATIONS {
                             cache.clear();
                         }
-                        cache.insert(key, thumb);
+                        cache.insert(key, thumb.clone());
                     }
                     return Ok(Some(size));
                 }
@@ -284,5 +329,29 @@ mod tests {
     fn select_thumbnail_falls_back_to_largest_small_preview() {
         let specs = [(None, 900), (Some(100), 3_000), (Some(200), 9_000)];
         assert_eq!(select_thumbnail_index(&specs), Some(2));
+    }
+
+    #[test]
+    fn select_thumbnail_prefers_portrait_medium_preview_over_stripped_inline() {
+        let specs = [(None, 804), (Some(320), 14_430)];
+        assert_eq!(select_thumbnail_index(&specs), Some(1));
+    }
+
+    #[test]
+    fn attempts_skip_stripped_fallback_when_downloadable_exists() {
+        let kinds = [
+            ThumbnailCandidateKind::Downloadable,
+            ThumbnailCandidateKind::StrippedFallback,
+        ];
+        assert_eq!(plan_thumbnail_attempts(&kinds), vec![0]);
+    }
+
+    #[test]
+    fn attempts_keep_inline_preview_and_stripped_when_no_downloadable() {
+        let kinds = [
+            ThumbnailCandidateKind::InlinePreview,
+            ThumbnailCandidateKind::StrippedFallback,
+        ];
+        assert_eq!(plan_thumbnail_attempts(&kinds), vec![0, 1]);
     }
 }

@@ -861,6 +861,21 @@ fn scan_cached_thumbs(
     scan_cached_thumb_ids(cache_root, peer_id, &ids)
 }
 
+fn cached_thumbnail_is_usable(path: &std::path::Path) -> bool {
+    let Ok(meta) = path.metadata() else {
+        return false;
+    };
+    if meta.len() == 0 {
+        return false;
+    }
+    if meta.len() > tgx_core::thumbnail::THUMBNAIL_HEADER_SCAN_MAX_BYTES as u64 {
+        return true;
+    }
+    std::fs::read(path)
+        .map(|bytes| !tgx_core::thumbnail::thumbnail_bytes_are_stale(&bytes))
+        .unwrap_or(false)
+}
+
 fn scan_cached_thumb_ids(
     cache_root: &std::path::Path,
     peer_id: PeerId,
@@ -870,9 +885,63 @@ fn scan_cached_thumb_ids(
     let mut found = Vec::new();
     for &msg_id in ids {
         let path: PathBuf = dir.join(format!("peer_{}_msg_{}.jpg", peer_id.0, msg_id.0));
-        if path.metadata().is_ok_and(|meta| meta.len() > 0) {
+        if cached_thumbnail_is_usable(&path) {
             found.push((msg_id, path.to_string_lossy().into_owned()));
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn jpeg_with_sof(width: u16, height: u16) -> Vec<u8> {
+        vec![
+            0xFF,
+            0xD8,
+            0xFF,
+            0xC0,
+            0x00,
+            0x11,
+            0x08,
+            (height >> 8) as u8,
+            height as u8,
+            (width >> 8) as u8,
+            width as u8,
+            0x03,
+            0x01,
+            0x22,
+            0x00,
+            0x02,
+            0x11,
+            0x01,
+            0x03,
+            0x11,
+            0x01,
+            0xFF,
+            0xD9,
+        ]
+    }
+
+    #[test]
+    fn scan_cached_thumb_ids_skips_low_resolution_lqip_cache() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let thumbs = dir.path().join("thumbs");
+        std::fs::create_dir_all(&thumbs).unwrap();
+        std::fs::write(thumbs.join("peer_10_msg_1.jpg"), jpeg_with_sof(30, 40)).unwrap();
+        std::fs::write(thumbs.join("peer_10_msg_2.jpg"), jpeg_with_sof(240, 320)).unwrap();
+
+        let found = scan_cached_thumb_ids(dir.path(), PeerId(10), &[MessageId(1), MessageId(2)]);
+        assert_eq!(
+            found,
+            vec![(
+                MessageId(2),
+                thumbs
+                    .join("peer_10_msg_2.jpg")
+                    .to_string_lossy()
+                    .into_owned(),
+            )]
+        );
+    }
 }

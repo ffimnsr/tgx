@@ -393,11 +393,16 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     targets.dedup();
                 }
                 for peer in targets {
-                    if !self.state.delete_message(peer, message_id) {
+                    let removed_state = self.state.delete_message(peer, message_id);
+                    let removed_store = match &self.store {
+                        Some(store) => store
+                            .delete_message(peer.0, message_id.0 as i64)
+                            .await
+                            .unwrap_or(false),
+                        None => false,
+                    };
+                    if !removed_state && !removed_store {
                         continue;
-                    }
-                    if let Some(store) = &self.store {
-                        let _ = store.delete_message(peer.0, message_id.0 as i64).await;
                     }
                     self.emit_deleted_message(peer, message_id).await;
                 }

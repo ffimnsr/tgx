@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use tgx_core::model::{AccountId, Dialog, Peer, PeerKind};
+use tgx_core::model::{AccountId, Dialog, FolderId, Peer, PeerKind};
 
 use super::*;
 use crate::desktop::DesktopPaths;
@@ -180,5 +180,41 @@ fn chat_list_menu_messages_open_close_and_run_actions() {
         .main
         .update(Message::OpenChatListContextMenu(PeerId(42), None));
     let _ = root.main.update(Message::EscapePressed);
+    assert!(root.main.app().unwrap().main.chat_list_menu.is_none());
+}
+
+#[test]
+fn chat_list_folder_submenu_toggles_and_selection_closes_menu() {
+    let mut root = test_root();
+    let _ = root
+        .main
+        .update(Message::OpenChatListContextMenu(PeerId(42), Some((10, 12))));
+    let _ = root.main.update(Message::ToggleChatListFolderSubmenu);
+    assert!(
+        root.main
+            .app()
+            .unwrap()
+            .main
+            .chat_list_menu
+            .as_ref()
+            .unwrap()
+            .folder_menu_open
+    );
+    let _ = root.main.update(Message::ToggleChatListFolderSubmenu);
+    assert!(
+        !root
+            .main
+            .app()
+            .unwrap()
+            .main
+            .chat_list_menu
+            .as_ref()
+            .unwrap()
+            .folder_menu_open
+    );
+    let _ = root.main.update(Message::ToggleChatListFolderSubmenu);
+    let _ = root
+        .main
+        .update(Message::ToggleChatListFolder(PeerId(42), FolderId(2)));
     assert!(root.main.app().unwrap().main.chat_list_menu.is_none());
 }

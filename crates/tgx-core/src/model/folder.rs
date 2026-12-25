@@ -28,7 +28,11 @@ pub struct Folder {
 }
 
 /// Archive folder id used by Telegram dialog filters.
-const ARCHIVE_FOLDER_ID: FolderId = FolderId(1);
+pub const ARCHIVE_FOLDER_ID: FolderId = FolderId(1);
+
+pub fn is_archive_folder(folder_id: FolderId) -> bool {
+    folder_id == ARCHIVE_FOLDER_ID
+}
 
 fn flag_enabled(folder: &Folder, kind: &str) -> bool {
     folder

@@ -4,14 +4,14 @@
 //! here. Callers receive normalized values (message ids, peer refs) and never
 //! import `grammers_client::tl` types themselves.
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use grammers_client::peer::Peer;
 use grammers_client::tl;
 use grammers_client::Client;
 use grammers_session::types::{PeerKind, PeerRef};
 use std::time::Duration;
 
-use crate::model::{Folder, FolderId, FolderRule};
+use crate::model::{Folder, FolderId, FolderRule, PeerId};
 use crate::timeout::run_request;
 
 /// Normalized authorization/session entry returned by the raw TL adapter.
@@ -167,7 +167,7 @@ pub async fn get_discussion_peer_ref(
         .unwrap_or(peer_ref))
 }
 
-/// Load read-only dialog folders (chat filters). Editing folders stays deferred.
+/// Load dialog folders (chat filters).
 pub async fn get_folders(client: &Client, timeout: Option<Duration>) -> Result<Vec<Folder>> {
     let response = run_request(
         timeout,
@@ -184,6 +184,107 @@ pub async fn get_folders(client: &Client, timeout: Option<Duration>) -> Result<V
         .enumerate()
         .filter_map(|(index, filter)| convert_folder(index, filter))
         .collect())
+}
+
+/// Add or remove `peer_id` from an existing dialog folder, persisting the
+/// updated filter on the server and returning the refreshed folder list.
+pub async fn set_folder_peer(
+    client: &Client,
+    folder_id: FolderId,
+    peer_id: PeerId,
+    peer_ref: PeerRef,
+    include: bool,
+    timeout: Option<Duration>,
+) -> Result<Vec<Folder>> {
+    let response = run_request(
+        timeout,
+        "Folder list request timed out",
+        client.invoke(&tl::functions::messages::GetDialogFilters {}),
+    )
+    .await
+    .context("Failed to fetch dialog folders")??;
+    let tl::enums::messages::DialogFilters::Filters(mut filters) = response;
+    let index = filters
+        .filters
+        .iter()
+        .position(|filter| dialog_filter_id(filter) == Some(folder_id.0))
+        .ok_or_else(|| anyhow!("folder {} not found", folder_id.0))?;
+    let input_peer = tl::enums::InputPeer::from(peer_ref);
+    if !update_filter_peer(&mut filters.filters[index], peer_id, &input_peer, include) {
+        return Err(anyhow!("folder {} not found", folder_id.0));
+    }
+    let updated = filters.filters[index].clone();
+    let accepted = run_request(
+        timeout,
+        "Folder update request timed out",
+        client.invoke(&tl::functions::messages::UpdateDialogFilter {
+            id: folder_id.0,
+            filter: Some(updated),
+        }),
+    )
+    .await
+    .context("Failed to update dialog folder")??;
+    if !accepted {
+        return Err(anyhow!("Telegram rejected folder update"));
+    }
+    Ok(filters
+        .filters
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, filter)| convert_folder(index, filter))
+        .collect())
+}
+
+fn dialog_filter_id(filter: &tl::enums::DialogFilter) -> Option<i32> {
+    match filter {
+        tl::enums::DialogFilter::Filter(filter) => Some(filter.id),
+        tl::enums::DialogFilter::Chatlist(filter) => Some(filter.id),
+        tl::enums::DialogFilter::Default => None,
+    }
+}
+
+fn update_filter_peer(
+    filter: &mut tl::enums::DialogFilter,
+    peer_id: PeerId,
+    input_peer: &tl::enums::InputPeer,
+    include: bool,
+) -> bool {
+    let target = peer_id.0.to_string();
+    let matches =
+        |peer: &tl::enums::InputPeer| input_peer_id(peer).as_deref() == Some(target.as_str());
+    match filter {
+        tl::enums::DialogFilter::Filter(filter) => {
+            let present =
+                filter.pinned_peers.iter().any(matches) || filter.include_peers.iter().any(matches);
+            if include {
+                filter.exclude_peers.retain(|peer| !matches(peer));
+                if !present {
+                    filter.include_peers.push(input_peer.clone());
+                }
+            } else {
+                filter.pinned_peers.retain(|peer| !matches(peer));
+                filter.include_peers.retain(|peer| !matches(peer));
+                if !filter.exclude_peers.iter().any(matches) {
+                    filter.exclude_peers.push(input_peer.clone());
+                }
+            }
+            true
+        }
+        tl::enums::DialogFilter::Chatlist(filter) => {
+            if include {
+                let present = filter.pinned_peers.iter().any(matches)
+                    || filter.include_peers.iter().any(matches);
+                if !present {
+                    filter.include_peers.push(input_peer.clone());
+                }
+            } else {
+                filter.pinned_peers.retain(|peer| !matches(peer));
+                filter.include_peers.retain(|peer| !matches(peer));
+            }
+            true
+        }
+        tl::enums::DialogFilter::Default => false,
+    }
 }
 
 fn convert_folder(index: usize, filter: tl::enums::DialogFilter) -> Option<Folder> {
@@ -400,4 +501,84 @@ fn raw_message_ids(messages: tl::enums::messages::Messages) -> Vec<i32> {
             tl::enums::Message::Service(message) => Some(message.id),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn filter(id: i32) -> tl::enums::DialogFilter {
+        tl::enums::DialogFilter::Filter(tl::types::DialogFilter {
+            contacts: false,
+            non_contacts: false,
+            groups: true,
+            broadcasts: false,
+            bots: false,
+            exclude_muted: false,
+            exclude_read: false,
+            exclude_archived: false,
+            title_noanimate: false,
+            id,
+            title: tl::enums::TextWithEntities::Entities(tl::types::TextWithEntities {
+                text: "Work".to_string(),
+                entities: Vec::new(),
+            }),
+            emoticon: None,
+            color: None,
+            pinned_peers: Vec::new(),
+            include_peers: Vec::new(),
+            exclude_peers: Vec::new(),
+        })
+    }
+
+    fn input_user(id: i64) -> tl::enums::InputPeer {
+        tl::enums::InputPeer::User(tl::types::InputPeerUser {
+            user_id: id,
+            access_hash: 0,
+        })
+    }
+
+    #[test]
+    fn update_filter_peer_toggles_explicit_membership() {
+        let mut filter = filter(2);
+        assert!(update_filter_peer(
+            &mut filter,
+            PeerId(10),
+            &input_user(10),
+            true
+        ));
+        let tl::enums::DialogFilter::Filter(updated) = &filter else {
+            panic!("expected filter");
+        };
+        assert_eq!(updated.include_peers.len(), 1);
+        assert_eq!(
+            input_peer_id(&updated.include_peers[0]).as_deref(),
+            Some("10")
+        );
+        assert!(updated.exclude_peers.is_empty());
+
+        assert!(update_filter_peer(
+            &mut filter,
+            PeerId(10),
+            &input_user(10),
+            false
+        ));
+        let tl::enums::DialogFilter::Filter(updated) = &filter else {
+            panic!("expected filter");
+        };
+        assert!(updated.include_peers.is_empty());
+        assert_eq!(updated.exclude_peers.len(), 1);
+
+        assert!(update_filter_peer(
+            &mut filter,
+            PeerId(10),
+            &input_user(10),
+            true
+        ));
+        let tl::enums::DialogFilter::Filter(updated) = &filter else {
+            panic!("expected filter");
+        };
+        assert_eq!(updated.include_peers.len(), 1);
+        assert!(updated.exclude_peers.is_empty());
+    }
 }

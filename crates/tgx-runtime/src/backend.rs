@@ -293,6 +293,12 @@ pub trait RuntimeBackend: Clone + Send + Sync + 'static {
     fn send_typing(&self, peer_id: PeerId) -> BoxFuture<Result<(), ApiError>>;
 
     fn load_folders(&self) -> BoxFuture<Result<Vec<Folder>, ApiError>>;
+    fn set_folder_peer(
+        &self,
+        folder_id: FolderId,
+        peer_id: PeerId,
+        include: bool,
+    ) -> BoxFuture<Result<Vec<Folder>, ApiError>>;
     fn search_global(&self, query: String) -> BoxFuture<Result<Vec<Message>, ApiError>>;
     fn search_in_chat(
         &self,

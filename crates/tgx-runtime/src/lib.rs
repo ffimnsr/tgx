@@ -20,6 +20,7 @@ pub mod fake;
 pub mod grammers_backend;
 mod service_text;
 mod state;
+mod thumbnail_cache;
 
 pub use accounts::{AccountEntryInfo, AccountManager};
 pub use actor::{spawn_runtime, RuntimeConfig};

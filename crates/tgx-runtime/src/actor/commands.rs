@@ -243,6 +243,17 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     Ok(ActorReply::Folders(folders))
                 });
             }
+            Command::SetFolderPeer {
+                folder_id,
+                peer_id,
+                include,
+            } => {
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::SetFolderPeer, async move {
+                    let folders = backend.set_folder_peer(folder_id, peer_id, include).await?;
+                    Ok(ActorReply::Folders(folders))
+                });
+            }
             Command::LoadHistory {
                 peer_id,
                 anchor,
@@ -648,10 +659,9 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     .media_cache_root
                     .join("thumbs")
                     .join(format!("peer_{}_msg_{}.jpg", peer_id.0, message_id.0));
-                if tokio::fs::metadata(&target_path)
+                if crate::thumbnail_cache::usable_cached_thumbnail_size(&target_path)
                     .await
-                    .map(|meta| meta.len() > 0)
-                    .unwrap_or(false)
+                    .is_some()
                 {
                     self.emit(Event::ThumbnailReady {
                         request_id,

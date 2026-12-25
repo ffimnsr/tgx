@@ -2,7 +2,7 @@
 //! out of `impl_backend.rs` to keep that file below the 1K LOC threshold.
 
 use tgx_core::api::ApiError;
-use tgx_core::model::{Folder, Message, MessageId, Peer, PeerId};
+use tgx_core::model::{Folder, FolderId, Message, MessageId, Peer, PeerId};
 
 use super::*;
 
@@ -51,6 +51,26 @@ impl GrammersBackend {
         tgx_core::api::raw_tl::get_folders(&client, REQUEST_TIMEOUT)
             .await
             .map_err(anyhow_error)
+    }
+
+    pub(super) async fn set_folder_peer_impl(
+        &self,
+        folder_id: FolderId,
+        peer_id: PeerId,
+        include: bool,
+    ) -> Result<Vec<Folder>, ApiError> {
+        let client = self.client().await?;
+        let peer_ref = self.resolve_peer_ref(peer_id).await?;
+        tgx_core::api::raw_tl::set_folder_peer(
+            &client,
+            folder_id,
+            peer_id,
+            peer_ref,
+            include,
+            REQUEST_TIMEOUT,
+        )
+        .await
+        .map_err(anyhow_error)
     }
 
     pub(super) async fn search_global_impl(&self, query: String) -> Result<Vec<Message>, ApiError> {

@@ -174,6 +174,11 @@ pub enum FakeCall {
         peer_id: PeerId,
     },
     LoadFolders,
+    SetFolderPeer {
+        folder_id: FolderId,
+        peer_id: PeerId,
+        include: bool,
+    },
     SearchGlobal {
         query: String,
     },
@@ -318,6 +323,7 @@ struct FakeState {
     forward_results: VecDeque<Result<Vec<Message>, ApiError>>,
     typing_results: VecDeque<Result<(), ApiError>>,
     folders_results: VecDeque<Result<Vec<Folder>, ApiError>>,
+    folder_update_results: VecDeque<Result<Vec<Folder>, ApiError>>,
     global_search_results: VecDeque<Result<Vec<Message>, ApiError>>,
     chat_search_results: VecDeque<Result<Vec<Message>, ApiError>>,
     self_results: VecDeque<Result<Peer, ApiError>>,
@@ -401,6 +407,7 @@ impl FakeBackend {
             forward_results: VecDeque::new(),
             typing_results: VecDeque::new(),
             folders_results: VecDeque::new(),
+            folder_update_results: VecDeque::new(),
             global_search_results: VecDeque::new(),
             chat_search_results: VecDeque::new(),
             self_results: VecDeque::new(),
@@ -705,6 +712,12 @@ impl FakeBackend {
 
     pub fn push_folders(&self, result: Result<Vec<Folder>, ApiError>) {
         lock_push(&self.state, |state| state.folders_results.push_back(result));
+    }
+
+    pub fn push_folder_update(&self, result: Result<Vec<Folder>, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.folder_update_results.push_back(result)
+        });
     }
 
     pub fn push_search_global(&self, result: Result<Vec<Message>, ApiError>) {

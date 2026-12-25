@@ -68,6 +68,11 @@ pub enum Command {
     },
     RefreshDialogs,
     LoadFolders,
+    SetFolderPeer {
+        folder_id: FolderId,
+        peer_id: PeerId,
+        include: bool,
+    },
 
     // History
     LoadHistory {
@@ -366,6 +371,7 @@ impl Command {
             Self::LoadDialogs { .. } => "LoadDialogs",
             Self::RefreshDialogs => "RefreshDialogs",
             Self::LoadFolders => "LoadFolders",
+            Self::SetFolderPeer { .. } => "SetFolderPeer",
             Self::LoadHistory { .. } => "LoadHistory",
             Self::LoadMessage { .. } => "LoadMessage",
             Self::LoadComments { .. } => "LoadComments",

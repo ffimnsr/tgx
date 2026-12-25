@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use iced::Task;
 
-use tgx_core::model::PeerId;
+use tgx_core::model::{FolderId, PeerId};
 use tgx_desktop::chat_list::{ChatContextAction, ContextActionOutcome};
 
 use super::{Desktop, Message};
@@ -30,6 +30,33 @@ impl Desktop {
             app.main.close_chat_list_menu();
         }
         Task::none()
+    }
+
+    pub(crate) fn toggle_chat_list_folder_submenu(&mut self) -> Task<Message> {
+        if let Some(app) = self.app.as_mut() {
+            app.main.toggle_chat_list_folder_submenu();
+        }
+        Task::none()
+    }
+
+    pub(crate) fn toggle_chat_list_folder(
+        &mut self,
+        peer_id: PeerId,
+        folder_id: FolderId,
+    ) -> Task<Message> {
+        let command = {
+            let Some(app) = self.app.as_mut() else {
+                return Task::none();
+            };
+            app.main.close_chat_list_menu();
+            app.main
+                .chat_list
+                .toggle_folder_peer_command(peer_id, folder_id)
+        };
+        match command {
+            Some(command) => self.dispatch_command(command),
+            None => Task::none(),
+        }
     }
 
     pub(crate) fn run_chat_context_action(

@@ -99,6 +99,7 @@ enum RequestKind {
     CancelAuth,
     LoadDialogs,
     LoadFolders,
+    SetFolderPeer,
     LoadHistory,
     LoadMessage,
     LoadComments,

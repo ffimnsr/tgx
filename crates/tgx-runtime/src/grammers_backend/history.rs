@@ -137,6 +137,10 @@ impl GrammersBackend {
         let mut messages = Vec::new();
         let mut known_peers = HashSet::new();
         while let Some(message) = iter.next().await.map_err(invocation_error)? {
+            if crate::grammers_backend::is_empty_message(&message) {
+                self.notify_message_deleted(peer_id, MessageId(message.id()));
+                continue;
+            }
             let converted = convert_message(&message);
             self.cache_message_thumbnail(converted.peer_id, &message);
             for peer in message_peers(&message) {
@@ -183,6 +187,10 @@ impl GrammersBackend {
             .map_err(invocation_error)?;
         let mut found = None;
         for message in messages.into_iter().flatten() {
+            if crate::grammers_backend::is_empty_message(&message) {
+                self.notify_message_deleted(peer_id, MessageId(message.id()));
+                continue;
+            }
             for peer in message_peers(&message) {
                 let _ = self.inner.updates_tx.try_send(UpdateEnvelope {
                     cursor: None,

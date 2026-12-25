@@ -19,7 +19,10 @@ feature-sized change beyond the Phase 10 hardening scope.
 
 ## Decision
 
-- Folder editing remains deferred. Folders stay read-only in the desktop shell.
+- Folder management (create/edit/delete/reorder) remains deferred.
+- Existing folders stay read-only for management, but chat rows can toggle
+  membership in an existing folder through the context menu `Add to folder`
+  submenu (`Command::SetFolderPeer` and `messages.UpdateDialogFilter`).
 - `Command::UpdateFolderFilter` returns a clear unsupported error rather than a
   silent no-op.
 - No dead UI controls are added for create/edit/delete/reorder.

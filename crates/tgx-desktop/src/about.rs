@@ -15,7 +15,7 @@ pub const KNOWN_LIMITATIONS: &[&str] = &[
     "Proxy settings are deferred until grammers support is added (TD-258/TD-413).",
     "Native OS notification and file-dialog adapters require platform crates unavailable offline.",
     "Fluent .ftl bundle loading remains deferred; the built-in English fallback catalog is used.",
-    "Folder editing is deferred; folders are read-only (TD-312).",
+    "Folder management (create/edit/delete/reorder) is deferred; chat rows can toggle membership in existing folders (TD-312).",
     "The passcode encrypts app-owned settings and media cache, not the session/store database (ADR 0010).",
 ];
 

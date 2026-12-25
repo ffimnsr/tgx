@@ -1115,3 +1115,55 @@ async fn switching_back_to_visited_peer_emits_full_history_page() {
     }
     handle.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn backend_deletion_purges_store_row_missing_from_runtime_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = temp_store(dir.path(), "stale-delete");
+    store
+        .upsert_message(tgx_store::messages::NewMessage {
+            peer_id: 10,
+            message_id: 77,
+            sender_id: Some(10),
+            date: 1,
+            edited_at: None,
+            text: String::new(),
+            service: None,
+            grouped_id: None,
+            entities_json: "[]".to_string(),
+            media_json: None,
+            reply_to_message_id: None,
+            forward_json: None,
+            dedupe_key: None,
+            outbound: false,
+        })
+        .await
+        .unwrap();
+    let fake = FakeBackend::new("1");
+    let handle = spawn_runtime(fake.clone(), Some(store.clone()), config("1"));
+    handle.barrier().await.unwrap();
+
+    fake.send_update(UpdateEnvelope {
+        cursor: None,
+        payload: BackendUpdate::MessageDeleted {
+            peer_id: PeerId(10),
+            message_id: MessageId(77),
+        },
+    })
+    .await
+    .unwrap();
+    let deleted = recv_matching(&handle, |event| {
+        matches!(event, Event::MessageDeleted { .. })
+    })
+    .await;
+    assert!(matches!(
+        deleted,
+        Event::MessageDeleted {
+            peer_id: PeerId(10),
+            message_id: MessageId(77),
+        }
+    ));
+    let record = store.get_message(10, 77).await.unwrap().unwrap();
+    assert!(record.deleted);
+    handle.shutdown().await.unwrap();
+}

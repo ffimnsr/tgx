@@ -11,15 +11,18 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use tgx_core::api::{Command, ConnectionState, Event, RequestId};
-use tgx_core::model::{Dialog, Folder, FolderId, Message, MessageId, Peer, PeerId};
+use tgx_core::model::{
+    is_archive_folder, Dialog, Folder, FolderId, Message, MessageId, Peer, PeerId,
+};
 
 use crate::i18n::MessageKey;
 use crate::view_state::PaneStatus;
 
 pub use rows::{
     avatar_color, avatar_initials, context_action_outcome, dialog_is_muted, dialog_matches_folder,
-    format_time, format_unread_count, row_for, ChatContextAction, ChatListContextMenu, ChatRow,
-    ContextActionOutcome, FolderTab, MAX_UNREAD_DISPLAY,
+    folder_menu_items, format_time, format_unread_count, row_for, ChatContextAction,
+    ChatListContextMenu, ChatRow, ContextActionOutcome, FolderMenuItem, FolderTab,
+    MAX_UNREAD_DISPLAY,
 };
 pub use search::{ChatSearch, ChatSearchDeepLink, SearchPhase, SEARCH_DEBOUNCE};
 pub use virtualize::{visible_range, VisibleRange, DEFAULT_OVERSCAN, DEFAULT_ROW_HEIGHT};
@@ -436,6 +439,33 @@ impl ChatListState {
         action: ChatContextAction,
     ) -> ContextActionOutcome {
         context_action_outcome(peer_id, action, self.dialogs.get(&peer_id))
+    }
+
+    pub fn folder_menu_items(&self, peer_id: PeerId) -> Vec<FolderMenuItem> {
+        rows::folder_menu_items(
+            self.dialogs.get(&peer_id),
+            self.peers.get(&peer_id),
+            &self.folders,
+        )
+    }
+
+    /// Command that adds or removes `peer_id` from an existing dialog folder.
+    pub fn toggle_folder_peer_command(
+        &self,
+        peer_id: PeerId,
+        folder_id: FolderId,
+    ) -> Option<Command> {
+        if is_archive_folder(folder_id) {
+            return None;
+        }
+        let dialog = self.dialogs.get(&peer_id)?;
+        let folder = self.folders.iter().find(|folder| folder.id == folder_id)?;
+        let include = !dialog_matches_folder(dialog, self.peers.get(&peer_id), folder);
+        Some(Command::SetFolderPeer {
+            folder_id,
+            peer_id,
+            include,
+        })
     }
 
     /// Apply one live runtime event without a full rebuild for ordering

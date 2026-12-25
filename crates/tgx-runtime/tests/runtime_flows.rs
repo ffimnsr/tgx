@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use support::{account_record, folder, message, peer, recv_matching, temp_store};
 use tgx_core::api::{ApiError, Command, Event, HistoryDirection};
-use tgx_core::model::{AccountId, PeerId};
+use tgx_core::model::{AccountId, FolderId, PeerId};
 use tgx_core::session::SessionOptions;
 use tgx_runtime::backend::{HistoryPage, SessionInfo};
 use tgx_runtime::{
@@ -164,6 +164,7 @@ async fn in_chat_search_by_message_id_returns_loaded_message() {
 async fn folders_profile_and_sessions_commands() {
     let fake = FakeBackend::new("1");
     fake.push_folders(Ok(vec![folder(2, "Work", &[10])]));
+    fake.push_folder_update(Ok(vec![folder(2, "Work", &[10, 11])]));
     fake.push_self(Ok(peer(1, "Me")));
     fake.push_update_profile(Ok(()));
     fake.push_self(Ok(peer(1, "Me2")));
@@ -188,6 +189,22 @@ async fn folders_profile_and_sessions_commands() {
     })
     .await;
     assert!(matches!(folders, Event::FolderListLoaded { folders, .. } if folders.len() == 1));
+
+    handle
+        .send(Command::SetFolderPeer {
+            folder_id: FolderId(2),
+            peer_id: PeerId(11),
+            include: true,
+        })
+        .await
+        .unwrap();
+    let folders = recv_matching(&handle, |event| {
+        matches!(event, Event::FolderListLoaded { .. })
+    })
+    .await;
+    assert!(
+        matches!(folders, Event::FolderListLoaded { folders, .. } if folders[0].rules.len() == 2)
+    );
 
     handle.send(Command::LoadSelf).await.unwrap();
     let me = recv_matching(&handle, |event| matches!(event, Event::SelfUpdated { .. })).await;
@@ -229,6 +246,11 @@ async fn folders_profile_and_sessions_commands() {
 
     let calls = fake.calls();
     assert!(calls.contains(&FakeCall::LoadFolders));
+    assert!(calls.contains(&FakeCall::SetFolderPeer {
+        folder_id: FolderId(2),
+        peer_id: PeerId(11),
+        include: true,
+    }));
     assert!(calls.contains(&FakeCall::UpdateProfile));
     assert!(calls.contains(&FakeCall::TerminateSession {
         session_id: "1".to_string()
@@ -463,5 +485,64 @@ async fn stop_logout_and_reconnect_commands_emit_connection_events() {
         .calls()
         .iter()
         .any(|call| matches!(call, FakeCall::Logout)));
+    handle.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn stale_low_resolution_cached_thumbnail_triggers_backend_refresh() {
+    fn jpeg_with_sof(width: u16, height: u16) -> Vec<u8> {
+        vec![
+            0xFF,
+            0xD8,
+            0xFF,
+            0xC0,
+            0x00,
+            0x11,
+            0x08,
+            (height >> 8) as u8,
+            height as u8,
+            (width >> 8) as u8,
+            width as u8,
+            0x03,
+            0x01,
+            0x22,
+            0x00,
+            0x02,
+            0x11,
+            0x01,
+            0x03,
+            0x11,
+            0x01,
+            0xFF,
+            0xD9,
+        ]
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeBackend::new("1");
+    let mut cfg = config("1");
+    cfg.media_cache_root = dir.path().join("media");
+    let thumb_dir = cfg.media_cache_root.join("thumbs");
+    std::fs::create_dir_all(&thumb_dir).unwrap();
+    std::fs::write(thumb_dir.join("peer_10_msg_5.jpg"), jpeg_with_sof(30, 40)).unwrap();
+    let handle = spawn_runtime(fake.clone(), None, cfg);
+    fake.push_thumbnail(Ok(Some(4)));
+
+    handle
+        .send(Command::DownloadThumbnail {
+            peer_id: PeerId(10),
+            message_id: tgx_core::model::MessageId(5),
+        })
+        .await
+        .unwrap();
+    recv_matching(
+        &handle,
+        |event| matches!(event, Event::ThumbnailReady { message_id, .. } if message_id.0 == 5),
+    )
+    .await;
+    assert!(fake
+        .calls()
+        .iter()
+        .any(|call| matches!(call, FakeCall::DownloadThumbnail { .. })));
     handle.shutdown().await.unwrap();
 }

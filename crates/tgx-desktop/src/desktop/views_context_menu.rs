@@ -285,9 +285,35 @@ fn ctx_row<'a>(
     .into()
 }
 
+fn ctx_submenu_row<'a>(
+    glyph: Icon,
+    label: String,
+    on_press: Message,
+    icon_tint: Color,
+    text_color: Color,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    button(
+        row![
+            icon(glyph, 17.0, icon_tint),
+            text(label).size(13).color(text_color),
+            space().width(Fill),
+            icon(Icon::ChevronRight, 14.0, icon_tint),
+        ]
+        .spacing(14.0)
+        .align_y(Alignment::Center)
+        .width(Fill),
+    )
+    .on_press(on_press)
+    .padding(Padding::from([8.0, 14.0]))
+    .width(Fill)
+    .style(move |_, status| style::list_item_button(&palette, false, status))
+    .into()
+}
+
 /// Right-click context menu for a chat-list row, matching Telegram Desktop's
 /// row menu: open in new window, archive, pin/unpin, mute/unmute, mark
-/// read/unread, and leave group/channel.
+/// read/unread, add to folder, and leave group/channel.
 pub fn chat_list_context_menu_overlay<'a>(
     app: &'a App,
     palette: ThemePalette,
@@ -370,6 +396,17 @@ pub fn chat_list_context_menu_overlay<'a>(
         primary,
         palette,
     ));
+    let folder_items = app.main.chat_list.folder_menu_items(peer_id);
+    if !folder_items.is_empty() {
+        items = items.push(ctx_submenu_row(
+            Icon::Folder,
+            "Add to folder".to_string(),
+            Message::ToggleChatListFolderSubmenu,
+            secondary,
+            primary,
+            palette,
+        ));
+    }
     if is_group && joined {
         items = items.push(style::divider_h(palette));
         let leave_label = if is_channel {
@@ -391,10 +428,61 @@ pub fn chat_list_context_menu_overlay<'a>(
         .width(Length::Fixed(248.0))
         .padding(Padding::from([6.0, 0.0]))
         .style(move |_| style::modal_card(&palette));
+    let content: Element<'a, Message> = if menu.folder_menu_open && !folder_items.is_empty() {
+        let accent = style::color(palette.colors.accent);
+        let mut folders = Column::new().spacing(1.0).width(Fill);
+        for item in &folder_items {
+            let label = match &item.emoticon {
+                Some(emoticon) if !emoticon.is_empty() => format!("{emoticon} {}", item.title),
+                _ => item.title.clone(),
+            };
+            let check: Element<'a, Message> = if item.checked {
+                icon(Icon::Check, 16.0, accent).into()
+            } else {
+                space().width(Length::Fixed(16.0)).into()
+            };
+            folders = folders.push(
+                button(
+                    row![
+                        check,
+                        text(label).size(13).color(primary),
+                        space().width(Fill),
+                    ]
+                    .spacing(8.0)
+                    .align_y(Alignment::Center)
+                    .width(Fill),
+                )
+                .on_press(Message::ToggleChatListFolder(peer_id, item.folder_id))
+                .padding(Padding::from([8.0, 10.0]))
+                .width(Fill)
+                .style(move |_, status| style::list_item_button(&palette, false, status)),
+            );
+        }
+        let submenu = container(folders)
+            .width(Length::Fixed(200.0))
+            .padding(Padding::from([6.0, 0.0]))
+            .style(move |_| style::modal_card(&palette));
+        // Align the submenu with the "Add to folder" row (5 rows + divider
+        // + spacing, plus the main card's 6px top padding).
+        row![
+            card,
+            container(submenu).padding(Padding {
+                top: 177.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+            }),
+        ]
+        .spacing(4.0)
+        .align_y(Alignment::Start)
+        .into()
+    } else {
+        card.into()
+    };
 
     let backdrop = mouse_area(container(space()).width(Fill).height(Fill))
         .on_press(Message::CloseChatListContextMenu);
-    let anchored = views_bubble_ui::anchored_popup(menu.anchor, 0.0, card);
+    let anchored = views_bubble_ui::anchored_popup(menu.anchor, 0.0, content);
     Some(stack![backdrop, anchored].width(Fill).height(Fill).into())
 }
 

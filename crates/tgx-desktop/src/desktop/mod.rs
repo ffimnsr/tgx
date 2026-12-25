@@ -418,6 +418,10 @@ impl Desktop {
                 self.open_chat_list_menu(peer_id, anchor)
             }
             Message::CloseChatListContextMenu => self.close_chat_list_menu(),
+            Message::ToggleChatListFolderSubmenu => self.toggle_chat_list_folder_submenu(),
+            Message::ToggleChatListFolder(peer_id, folder_id) => {
+                self.toggle_chat_list_folder(peer_id, folder_id)
+            }
             Message::RunChatContextAction(peer_id, action) => {
                 self.run_chat_context_action(peer_id, action)
             }

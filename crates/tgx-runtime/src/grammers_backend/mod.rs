@@ -157,6 +157,18 @@ impl GrammersBackend {
         }
     }
 
+    /// Notify the actor that the server reports a cached message as gone so
+    /// stale SQLite/runtime rows are purged instead of showing blank bubbles.
+    pub(super) fn notify_message_deleted(&self, peer_id: PeerId, message_id: MessageId) {
+        let _ = self.inner.updates_tx.try_send(UpdateEnvelope {
+            cursor: None,
+            payload: BackendUpdate::MessageDeleted {
+                peer_id,
+                message_id,
+            },
+        });
+    }
+
     async fn spawn_update_stream(
         &self,
         client: Client,
@@ -254,6 +266,10 @@ impl GrammersBackend {
             }
         });
     }
+}
+
+fn is_empty_message(message: &grammers_client::message::Message) -> bool {
+    matches!(message.raw, grammers_client::tl::enums::Message::Empty(_))
 }
 
 mod account_ops;

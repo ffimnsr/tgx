@@ -45,8 +45,8 @@ events, and the store actor, and covered by headless tests.
   handles; the iced daemon root (`desktop/root.rs`) keeps one `Desktop` per OS
   window and fans runtime events, timers, and window resize/close events to the
   right window. Right-clicking a chat row opens a Telegram-style context menu
-  (open in new window, archive, pin/unpin, mute/unmute, mark read/unread, leave
-  group/channel); the chat header overflow menu also opens the chat in a new
+  (open in new window, archive, pin/unpin, mute/unmute, mark read/unread, add
+  to folder, leave group/channel); the chat header overflow menu also opens the chat in a new
   window; account rows in the drawer open a detached account window.
 - `theme.rs` defines light/dark token palettes and `ThemeState` for live
   system/light/dark switching from quick settings and OS theme events without a

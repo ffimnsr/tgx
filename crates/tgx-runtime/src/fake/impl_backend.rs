@@ -623,17 +623,16 @@ impl RuntimeBackend for FakeBackend {
     }
 
     fn load_folders(&self) -> BoxFuture<Result<Vec<Folder>, ApiError>> {
-        let state = Arc::clone(&self.state);
-        Box::pin(async move {
-            let mut guard = state
-                .lock()
-                .map_err(|_| ApiError::Internal("fake lock".into()))?;
-            guard.calls.push(FakeCall::LoadFolders);
-            if guard.folders_results.is_empty() {
-                return Ok(Vec::new());
-            }
-            pop(&mut guard.folders_results, "LoadFolders")
-        })
+        self.load_folders_impl()
+    }
+
+    fn set_folder_peer(
+        &self,
+        folder_id: FolderId,
+        peer_id: PeerId,
+        include: bool,
+    ) -> BoxFuture<Result<Vec<Folder>, ApiError>> {
+        self.set_folder_peer_impl(folder_id, peer_id, include)
     }
 
     fn search_global(&self, query: String) -> BoxFuture<Result<Vec<Message>, ApiError>> {

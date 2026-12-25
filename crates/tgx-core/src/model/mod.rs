@@ -21,7 +21,7 @@ pub use community::{
     StatEntry, StatMetric,
 };
 pub use dialog::Dialog;
-pub use folder::{dialog_matches_folder, Folder, FolderRule};
+pub use folder::{dialog_matches_folder, is_archive_folder, Folder, FolderRule};
 pub use ids::{AccountId, FolderId, LocalMessageId, MediaId, MessageId, PeerId, RequestId};
 pub use media::{Media, MediaKind};
 pub use message::{Message, MessageComments, MessageEntity, SendState};

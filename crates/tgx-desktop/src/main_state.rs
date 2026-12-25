@@ -254,7 +254,19 @@ impl MainState {
         if self.chat_list.dialog(peer_id).is_none() && self.chat_list.peer(peer_id).is_none() {
             return false;
         }
-        self.chat_list_menu = Some(ChatListContextMenu { peer_id, anchor });
+        self.chat_list_menu = Some(ChatListContextMenu {
+            peer_id,
+            anchor,
+            folder_menu_open: false,
+        });
+        true
+    }
+
+    pub fn toggle_chat_list_folder_submenu(&mut self) -> bool {
+        let Some(menu) = self.chat_list_menu.as_mut() else {
+            return false;
+        };
+        menu.folder_menu_open = !menu.folder_menu_open;
         true
     }
 

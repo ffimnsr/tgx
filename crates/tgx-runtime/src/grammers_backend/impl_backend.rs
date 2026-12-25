@@ -582,6 +582,20 @@ impl RuntimeBackend for GrammersBackend {
         Box::pin(async move { backend.load_folders_impl().await })
     }
 
+    fn set_folder_peer(
+        &self,
+        folder_id: FolderId,
+        peer_id: PeerId,
+        include: bool,
+    ) -> BoxFuture<Result<Vec<Folder>, ApiError>> {
+        let backend = self.clone();
+        Box::pin(async move {
+            backend
+                .set_folder_peer_impl(folder_id, peer_id, include)
+                .await
+        })
+    }
+
     fn search_global(&self, query: String) -> BoxFuture<Result<Vec<Message>, ApiError>> {
         let backend = self.clone();
         Box::pin(async move { backend.search_global_impl(query).await })

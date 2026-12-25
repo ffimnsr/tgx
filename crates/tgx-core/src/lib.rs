@@ -14,6 +14,7 @@
 //! | [`retry`] | Retry classification, flood-wait parsing, retry config |
 //! | [`timeout`] | Request timeout helpers and timeout config |
 //! | [`pacing`] | Adaptive flood-wait pacing state |
+//! | [`thumbnail`] | Cached thumbnail JPEG dimension and staleness checks |
 //! | [`model`] | Protocol-independent peer/dialog/message/media/folder types |
 //! | [`api`] | Command/event contract and raw TL adapter boundary |
 
@@ -29,6 +30,7 @@ pub mod pacing;
 pub mod retry;
 pub mod session;
 mod session_store;
+pub mod thumbnail;
 pub mod timeout;
 
 pub use session_store::PersistentSession;

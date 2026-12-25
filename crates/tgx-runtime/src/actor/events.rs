@@ -224,7 +224,10 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 })
                 .await;
             }
-            (RequestKind::LoadFolders, ActorReply::Folders(folders)) => {
+            (
+                RequestKind::LoadFolders | RequestKind::SetFolderPeer,
+                ActorReply::Folders(folders),
+            ) => {
                 self.mark_connected_if_needed().await;
                 self.state.folders = folders.clone();
                 for folder in &folders {

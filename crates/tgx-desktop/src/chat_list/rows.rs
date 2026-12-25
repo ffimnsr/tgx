@@ -2,7 +2,7 @@
 
 use tgx_core::api::Command;
 pub use tgx_core::model::dialog_matches_folder;
-use tgx_core::model::{Dialog, FolderId, MessageId, Peer, PeerId};
+use tgx_core::model::{is_archive_folder, Dialog, Folder, FolderId, MessageId, Peer, PeerId};
 use tgx_core::session::unix_timestamp;
 
 use crate::i18n::MessageKey;
@@ -115,6 +115,33 @@ pub fn row_for(
 pub struct ChatListContextMenu {
     pub peer_id: PeerId,
     pub anchor: Option<(i32, i32)>,
+    pub folder_menu_open: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderMenuItem {
+    pub folder_id: FolderId,
+    pub title: String,
+    pub emoticon: Option<String>,
+    pub checked: bool,
+}
+
+/// Build the "Add to folder" submenu entries for a chat row.
+pub fn folder_menu_items(
+    dialog: Option<&Dialog>,
+    peer: Option<&Peer>,
+    folders: &[Folder],
+) -> Vec<FolderMenuItem> {
+    folders
+        .iter()
+        .filter(|folder| !is_archive_folder(folder.id))
+        .map(|folder| FolderMenuItem {
+            folder_id: folder.id,
+            title: folder.title.clone(),
+            emoticon: folder.emoticon.clone(),
+            checked: dialog.is_some_and(|dialog| dialog_matches_folder(dialog, peer, folder)),
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -322,6 +322,57 @@ fn context_actions_route_mark_read_and_defer_unsupported() {
 }
 
 #[test]
+fn folder_menu_items_mark_membership_and_toggle_command() {
+    let mut list = ChatListState::new();
+    list.apply_dialogs(
+        vec![dialog(10, 1, 100), dialog(11, 0, 90)],
+        vec![peer(10, "Alice"), peer(11, "Bob")],
+    );
+    list.apply_folders(vec![
+        Folder {
+            id: FolderId(1),
+            title: "Archive".to_string(),
+            emoticon: None,
+            order: -1,
+            rules: Vec::new(),
+        },
+        folder(2, "Work", &[10]),
+    ]);
+
+    let items = list.folder_menu_items(PeerId(10));
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].folder_id, FolderId(2));
+    assert_eq!(items[0].title, "Work");
+    assert!(items[0].checked);
+    assert!(!list.folder_menu_items(PeerId(11))[0].checked);
+
+    assert_eq!(
+        list.toggle_folder_peer_command(PeerId(10), FolderId(2)),
+        Some(Command::SetFolderPeer {
+            folder_id: FolderId(2),
+            peer_id: PeerId(10),
+            include: false,
+        })
+    );
+    assert_eq!(
+        list.toggle_folder_peer_command(PeerId(11), FolderId(2)),
+        Some(Command::SetFolderPeer {
+            folder_id: FolderId(2),
+            peer_id: PeerId(11),
+            include: true,
+        })
+    );
+    assert_eq!(
+        list.toggle_folder_peer_command(PeerId(10), FolderId(1)),
+        None
+    );
+    assert_eq!(
+        list.toggle_folder_peer_command(PeerId(99), FolderId(2)),
+        None
+    );
+}
+
+#[test]
 fn row_view_model_includes_avatar_name_time_unread_pin_mute_typing() {
     let mut list = ChatListState::new();
     let mut pinned = dialog(10, 4, 100);

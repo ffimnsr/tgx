@@ -325,6 +325,8 @@ pub enum Message {
     OpenAccountInNewWindow(AccountId),
     OpenChatListContextMenu(PeerId, Option<(i32, i32)>),
     CloseChatListContextMenu,
+    ToggleChatListFolderSubmenu,
+    ToggleChatListFolder(PeerId, FolderId),
     RunChatContextAction(PeerId, tgx_desktop::chat_list::ChatContextAction),
     Secondary(iced::window::Id, Box<Message>),
     WindowResizedFor(iced::window::Id, u32, u32),
