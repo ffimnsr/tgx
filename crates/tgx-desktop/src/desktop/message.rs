@@ -18,6 +18,14 @@ use tgx_store::drafts::DraftRecord;
 use super::{InfoTab, SharedApp};
 use tgx_runtime::RuntimeHandle;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowKey {
+    AutocompleteAccept,
+    AutocompleteNext,
+    AutocompletePrev,
+    Escape,
+}
+
 #[derive(Clone)]
 pub enum Message {
     Booted(SharedApp),
@@ -311,4 +319,21 @@ pub enum Message {
     AdminExportInvite,
     JoinChannel(PeerId, bool),
     StatsRetry,
+
+    // Multi-window and detached windows (TD-412)
+    OpenChatInNewWindow(PeerId),
+    OpenAccountInNewWindow(AccountId),
+    OpenChatListContextMenu(PeerId, Option<(i32, i32)>),
+    CloseChatListContextMenu,
+    RunChatContextAction(PeerId, tgx_desktop::chat_list::ChatContextAction),
+    Secondary(iced::window::Id, Box<Message>),
+    WindowResizedFor(iced::window::Id, u32, u32),
+    WindowCloseRequestedFor(iced::window::Id),
+    WindowClosedFor(iced::window::Id),
+    WindowFocusedFor(iced::window::Id),
+    WindowKeyFor(iced::window::Id, WindowKey),
+    RuntimeEventsFor {
+        runtime_id: usize,
+        events: Vec<Event>,
+    },
 }

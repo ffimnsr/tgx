@@ -37,6 +37,16 @@ events, and the store actor, and covered by headless tests.
 - `window.rs` persists `window-state.json` next to `config.toml` with atomic
   write, clamps restored geometry to display bounds, and rejects invalid sizes
   and off-screen positions safely.
+- `windows.rs` owns the multi-window registry: main, detached chat, and
+  detached account windows with stable logical ids, per-window geometry,
+  focus tracking, cascade defaults, detach deduplication, and a bounded
+  detached-window limit. `App::fork_detached_chat` / `App::fork_detached_account`
+  create independent per-window state that shares the account runtime/store
+  handles; the iced daemon root (`desktop/root.rs`) keeps one `Desktop` per OS
+  window and fans runtime events, timers, and window resize/close events to the
+  right window. Right-clicking a chat row or using the chat header overflow menu
+  opens that chat in a new window; account rows in the drawer open a detached
+  account window.
 - `theme.rs` defines light/dark token palettes and `ThemeState` for live
   system/light/dark switching from quick settings and OS theme events without a
   restart.

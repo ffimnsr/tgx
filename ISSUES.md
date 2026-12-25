@@ -367,9 +367,9 @@ This section tracks the `tgx-desktop` work. Items are grouped by plan phase and 
 - [x] **TD-404** Stickers, Lottie, custom emoji, reactions, and animated emoji. **Done:** reaction models/commands/events (`messages.sendReaction`, `messages.getAvailableReactions`, `updateMessageReactions`), optimistic reaction updates + update-stream sync, message reaction chips and picker UI, custom emoji entity conversion + alt-glyph rendering, sticker catalog includes animated Lottie/video metadata and custom emoji sets, custom emoji picker tab, sticker bubble rendering via static thumbnail preview (no bundled Lottie decoder), and runtime/desktop tests.
 - [x] **TD-416** Contacts management, invite links, and group creation. **Done:** `contacts.getContacts`/`search`/`addContact`/`deleteContacts`/`importContacts`/`block`/`unblock`/`getBlocked`, `messages.createChat`, invite-link export/check/import; normalized models + commands/events, Grammers and fake backend wiring, settings Contacts UI (search, add, edit/delete, block/unblock, blocked list, new group, invite check/join), and runtime/desktop tests.
 - [x] **TD-417** Channel/group administration, statistics, and moderation tools. **Done:** full chat/channel member loading, admin rights edit, ban/unban, invite members, leave chat, title editing, broadcast/megagroup statistics; info panel Members/Stats tabs with promote/demote/ban/invite/title/export-invite/leave actions and stats summary; runtime/desktop tests.
-- [ ] **TD-409** Mini apps and embedded web views.
 - [x] **TD-418** Message translation and Instant View. **Done:** `messages.translateText` + `messages.getWebPage` adapters, normalized translation/Instant View models, runtime/fake wiring, per-message translation with original toggle, native Instant View block reader modal, URL detection from message entities/text, and runtime/desktop tests.
 - [x] **TD-420** Full sticker/emoji picker and advanced autocomplete. **Done:** emoji catalog with categories/search/recent, installed sticker catalog (`messages.getAllStickers`/`getStickerSet`/`getRecentStickers`), sticker sending (`messages.sendMedia`), picker panel with emoji/sticker tabs and sticker search, unified `/command`, `@mention`, and `:emoji:` autocomplete popup with Tab/arrow/click selection, and runtime/desktop tests.
+- [x] **TD-412** Multiple independent windows and detached account windows. **Done:** logical `WindowRegistry` (main, detached chat, detached account), cascade geometry/dedupe/focus/limits, independent per-window app/desktop state sharing runtime/store handles, iced daemon multi-window root with per-window runtime event fanout and resizing/closing, right-click chat-row context menu + header menu + account drawer detach actions, and lib/desktop tests.
 
 ## DEFERRED TASK BACKLOG No need to implement any of these item below.
 - [ ] **TD-403** Voice message recording and waveform rendering.
@@ -377,7 +377,7 @@ This section tracks the `tgx-desktop` work. Items are grouped by plan phase and 
 - [ ] **TD-406** Secret chats and end-to-end encryption.
 - [ ] **TD-407** Stories.
 - [ ] **TD-408** TON wallet, Premium, Stars, gifts, and payments.
-- [ ] **TD-412** Multiple independent windows and detached account windows.
+- [ ] **TD-409** Mini apps and embedded web views.
 - [ ] **TD-413** Proxy support if grammers capability requires work.
 - [ ] **TD-414** Signed auto-update channels.
 - [ ] **TD-419** Cloud theme editor and wallpaper marketplace.

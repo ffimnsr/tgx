@@ -54,6 +54,7 @@ pub mod validation;
 pub mod view_state;
 pub mod widgets;
 pub mod window;
+pub mod windows;
 
 pub use accounts::{mask_phone, AccountRow, AccountSwitcherState, MAX_DESKTOP_ACCOUNTS};
 pub use app::{
@@ -64,8 +65,8 @@ pub use auth::{
 };
 pub use banner::ConnectionBanner;
 pub use chat_list::{
-    visible_range, ChatContextAction, ChatListState, ChatRow, ChatSearch, ContextActionOutcome,
-    FolderTab, SearchPhase, VisibleRange,
+    visible_range, ChatContextAction, ChatListContextMenu, ChatListState, ChatRow, ChatSearch,
+    ContextActionOutcome, FolderTab, SearchPhase, VisibleRange,
 };
 pub use comments::{comments_label, CommentsThreadState, COMMENTS_PAGE_LIMIT};
 pub use composer::{
@@ -128,3 +129,7 @@ pub use validation::{
 };
 pub use view_state::{MainPane, MainScreenStates, PaneStatus};
 pub use window::{DisplayBounds, WindowState};
+pub use windows::{
+    detached_geometry, OpenWindowOutcome, WindowEntry, WindowId as LogicalWindowId, WindowRegistry,
+    WindowRole, DETACHED_CHAT_HEIGHT, DETACHED_CHAT_WIDTH, MAX_DETACHED_WINDOWS,
+};

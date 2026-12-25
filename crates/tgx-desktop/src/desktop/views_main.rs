@@ -132,6 +132,10 @@ pub fn main_view<'a>(
         layers.push(ctx_menu);
     }
 
+    if let Some(chat_list_menu) = views_context_menu::chat_list_context_menu_overlay(app, palette) {
+        layers.push(chat_list_menu);
+    }
+
     if let Some(header_menu) = views_context_menu::chat_header_menu_overlay(app, palette) {
         layers.push(header_menu);
     }
@@ -169,4 +173,79 @@ pub fn main_view<'a>(
     }
 
     stack(layers).width(Fill).height(Fill).into()
+}
+
+/// Detached chat window view: the chat pane plus its overlays (context menus,
+/// info panel, instant view/translation dialogs, media viewer, toasts) without
+/// the rail or chat list.
+pub fn detached_chat_view<'a>(
+    state: &'a Desktop,
+    app: &'a App,
+    palette: &ThemePalette,
+) -> Element<'a, Message> {
+    let palette = *palette;
+
+    if let Some(player_overlay) = views_player::media_viewer_overlay(state, palette) {
+        let mut layers: Vec<Element<'_, Message>> = vec![player_overlay];
+        if let Some(toasts) = views_overlays::toast_overlay(app, palette) {
+            layers.push(toasts);
+        }
+        return stack(layers).width(Fill).height(Fill).into();
+    }
+    if let Some(viewer) = views_overlays::photo_viewer_overlay(app, palette) {
+        let mut layers: Vec<Element<'_, Message>> = vec![viewer];
+        if let Some(toasts) = views_overlays::toast_overlay(app, palette) {
+            layers.push(toasts);
+        }
+        return stack(layers).width(Fill).height(Fill).into();
+    }
+
+    let mut layers: Vec<Element<'_, Message>> = vec![views_chat::chat_pane(state, app, palette)];
+
+    if app.main.info_panel.is_some() {
+        let backdrop = mouse_area(
+            container(space())
+                .width(Fill)
+                .height(Fill)
+                .style(move |_| style::scrim(&palette)),
+        )
+        .on_press(Message::CloseInfoPanel);
+        layers.push(
+            row![backdrop, views_info::info_panel(state, app, palette)]
+                .width(Fill)
+                .height(Fill)
+                .into(),
+        );
+    }
+
+    if let Some(ctx_menu) = views_context_menu::message_context_menu_overlay(app, palette) {
+        layers.push(ctx_menu);
+    }
+    if let Some(header_menu) = views_context_menu::chat_header_menu_overlay(app, palette) {
+        layers.push(header_menu);
+    }
+    if let Some(select_modal) = views_context_menu::select_text_modal(state, palette) {
+        layers.push(select_modal);
+    }
+    if let Some(fwd_modal) = views_context_menu::forward_picker_modal(state, app, palette) {
+        layers.push(fwd_modal);
+    }
+    if let Some(del_modal) = views_context_menu::delete_confirm_modal(app, palette) {
+        layers.push(del_modal);
+    }
+    if let Some(instant_view) = super::views_tools::instant_view_modal(app, palette) {
+        layers.push(instant_view);
+    }
+    if let Some(external_link) = views_overlays::external_link_modal(app, palette) {
+        layers.push(external_link);
+    }
+    if let Some(toasts) = views_overlays::toast_overlay(app, palette) {
+        layers.push(toasts);
+    }
+
+    container(stack(layers).width(Fill).height(Fill))
+        .width(Fill)
+        .height(Fill)
+        .style(move |_| style::root(&palette))
+        .into()
 }

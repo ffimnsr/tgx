@@ -64,10 +64,11 @@ pub enum Icon {
     Copy,
     UserPlus,
     MoreVert,
+    Window,
 }
 
 impl Icon {
-    const ALL: [Icon; 56] = [
+    const ALL: [Icon; 57] = [
         Self::Menu,
         Self::Back,
         Self::Close,
@@ -124,6 +125,7 @@ impl Icon {
         Self::Copy,
         Self::UserPlus,
         Self::MoreVert,
+        Self::Window,
     ];
 
     fn svg_handle(self) -> svg::Handle {
@@ -310,6 +312,9 @@ impl Icon {
             }
             Self::MoreVert => {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>"#
+            }
+            Self::Window => {
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-8 8"/><path d="M18 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg>"#
             }
         }
     }

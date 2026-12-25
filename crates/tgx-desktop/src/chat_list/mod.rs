@@ -18,8 +18,8 @@ use crate::view_state::PaneStatus;
 
 pub use rows::{
     avatar_color, avatar_initials, context_action_outcome, dialog_matches_folder, format_time,
-    format_unread_count, row_for, ChatContextAction, ChatRow, ContextActionOutcome, FolderTab,
-    MAX_UNREAD_DISPLAY,
+    format_unread_count, row_for, ChatContextAction, ChatListContextMenu, ChatRow,
+    ContextActionOutcome, FolderTab, MAX_UNREAD_DISPLAY,
 };
 pub use search::{ChatSearch, ChatSearchDeepLink, SearchPhase, SEARCH_DEBOUNCE};
 pub use virtualize::{visible_range, VisibleRange, DEFAULT_OVERSCAN, DEFAULT_ROW_HEIGHT};

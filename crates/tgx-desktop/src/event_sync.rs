@@ -206,7 +206,9 @@ impl App {
                     self.self_peer = Some(peer);
                 }
             }
-            Event::MessageUpserted { message } if self.screen == Screen::Main => {
+            Event::MessageUpserted { message }
+                if self.screen == Screen::Main && self.window_role.is_main() =>
+            {
                 if !message.outbound && message.service.is_none() {
                     let muted = self
                         .main

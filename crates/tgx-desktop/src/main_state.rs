@@ -9,7 +9,9 @@ use tgx_core::session::unix_timestamp;
 
 use crate::banner::ConnectionBanner;
 use crate::bots::BotUiState;
-use crate::chat_list::{ChatContextAction, ChatListState, ContextActionOutcome};
+use crate::chat_list::{
+    ChatContextAction, ChatListContextMenu, ChatListState, ContextActionOutcome,
+};
 use crate::comments::CommentsThreadState;
 use crate::community::CommunityState;
 use crate::composer::formatting::ScheduledState;
@@ -106,6 +108,7 @@ pub struct MainState {
     pub layout: LayoutPlan,
     pub folder_id: Option<FolderId>,
     pub chat_list: ChatListState,
+    pub chat_list_menu: Option<ChatListContextMenu>,
     pub chat_pane: ChatPaneState,
     pub comments: Option<CommentsThreadState>,
     pub community: CommunityState,
@@ -145,6 +148,7 @@ impl MainState {
             layout: LayoutPlan::for_width(width),
             folder_id: None,
             chat_list: ChatListState::new(),
+            chat_list_menu: None,
             chat_pane: ChatPaneState::default(),
             comments: None,
             community: CommunityState::default(),
@@ -246,8 +250,21 @@ impl MainState {
         self.composer.set_send_permissions(permissions);
     }
 
+    pub fn open_chat_list_menu(&mut self, peer_id: PeerId, anchor: Option<(i32, i32)>) -> bool {
+        if self.chat_list.dialog(peer_id).is_none() && self.chat_list.peer(peer_id).is_none() {
+            return false;
+        }
+        self.chat_list_menu = Some(ChatListContextMenu { peer_id, anchor });
+        true
+    }
+
+    pub fn close_chat_list_menu(&mut self) {
+        self.chat_list_menu = None;
+    }
+
     pub fn open_chat(&mut self, peer_id: PeerId) {
         self.comments = None;
+        self.chat_list_menu = None;
         if self
             .chat_pane
             .peer_id

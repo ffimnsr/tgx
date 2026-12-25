@@ -15,6 +15,7 @@ use tgx_desktop::App;
 use super::icons::{icon, Icon};
 use super::style;
 use super::view::{error_text, key_text};
+use super::views_bubble_ui;
 use super::views_rail;
 use super::Message;
 
@@ -348,7 +349,8 @@ fn chat_row<'a>(app: &'a App, row_data: ChatRow, palette: ThemePalette) -> Eleme
         None => Message::OpenChat(row_data.peer_id),
     };
 
-    button(
+    let peer_id = row_data.peer_id;
+    let row_button: Element<'a, Message> = button(
         row![avatar, details]
             .spacing(10.0)
             .align_y(Alignment::Center)
@@ -359,5 +361,8 @@ fn chat_row<'a>(app: &'a App, row_data: ChatRow, palette: ThemePalette) -> Eleme
     .height(Length::Fixed(DEFAULT_ROW_HEIGHT))
     .padding(Padding::from([8.0, 10.0]))
     .style(move |_, status| style::chat_row_button(&palette, selected, status))
-    .into()
+    .into();
+    views_bubble_ui::right_click_anchor_at(row_button, move |position| {
+        Message::OpenChatListContextMenu(peer_id, position)
+    })
 }

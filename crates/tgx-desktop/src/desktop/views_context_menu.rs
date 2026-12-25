@@ -9,6 +9,7 @@ use iced::widget::{
 use iced::{Alignment, Border, Color, Element, Fill, Length, Padding};
 
 use tgx_core::model::PeerKind;
+use tgx_desktop::chat_list::ChatContextAction;
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::message_list::MessageContextAction;
 use tgx_desktop::theme::ThemePalette;
@@ -283,6 +284,72 @@ fn ctx_row<'a>(
     .into()
 }
 
+/// Right-click context menu for a chat-list row with open, detach-to-new-window,
+/// and mark-read actions.
+pub fn chat_list_context_menu_overlay<'a>(
+    app: &'a App,
+    palette: ThemePalette,
+) -> Option<Element<'a, Message>> {
+    let menu = app.main.chat_list_menu.as_ref()?;
+    let peer_id = menu.peer_id;
+    let primary = style::color(palette.colors.text_primary);
+    let secondary = style::color(palette.colors.text_secondary);
+    let title = app
+        .main
+        .chat_list
+        .peer(peer_id)
+        .map(|peer| peer.display_name.clone())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| format!("Chat {}", peer_id.0));
+
+    let mut items = Column::new().spacing(1.0).width(Fill);
+    items = items.push(
+        container(
+            text(style::truncate_line(&title, 28))
+                .size(12)
+                .font(style::font_semibold())
+                .color(secondary),
+        )
+        .padding(Padding::from([8.0, 14.0]))
+        .width(Fill),
+    );
+    items = items.push(ctx_row(
+        Icon::Comment,
+        "Open".to_string(),
+        Message::OpenChat(peer_id),
+        secondary,
+        primary,
+        palette,
+    ));
+    items = items.push(ctx_row(
+        Icon::Window,
+        "Open in New Window".to_string(),
+        Message::OpenChatInNewWindow(peer_id),
+        secondary,
+        primary,
+        palette,
+    ));
+    items = items.push(style::divider_h(palette));
+    items = items.push(ctx_row(
+        Icon::DoubleCheck,
+        app.label(MessageKey::MainActionMarkRead),
+        Message::RunChatContextAction(peer_id, ChatContextAction::MarkRead),
+        secondary,
+        primary,
+        palette,
+    ));
+
+    let card = container(items)
+        .width(Length::Fixed(238.0))
+        .padding(Padding::from([4.0, 0.0]))
+        .style(move |_| style::modal_card(&palette));
+
+    let backdrop = mouse_area(container(space()).width(Fill).height(Fill))
+        .on_press(Message::CloseChatListContextMenu);
+    let anchored = views_bubble_ui::anchored_popup(menu.anchor, 0.0, card);
+    Some(stack![backdrop, anchored].width(Fill).height(Fill).into())
+}
+
 /// Telegram Desktop chat header `⋮` overflow dropdown menu.
 pub fn chat_header_menu_overlay<'a>(
     app: &'a App,
@@ -306,6 +373,16 @@ pub fn chat_header_menu_overlay<'a>(
     let joined = peer.is_none_or(|p| !p.is_unjoined_channel());
 
     let mut items = Column::new().spacing(1.0).width(Fill);
+    if !app.window_role.is_detached_chat() {
+        items = items.push(ctx_row(
+            Icon::Window,
+            "Open in New Window".to_string(),
+            Message::OpenChatInNewWindow(peer_id),
+            secondary,
+            primary,
+            palette,
+        ));
+    }
     items = items.push(ctx_row(
         Icon::InfoSidebar,
         if app.main.info_panel.is_some() {

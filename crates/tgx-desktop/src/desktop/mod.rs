@@ -3,6 +3,7 @@
 mod actions;
 mod async_actions;
 mod chat_cache;
+mod chat_list_menu_actions;
 mod comment_scroll;
 mod community_actions;
 #[cfg(test)]
@@ -12,6 +13,7 @@ mod icons;
 mod image_cache;
 mod interactions;
 mod message;
+mod root;
 mod scroll_sync;
 mod scroll_sync_helpers;
 mod shared_media_actions;
@@ -48,16 +50,15 @@ mod views_scheduled;
 mod views_settings;
 mod views_tools;
 
-pub use message::Message;
+pub use message::{Message, WindowKey};
+pub use root::Root;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use iced::keyboard::key::Named;
-use iced::keyboard::{Event as KeyEvent, Key};
-use iced::{Subscription, Task, Theme};
+use iced::{Task, Theme};
 
 use tgx_core::api::Command;
 use tgx_core::model::{AccountId, MessageId, PeerId};
@@ -66,7 +67,6 @@ use tgx_store::paths::{database_path, media_cache_dir};
 
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::message_list::{MessageListItem, VirtualList, DEFAULT_MESSAGE_ESTIMATE};
-use tgx_desktop::theme::SystemTheme;
 use tgx_desktop::{App, KeyAction, Screen};
 
 use view::view;
@@ -234,57 +234,6 @@ impl Desktop {
             Some(app) => style::iced_theme(&app.theme.palette()),
             None => style::default_iced_theme(),
         }
-    }
-
-    pub fn subscription(&self) -> Subscription<Message> {
-        let mut subs = Vec::with_capacity(7);
-        if let Some(runtime) = self.app.as_ref().and_then(|app| app.runtime.clone()) {
-            subs.push(subscriptions::runtime_events(runtime));
-        }
-        if self.media_viewer_open {
-            if let Some((pipeline_id, rx)) = self.player.video_frame_subscription() {
-                subs.push(subscriptions::video_frames(pipeline_id, rx));
-            }
-        }
-        subs.push(subscriptions::decoded_images());
-        if self.needs_housekeeping_tick() {
-            subs.push(iced::time::every(HOUSEKEEPING_INTERVAL).map(|_| Message::Tick));
-        }
-        if self.needs_shimmer_tick() {
-            subs.push(iced::time::every(shimmer::TICK_INTERVAL).map(|_| Message::ShimmerTick));
-        }
-        let input_and_window = iced::event::listen_with(|event, _status, _window| match event {
-            iced::Event::Window(iced::window::Event::Resized(size)) => Some(
-                Message::WindowResized(size.width.round() as u32, size.height.round() as u32),
-            ),
-            iced::Event::Window(iced::window::Event::CloseRequested) => {
-                Some(Message::CloseRequested)
-            }
-            iced::Event::Keyboard(KeyEvent::KeyPressed {
-                key: Key::Named(Named::Tab),
-                ..
-            }) => Some(Message::AutocompleteAccept),
-            iced::Event::Keyboard(KeyEvent::KeyPressed {
-                key: Key::Named(Named::ArrowDown),
-                ..
-            }) => Some(Message::AutocompleteNext),
-            iced::Event::Keyboard(KeyEvent::KeyPressed {
-                key: Key::Named(Named::ArrowUp),
-                ..
-            }) => Some(Message::AutocompletePrev),
-            iced::Event::Keyboard(KeyEvent::KeyPressed {
-                key: Key::Named(Named::Escape),
-                ..
-            }) => Some(Message::EscapePressed),
-            _ => None,
-        });
-        let os_theme = iced::system::theme_changes().map(|mode| match mode {
-            iced::theme::Mode::Dark => Message::OsThemeChanged(SystemTheme::Dark),
-            _ => Message::OsThemeChanged(SystemTheme::Light),
-        });
-        subs.push(input_and_window);
-        subs.push(os_theme);
-        Subscription::batch(subs)
     }
 
     pub fn view(&self) -> iced::Element<'_, Message> {
@@ -465,6 +414,13 @@ impl Desktop {
             Message::OpenChatAt(peer_id, message_id) => {
                 self.open_chat_non_blocking(peer_id, Some(message_id))
             }
+            Message::OpenChatListContextMenu(peer_id, anchor) => {
+                self.open_chat_list_menu(peer_id, anchor)
+            }
+            Message::CloseChatListContextMenu => self.close_chat_list_menu(),
+            Message::RunChatContextAction(peer_id, action) => {
+                self.run_chat_context_action(peer_id, action)
+            }
             Message::LoadOlder => self.load_older_non_blocking(),
             Message::SendComposer => self.send_composer_non_blocking(),
             Message::DownloadMedia(message_id) => {
@@ -501,6 +457,14 @@ impl Desktop {
             | Message::DownloadManagerStarted { .. }
             | Message::DownloadPersisted { .. }
             | Message::DownloadsLoaded(_)) => self.handle_download_manager_message(message),
+            Message::EscapePressed
+                if self
+                    .app
+                    .as_ref()
+                    .is_some_and(|app| app.main.chat_list_menu.is_some()) =>
+            {
+                self.close_chat_list_menu()
+            }
             Message::EscapePressed
                 if self.app.as_ref().is_some_and(|app| {
                     app.main.downloads.open || app.main.downloads.location_editor.is_some()
@@ -938,10 +902,6 @@ impl Desktop {
 
     pub(crate) fn info_tab(&self) -> InfoTab {
         self.info_tab
-    }
-
-    pub(crate) fn min_window_size() -> (u32, u32) {
-        (MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
     }
 }
 

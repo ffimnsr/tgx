@@ -106,6 +106,12 @@ pub fn row_for(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatListContextMenu {
+    pub peer_id: PeerId,
+    pub anchor: Option<(i32, i32)>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChatContextAction {
     Pin,

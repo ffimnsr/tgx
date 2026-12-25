@@ -141,6 +141,7 @@ impl Desktop {
             let mut jump_cmd = None;
             if let Some(app) = self.app.as_mut() {
                 app.main.news.close();
+                app.main.close_chat_list_menu();
                 if let Some(message_id) = jump_message {
                     if !app.main.request_jump_to_message(peer_id, message_id) {
                         jump_cmd = Some(Command::LoadMessage {

@@ -143,12 +143,22 @@ pub fn drawer_overlay<'a>(
                     acc_row.push(icon(Icon::Check, 16.0, style::color(palette.colors.accent)));
             }
             let acc_id = acc.account_id.clone();
+            let acc_id_window = acc.account_id.clone();
+            let acc_active = acc.active;
+            let select_button = button(acc_row)
+                .on_press(Message::SelectAccount(acc_id))
+                .padding(Padding::from([8.0, 16.0]))
+                .width(Fill)
+                .style(move |_, status| style::list_item_button(&palette, acc_active, status));
+            let window_button = button(icon(Icon::Window, 15.0, secondary))
+                .on_press(Message::OpenAccountInNewWindow(acc_id_window))
+                .padding(8.0)
+                .style(move |_, status| style::icon_button(&palette, status));
             acc_col = acc_col.push(
-                button(acc_row)
-                    .on_press(Message::SelectAccount(acc_id))
-                    .padding(Padding::from([8.0, 16.0]))
-                    .width(Fill)
-                    .style(move |_, status| style::list_item_button(&palette, acc.active, status)),
+                row![select_button, window_button]
+                    .spacing(4.0)
+                    .align_y(Alignment::Center)
+                    .width(Fill),
             );
         }
         menu_items = menu_items.push(acc_col).push(style::divider_h(palette));

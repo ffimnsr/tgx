@@ -27,6 +27,7 @@ use crate::theme::{SystemTheme, ThemeState};
 use crate::toast::ToastQueue;
 use crate::validation::{validate_api_credentials, validate_phone};
 use crate::window::WindowState;
+use crate::windows::WindowRole;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -159,6 +160,7 @@ pub struct App {
     pub main: MainState,
     pub theme: ThemeState,
     pub window: WindowState,
+    pub window_role: WindowRole,
     pub window_state_path: PathBuf,
     pub recovery: Option<RecoveryScreen>,
     pub should_quit: bool,
@@ -238,6 +240,7 @@ impl App {
             main,
             theme,
             window,
+            window_role: WindowRole::Main,
             window_state_path,
             recovery: None,
             should_quit: false,

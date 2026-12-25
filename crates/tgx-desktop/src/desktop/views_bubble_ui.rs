@@ -28,15 +28,28 @@ pub fn right_click_anchor<'a>(
     content: impl Into<Element<'a, Message>>,
     message_id: MessageId,
 ) -> Element<'a, Message> {
-    Element::new(RightClickAnchor {
-        content: content.into(),
-        message_id,
+    right_click_anchor_at(content, move |position| match position {
+        Some((x, y)) => Message::OpenMessageContextMenuAt(message_id, x, y),
+        None => Message::OpenMessageContextMenu(message_id),
     })
 }
 
+/// Wraps a widget and reports the cursor coordinates on a right-button press.
+pub fn right_click_anchor_at<'a>(
+    content: impl Into<Element<'a, Message>>,
+    on_right: impl Fn(Option<(i32, i32)>) -> Message + 'a,
+) -> Element<'a, Message> {
+    Element::new(RightClickAnchor {
+        content: content.into(),
+        on_right: Box::new(on_right),
+    })
+}
+
+type RightClickHandler<'a> = Box<dyn Fn(Option<(i32, i32)>) -> Message + 'a>;
+
 struct RightClickAnchor<'a> {
     content: Element<'a, Message>,
-    message_id: MessageId,
+    on_right: RightClickHandler<'a>,
 }
 
 impl<'a> Widget<Message, Theme, iced::Renderer> for RightClickAnchor<'a> {
@@ -103,15 +116,10 @@ impl<'a> Widget<Message, Theme, iced::Renderer> for RightClickAnchor<'a> {
     ) {
         if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) = event {
             if cursor.is_over(layout.bounds()) {
-                let message = match cursor.position() {
-                    Some(pos) => Message::OpenMessageContextMenuAt(
-                        self.message_id,
-                        pos.x.round() as i32,
-                        pos.y.round() as i32,
-                    ),
-                    None => Message::OpenMessageContextMenu(self.message_id),
-                };
-                shell.publish(message);
+                let position = cursor
+                    .position()
+                    .map(|pos| (pos.x.round() as i32, pos.y.round() as i32));
+                shell.publish((self.on_right)(position));
                 shell.capture_event();
                 return;
             }
