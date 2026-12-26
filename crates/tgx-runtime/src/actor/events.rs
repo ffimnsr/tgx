@@ -8,6 +8,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 self.translation_peers.remove(&request_id);
                 self.pending_comments.remove(&request_id);
                 self.pending_usernames.remove(&request_id);
+                self.pending_shared_media.remove(&request_id);
                 if kind == RequestKind::LoadDialogs {
                     self.dialogs_in_flight = false;
                 }
@@ -961,8 +962,8 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 self.emit(Event::ChatStatisticsFailed { request_id, error })
                     .await;
             }
-            RequestKind::LoadSharedMediaCounts => {
-                self.emit(Event::SharedMediaCountsFailed { request_id, error })
+            kind @ (RequestKind::LoadSharedMediaCounts | RequestKind::LoadSharedMedia) => {
+                self.handle_shared_media_request_error(request_id, kind, error)
                     .await;
             }
             RequestKind::LoadComments => {

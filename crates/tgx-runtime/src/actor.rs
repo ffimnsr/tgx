@@ -17,8 +17,8 @@ use tgx_core::model::{
     AccountId, AccountInfo, AvailableReaction, BotCallbackAnswer, BotCommand, CallSession,
     ChatFullInfo, ChatStatistics, Dialog, Folder, GroupCallConnection, InlineBotResults,
     InstantViewPage, InviteInfo, InviteLink, LocalMessageId, Message, MessageId, NewsFeedPage,
-    NewsPosition, Peer, PeerId, ReactionKind, SendState, SharedMediaCounts, StickerCatalog,
-    TranslatedMessage,
+    NewsPosition, Peer, PeerId, ReactionKind, SendState, SharedMediaCounts, SharedMediaFilter,
+    SharedMediaPage, StickerCatalog, TranslatedMessage,
 };
 use tgx_core::retry::{flood_wait_seconds, is_invalid_session_error};
 use tgx_store::accounts::AccountRecord;
@@ -134,6 +134,7 @@ enum RequestKind {
     EditChatTitle,
     LoadChatStatistics,
     LoadSharedMediaCounts,
+    LoadSharedMedia,
     SendText,
     SendFormattedText,
     LoadScheduledMessages,
@@ -239,6 +240,11 @@ enum ActorReply {
     ChatAdminUpdated(ChatFullInfo),
     ChatStatistics(ChatStatistics),
     SharedMediaCounts(SharedMediaCounts),
+    SharedMediaPage {
+        peer_id: PeerId,
+        filter: SharedMediaFilter,
+        page: SharedMediaPage,
+    },
     ChatLeft {
         peer_id: PeerId,
     },
@@ -383,6 +389,7 @@ struct RuntimeActor<B: RuntimeBackend> {
     translation_peers: HashMap<RequestId, PeerId>,
     pending_comments: HashMap<RequestId, (PeerId, MessageId)>,
     pending_usernames: HashMap<RequestId, String>,
+    pending_shared_media: HashMap<RequestId, (PeerId, SharedMediaFilter)>,
     send_requests: HashMap<RequestId, LocalMessageId>,
     state: RuntimeState,
     shutdown: CancellationToken,
@@ -416,6 +423,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
             translation_peers: HashMap::new(),
             pending_comments: HashMap::new(),
             pending_usernames: HashMap::new(),
+            pending_shared_media: HashMap::new(),
             send_requests: HashMap::new(),
             state: RuntimeState::new(),
             shutdown: CancellationToken::new(),
@@ -524,6 +532,7 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         self.latest_search.retain(|_, id| *id != request_id);
         self.search_scopes.remove(&request_id);
         self.translation_peers.remove(&request_id);
+        self.pending_shared_media.remove(&request_id);
     }
 
     fn spawn_request<F>(&mut self, request_id: RequestId, kind: RequestKind, future: F)

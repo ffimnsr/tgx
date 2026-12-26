@@ -513,6 +513,24 @@ impl FakeBackend {
         })
     }
 
+    pub fn push_chat_admin(&self, result: Result<ChatFullInfo, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.chat_admin_results.push_back(result)
+        });
+    }
+
+    pub fn push_chat_stats(&self, result: Result<ChatStatistics, ApiError>) {
+        lock_push(&self.state, |state| {
+            state.chat_stats_results.push_back(result)
+        });
+    }
+
+    pub fn push_leave_chat(&self, result: Result<(), ApiError>) {
+        lock_push(&self.state, |state| {
+            state.leave_chat_results.push_back(result)
+        });
+    }
+
     pub(super) fn load_chat_statistics_impl(
         &self,
         peer_id: PeerId,

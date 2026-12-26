@@ -20,6 +20,18 @@ use super::style_ui;
 use super::views_info_shared;
 use super::{Desktop, InfoTab, Message};
 
+pub(super) const INFO_SUBPAGE_SCROLL_ID: &str = "tgx-info-subpage";
+
+pub(super) fn scroll_to_top() -> iced::Task<Message> {
+    iced::widget::operation::scroll_to(
+        iced::widget::Id::new(INFO_SUBPAGE_SCROLL_ID),
+        iced::widget::scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(0.0),
+        },
+    )
+}
+
 pub fn info_panel<'a>(
     state: &'a Desktop,
     app: &'a App,
@@ -105,17 +117,26 @@ pub fn info_panel<'a>(
         if active_tab == InfoTab::Overview {
             overview_body(app, peer_id, peer, is_group, has_stats, palette)
         } else {
-            let content = column![
-                views_info_shared::subpage_tab_bar(active_tab, is_group, has_stats, palette),
-                style::divider_h(palette),
-                views_info_shared::subpage_content(state, app, peer_id, active_tab, palette),
-            ]
-            .width(Fill);
-            scrollable(content)
+            let content =
+                views_info_shared::subpage_content(state, app, peer_id, active_tab, palette);
+            let scroll = scrollable(content)
+                .id(iced::widget::Id::new(INFO_SUBPAGE_SCROLL_ID))
                 .height(Fill)
                 .width(Fill)
                 .style(move |_, status| style::thin_scrollable(&palette, status))
-                .into()
+                .on_scroll(|viewport| Message::InfoPanelScrolled {
+                    offset_y: viewport.absolute_offset().y,
+                    viewport_height: viewport.bounds().height,
+                    content_height: viewport.content_bounds().height,
+                });
+            column![
+                views_info_shared::subpage_tab_bar(active_tab, is_group, has_stats, palette),
+                style::divider_h(palette),
+                scroll,
+            ]
+            .width(Fill)
+            .height(Fill)
+            .into()
         }
     } else {
         container(

@@ -156,9 +156,21 @@ impl App {
     }
 
     pub fn open_photo_viewer_for_message(&mut self, message_id: MessageId) -> bool {
-        let items: Vec<ViewerItem> = self
+        let in_active = self
             .main
             .active_messages()
+            .iter()
+            .any(|message| message.id == message_id);
+        let messages = if in_active {
+            self.main.active_messages()
+        } else {
+            self.main
+                .shared_media
+                .pages
+                .tab_messages_for(message_id)
+                .unwrap_or(&[])
+        };
+        let items: Vec<ViewerItem> = messages
             .iter()
             .filter_map(|message| {
                 let media = message.media.as_ref()?;

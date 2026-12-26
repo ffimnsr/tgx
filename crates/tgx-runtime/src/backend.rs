@@ -11,7 +11,7 @@ use tgx_core::model::{
     GroupCallInfo, GroupCallParticipant, GroupCallParticipantEdit, InlineBotResults,
     InstantViewPage, InviteInfo, InviteLink, Message, MessageEntity, MessageId, MessageReaction,
     NewsFeedPage, NewsFeedType, NewsPosition, Peer, PeerId, ReactionKind, ReplyMarkup,
-    SharedMediaCounts, StickerCatalog, TranslatedMessage,
+    SharedMediaCounts, SharedMediaFilter, SharedMediaPage, StickerCatalog, TranslatedMessage,
 };
 use tokio::sync::mpsc;
 
@@ -489,6 +489,13 @@ pub trait RuntimeBackend: GlobalSearchBackend + Clone + Send + Sync + 'static {
         &self,
         peer_id: PeerId,
     ) -> BoxFuture<Result<SharedMediaCounts, ApiError>>;
+    fn load_shared_media(
+        &self,
+        peer_id: PeerId,
+        filter: SharedMediaFilter,
+        offset_id: Option<MessageId>,
+        limit: u32,
+    ) -> BoxFuture<Result<SharedMediaPage, ApiError>>;
 
     // Calls, group calls, screen sharing, and WebRTC (TD-405)
     fn start_call(&self, peer_id: PeerId, video: bool) -> BoxFuture<Result<CallSession, ApiError>>;

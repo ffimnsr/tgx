@@ -93,6 +93,15 @@ fn info_tab_load_command_respects_peer_kind_and_tab() {
     assert!(app.main.community.admin_loading);
     assert_eq!(
         super::community_actions::load_info_tab_command(&mut app, channel, InfoTab::Media),
+        Some(tgx_core::api::Command::LoadSharedMedia {
+            peer_id: channel,
+            filter: tgx_core::model::SharedMediaFilter::Photos,
+            offset_id: None,
+            limit: tgx_desktop::shared_media_pages::SHARED_MEDIA_PAGE_LIMIT,
+        })
+    );
+    assert_eq!(
+        super::community_actions::load_info_tab_command(&mut app, channel, InfoTab::Media),
         None
     );
 }

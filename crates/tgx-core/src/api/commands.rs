@@ -1,7 +1,7 @@
 use crate::api::search::{GlobalPeerKind, GlobalSearchFilter};
 use crate::model::{
     AccountId, CallId, ChatAdminRights, FolderId, MessageEntity, MessageId, NewsFeedType,
-    NewsPosition, PeerId, ReactionKind, RequestId,
+    NewsPosition, PeerId, ReactionKind, RequestId, SharedMediaFilter,
 };
 use serde::{Deserialize, Serialize};
 
@@ -313,6 +313,12 @@ pub enum Command {
     LoadSharedMediaCounts {
         peer_id: PeerId,
     },
+    LoadSharedMedia {
+        peer_id: PeerId,
+        filter: SharedMediaFilter,
+        offset_id: Option<MessageId>,
+        limit: u32,
+    },
 
     // Calls, group calls, screen sharing, and WebRTC (TD-405)
     StartCall {
@@ -527,6 +533,7 @@ impl Command {
             Self::EditChatTitle { .. } => "EditChatTitle",
             Self::LoadChatStatistics { .. } => "LoadChatStatistics",
             Self::LoadSharedMediaCounts { .. } => "LoadSharedMediaCounts",
+            Self::LoadSharedMedia { .. } => "LoadSharedMedia",
             Self::StartCall { .. } => "StartCall",
             Self::AcceptCall { .. } => "AcceptCall",
             Self::DeclineCall { .. } => "DeclineCall",
@@ -573,6 +580,18 @@ mod tests {
         let json = serde_json::to_string(&command).unwrap();
         let decoded: Command = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded, command);
+    }
+
+    #[test]
+    fn test_shared_media_command_roundtrip() {
+        let command = Command::LoadSharedMedia {
+            peer_id: PeerId(42),
+            filter: SharedMediaFilter::Photos,
+            offset_id: Some(MessageId(10)),
+            limit: 50,
+        };
+        let json = serde_json::to_string(&command).unwrap();
+        assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), command);
     }
 
     #[test]

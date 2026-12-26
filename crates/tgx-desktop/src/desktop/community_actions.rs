@@ -98,6 +98,10 @@ pub(super) fn load_info_tab_command(
         InfoTab::Stats if matches!(kind, PeerKind::Supergroup | PeerKind::Channel) => {
             Some(app.main.community.load_chat_stats_command(peer_id))
         }
+        InfoTab::Media | InfoTab::Videos | InfoTab::Files | InfoTab::Links => {
+            let filter = super::shared_media_actions::filter_for_info_tab(tab)?;
+            app.main.shared_media.pages.select_tab(peer_id, filter)
+        }
         _ => None,
     }
 }

@@ -5,6 +5,32 @@ use super::*;
 impl<B: RuntimeBackend> RuntimeActor<B> {
     /// Handle community/admin/shared-media replies, returning the pair
     /// untouched when it belongs to another request family.
+    pub(super) async fn handle_shared_media_request_error(
+        &mut self,
+        request_id: RequestId,
+        kind: RequestKind,
+        error: ApiError,
+    ) {
+        match kind {
+            RequestKind::LoadSharedMediaCounts => {
+                self.emit(Event::SharedMediaCountsFailed { request_id, error })
+                    .await;
+            }
+            RequestKind::LoadSharedMedia => {
+                if let Some((peer_id, filter)) = self.pending_shared_media.remove(&request_id) {
+                    self.emit(Event::SharedMediaFailed {
+                        request_id,
+                        peer_id,
+                        filter,
+                        error,
+                    })
+                    .await;
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) async fn handle_community_reply(
         &mut self,
         request_id: RequestId,
@@ -83,6 +109,23 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 ActorReply::SharedMediaCounts(counts) => {
                     self.emit(Event::SharedMediaCountsLoaded { request_id, counts })
                         .await;
+                }
+                other => return Some((kind, other)),
+            },
+            RequestKind::LoadSharedMedia => match reply {
+                ActorReply::SharedMediaPage {
+                    peer_id,
+                    filter,
+                    page,
+                } => {
+                    self.pending_shared_media.remove(&request_id);
+                    self.emit(Event::SharedMediaLoaded {
+                        request_id,
+                        peer_id,
+                        filter,
+                        page,
+                    })
+                    .await;
                 }
                 other => return Some((kind, other)),
             },

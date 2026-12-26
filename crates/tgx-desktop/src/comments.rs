@@ -241,9 +241,14 @@ impl MainState {
 
     pub fn active_message(&self, message_id: MessageId) -> Option<&Message> {
         if let Some(thread) = &self.comments {
-            return thread.list.message(message_id);
+            if let Some(message) = thread.list.message(message_id) {
+                return Some(message);
+            }
+            return self.shared_media.pages.message(message_id);
         }
-        self.chat_pane.message(message_id)
+        self.chat_pane
+            .message(message_id)
+            .or_else(|| self.shared_media.pages.message(message_id))
     }
 
     pub fn active_message_peer(&self, message_id: MessageId) -> Option<PeerId> {
@@ -254,7 +259,10 @@ impl MainState {
                     .or(thread.list.peer_id)
                     .or(Some(thread.origin_peer_id));
             }
-            return None;
+            return self.shared_media.pages.message_peer(message_id);
+        }
+        if let Some(peer_id) = self.shared_media.pages.message_peer(message_id) {
+            return Some(peer_id);
         }
         self.chat_pane.peer_id
     }
@@ -268,9 +276,15 @@ impl MainState {
 
     pub fn active_media_state(&self, message_id: MessageId) -> Option<&MediaViewState> {
         if let Some(thread) = &self.comments {
-            return thread.list.media.get(message_id);
+            if let Some(state) = thread.list.media.get(message_id) {
+                return Some(state);
+            }
+            return self.shared_media.pages.media_state(message_id);
         }
-        self.chat_pane.media.get(message_id)
+        self.chat_pane
+            .media
+            .get(message_id)
+            .or_else(|| self.shared_media.pages.media_state(message_id))
     }
 
     pub fn active_media_download_command(&self, message_id: MessageId) -> Option<Command> {
@@ -280,7 +294,13 @@ impl MainState {
                 return thread.list.media_download_command(peer_id, message_id);
             }
         }
-        self.chat_pane.media_download_command(peer_id, message_id)
+        self.chat_pane
+            .media_download_command(peer_id, message_id)
+            .or_else(|| {
+                self.shared_media
+                    .pages
+                    .download_command(peer_id, message_id)
+            })
     }
 
     pub fn note_active_download_request(
@@ -291,10 +311,12 @@ impl MainState {
         if let Some(thread) = self.comments.as_mut() {
             if thread.has_message(message_id) {
                 thread.list.note_download_request(request_id, message_id);
-                return;
             }
         }
         self.chat_pane.note_download_request(request_id, message_id);
+        self.shared_media
+            .pages
+            .note_download_request(request_id, message_id);
     }
 
     pub fn mark_active_media_downloaded(
@@ -306,12 +328,17 @@ impl MainState {
         if self.active_message_peer(message_id) != Some(peer_id) {
             return false;
         }
+        let mut changed = false;
         if let Some(thread) = self.comments.as_mut() {
             if thread.has_message(message_id) {
-                return thread.list.mark_media_downloaded(message_id, path);
+                changed |= thread.list.mark_media_downloaded(message_id, path.clone());
             }
         }
-        self.chat_pane.mark_media_downloaded(message_id, path)
+        changed |= self
+            .chat_pane
+            .mark_media_downloaded(message_id, path.clone());
+        changed |= self.shared_media.pages.mark_downloaded(message_id, path);
+        changed
     }
 
     pub fn mark_active_media_failed(
@@ -323,24 +350,30 @@ impl MainState {
         if self.active_message_peer(message_id) != Some(peer_id) {
             return false;
         }
+        let mut changed = false;
         if let Some(thread) = self.comments.as_mut() {
             if thread.has_message(message_id) {
-                return thread.list.mark_media_failed(message_id, error);
+                changed |= thread.list.mark_media_failed(message_id, error.clone());
             }
         }
-        self.chat_pane.mark_media_failed(message_id, error)
+        changed |= self.chat_pane.mark_media_failed(message_id, error.clone());
+        changed |= self.shared_media.pages.mark_failed(message_id, error);
+        changed
     }
 
     pub fn mark_active_media_stopped(&mut self, peer_id: PeerId, message_id: MessageId) -> bool {
         if self.active_message_peer(message_id) != Some(peer_id) {
             return false;
         }
+        let mut changed = false;
         if let Some(thread) = self.comments.as_mut() {
             if thread.has_message(message_id) {
-                return thread.list.mark_media_stopped(message_id);
+                changed |= thread.list.mark_media_stopped(message_id);
             }
         }
-        self.chat_pane.mark_media_stopped(message_id)
+        changed |= self.chat_pane.mark_media_stopped(message_id);
+        changed |= self.shared_media.pages.mark_stopped(message_id);
+        changed
     }
 }
 

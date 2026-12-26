@@ -3,16 +3,20 @@
 use tgx_core::api::{Command, Event};
 use tgx_core::model::{PeerId, SharedMediaCounts};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+use crate::shared_media_pages::SharedMediaPagesState;
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SharedMediaCountsState {
     pub counts: Option<SharedMediaCounts>,
     pub peer: Option<PeerId>,
     pub loading: bool,
     pub error: bool,
+    pub pages: SharedMediaPagesState,
 }
 
 impl SharedMediaCountsState {
     pub fn apply_event(&mut self, event: &Event) {
+        self.pages.apply_event(event);
         match event {
             Event::SharedMediaCountsLoaded { counts, .. } => {
                 if self.peer == Some(counts.peer_id) {
@@ -44,6 +48,7 @@ impl SharedMediaCountsState {
         } else {
             self.counts = None;
             self.error = false;
+            self.pages.reset();
         }
         self.peer = Some(peer_id);
         self.loading = true;

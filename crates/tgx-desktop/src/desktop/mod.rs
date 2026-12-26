@@ -24,6 +24,7 @@ mod selectable_text;
 #[cfg(test)]
 mod selectable_text_tests;
 mod shared_media_actions;
+mod shared_media_layout;
 mod shimmer;
 mod streaming;
 mod style;
@@ -625,6 +626,9 @@ impl Desktop {
             } => {
                 self.perform_selectable_text_action(peer_id, message_id, action);
                 Task::none()
+            }
+            message @ (Message::SelectInfoTab(_) | Message::InfoPanelScrolled { .. }) => {
+                self.handle_shared_media_ui_message(message)
             }
             other if other.is_call_message() => self.handle_call_message(other),
             other => {

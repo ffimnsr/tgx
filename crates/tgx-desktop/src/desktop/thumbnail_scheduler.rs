@@ -4,13 +4,15 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use iced::Task;
-use tgx_core::api::Command;
-use tgx_core::model::{MediaKind, MessageId};
+use tgx_core::api::{Command, RequestId};
+use tgx_core::model::{MediaKind, MessageId, SharedMediaFilter};
 use tgx_desktop::main_state::InfoPanel;
-use tgx_desktop::message_list::{MediaTracker, MediaViewState, MessageListItem};
+use tgx_desktop::message_list::{MediaViewState, MessageListItem};
+use tgx_desktop::App;
 use tgx_desktop::Screen;
 
 use super::image_cache::PRIORITY_CHAT_BASE;
+use super::shared_media_layout::{fallback_viewport_height, visible_grid_message_ids};
 use super::shimmer::supports_preview;
 use super::{Desktop, InfoTab, Message};
 
@@ -20,30 +22,84 @@ const MAX_INFO_THUMBNAIL_CONCURRENT: usize = 3;
 #[derive(Clone, Copy)]
 enum ThumbnailTrackerScope {
     Active,
-    ChatPane,
+    SharedMedia(SharedMediaFilter),
 }
 
-fn thumbnail_tracker(
-    app: &mut tgx_desktop::App,
+fn info_grid_message_ids(state: &Desktop, filter: SharedMediaFilter) -> Vec<MessageId> {
+    let Some(app) = state.app.as_ref() else {
+        return Vec::new();
+    };
+    let Some(peer_id) = app.main.chat_pane.peer_id else {
+        return Vec::new();
+    };
+    let Some(tab_state) = app.main.shared_media.pages.tab_for(peer_id, filter) else {
+        return Vec::new();
+    };
+    let fallback = fallback_viewport_height(state.window_height);
+    let viewport_height = app
+        .main
+        .shared_media
+        .pages
+        .effective_viewport_height(fallback);
+    visible_grid_message_ids(
+        tab_state,
+        filter,
+        app.main.shared_media.pages.scroll_offset,
+        viewport_height,
+    )
+}
+
+fn note_thumbnail_request(
+    app: &mut App,
     scope: ThumbnailTrackerScope,
-) -> &mut MediaTracker {
+    message_id: MessageId,
+    request_id: RequestId,
+) {
     match scope {
-        ThumbnailTrackerScope::Active => app.main.active_media_tracker(),
-        ThumbnailTrackerScope::ChatPane => &mut app.main.chat_pane.media,
+        ThumbnailTrackerScope::Active => app
+            .main
+            .active_media_tracker()
+            .note_thumbnail_request(message_id, request_id),
+        ThumbnailTrackerScope::SharedMedia(filter) => {
+            if let Some(tab) = app.main.shared_media.pages.active_tab_mut(filter) {
+                tab.media.note_thumbnail_request(message_id, request_id);
+            }
+        }
     }
 }
 
-fn info_grid_message_ids(state: &Desktop, videos_only: bool) -> Vec<MessageId> {
-    super::views_info_shared::iter_bubbles(state)
-        .into_iter()
-        .filter(|bubble| {
-            bubble.media.as_ref().is_some_and(|media| {
-                super::views_info_shared::matches_grid_kind(media.kind, videos_only)
-            })
-        })
-        .take(super::views_info_shared::MAX_GRID_ITEMS)
-        .map(|bubble| bubble.message_id)
-        .collect()
+fn cancel_thumbnail_request(app: &mut App, scope: ThumbnailTrackerScope, message_id: MessageId) {
+    match scope {
+        ThumbnailTrackerScope::Active => {
+            app.main
+                .active_media_tracker()
+                .cancel_thumbnail_request(message_id);
+        }
+        ThumbnailTrackerScope::SharedMedia(filter) => {
+            if let Some(tab) = app.main.shared_media.pages.active_tab_mut(filter) {
+                tab.media.cancel_thumbnail_request(message_id);
+            }
+        }
+    }
+}
+
+fn fail_thumbnail_request(app: &mut App, scope: ThumbnailTrackerScope, message_id: MessageId) {
+    match scope {
+        ThumbnailTrackerScope::Active => {
+            app.main.active_media_tracker().on_thumbnail_failed(
+                message_id,
+                None,
+                true,
+                Instant::now(),
+            );
+        }
+        ThumbnailTrackerScope::SharedMedia(filter) => {
+            if let Some(tab) = app.main.shared_media.pages.active_tab_mut(filter) {
+                tab.media
+                    .on_thumbnail_failed(message_id, None, true, Instant::now());
+            }
+        }
+    }
 }
 
 fn needs_thumbnail(media: &MediaViewState) -> bool {
@@ -116,43 +172,45 @@ fn is_thumbnail_kind(kind: MediaKind) -> bool {
 }
 
 impl Desktop {
-    fn active_info_media_tab(&self) -> Option<bool> {
+    fn active_info_media_tab(&self) -> Option<SharedMediaFilter> {
         let app = self.app.as_ref()?;
         if app.screen != Screen::Main || app.main.info_panel != Some(InfoPanel::ChatInfo) {
             return None;
         }
         match self.info_tab {
-            InfoTab::Media => Some(false),
-            InfoTab::Videos => Some(true),
+            InfoTab::Media => Some(SharedMediaFilter::Photos),
+            InfoTab::Videos => Some(SharedMediaFilter::Videos),
             _ => None,
         }
     }
 
     fn active_info_grid_message_ids(&self) -> Option<Vec<MessageId>> {
-        let videos_only = self.active_info_media_tab()?;
-        Some(info_grid_message_ids(self, videos_only))
+        let filter = self.active_info_media_tab()?;
+        Some(info_grid_message_ids(self, filter))
     }
 
     /// Queue shared-media grid thumbnails with a hard in-flight cap so opening
     /// Photos/Videos never floods the runtime with dozens of parallel downloads.
     fn info_media_thumbnail_commands(&mut self) -> Vec<Command> {
-        let Some(videos_only) = self.active_info_media_tab() else {
+        let Some(filter) = self.active_info_media_tab() else {
             return Vec::new();
         };
-        let candidates = info_grid_message_ids(self, videos_only);
+        let candidates = info_grid_message_ids(self, filter);
         if candidates.is_empty() {
             return Vec::new();
         }
+        let Some(peer_id) = self.app.as_ref().and_then(|app| app.main.chat_pane.peer_id) else {
+            return Vec::new();
+        };
         let Some(app) = self.app.as_mut() else {
             return Vec::new();
         };
-        let Some(peer_id) = app.main.chat_pane.peer_id else {
+        let Some(tab) = app.main.shared_media.pages.active_tab_mut(filter) else {
             return Vec::new();
         };
-        let tracker = &mut app.main.chat_pane.media;
         let pending = candidates
             .iter()
-            .filter(|message_id| tracker.has_pending_thumbnail(**message_id))
+            .filter(|message_id| tab.media.has_pending_thumbnail(**message_id))
             .count();
         if pending >= MAX_INFO_THUMBNAIL_CONCURRENT {
             return Vec::new();
@@ -164,11 +222,11 @@ impl Desktop {
             if slots == 0 {
                 break;
             }
-            let needs = tracker.get(message_id).is_some_and(needs_thumbnail);
+            let needs = tab.media.get(message_id).is_some_and(needs_thumbnail);
             if !needs {
                 continue;
             }
-            if tracker.request_thumbnail_at(message_id, now) {
+            if tab.media.request_thumbnail_at(message_id, now) {
                 commands.push(Command::DownloadThumbnail {
                     peer_id,
                     message_id,
@@ -272,10 +330,9 @@ impl Desktop {
         }
         let Some(runtime) = self.app.as_ref().and_then(|app| app.runtime.clone()) else {
             if let Some(app) = self.app.as_mut() {
-                let tracker = thumbnail_tracker(app, scope);
                 for command in commands {
                     if let Command::DownloadThumbnail { message_id, .. } = command {
-                        tracker.cancel_thumbnail_request(message_id);
+                        cancel_thumbnail_request(app, scope, message_id);
                     }
                 }
             }
@@ -289,18 +346,12 @@ impl Desktop {
             match runtime.try_send(command) {
                 Ok(request_id) => {
                     if let Some(app) = self.app.as_mut() {
-                        thumbnail_tracker(app, scope)
-                            .note_thumbnail_request(message_id, request_id);
+                        note_thumbnail_request(app, scope, message_id, request_id);
                     }
                 }
                 Err(_) => {
                     if let Some(app) = self.app.as_mut() {
-                        thumbnail_tracker(app, scope).on_thumbnail_failed(
-                            message_id,
-                            None,
-                            true,
-                            Instant::now(),
-                        );
+                        fail_thumbnail_request(app, scope, message_id);
                     }
                 }
             }
@@ -318,20 +369,28 @@ impl Desktop {
         } else {
             (self.message_scroll.visible_range(), &self.message_items)
         };
-        let mut keep = items_ref
+        let keep = items_ref
             .get(range.start..range.end)
             .map(visible_message_id_set)
             .unwrap_or_default();
-        if let Some(info_ids) = self.active_info_grid_message_ids() {
-            keep.extend(info_ids);
-        }
+        let shared_filter = self.active_info_media_tab();
+        let shared_keep: HashSet<MessageId> = self
+            .active_info_grid_message_ids()
+            .map(|ids| ids.into_iter().collect())
+            .unwrap_or_default();
         let Some(app) = self.app.as_mut() else {
             return;
         };
-        let stale = app
+        let mut stale = app
             .main
             .active_media_tracker()
             .take_stale_thumbnail_requests(&keep);
+        stale.extend(
+            app.main
+                .shared_media
+                .pages
+                .take_stale_thumbnail_requests(shared_filter, &shared_keep),
+        );
         if stale.is_empty() {
             return;
         }
@@ -349,10 +408,11 @@ impl Desktop {
         let Some(app) = self.app.as_mut() else {
             return;
         };
-        let stale = app
+        let mut stale = app
             .main
             .active_media_tracker()
             .take_all_thumbnail_requests();
+        stale.extend(app.main.shared_media.pages.take_all_thumbnail_requests());
         if stale.is_empty() {
             return;
         }
@@ -371,8 +431,13 @@ impl Desktop {
         let visible = self.visible_media_thumbnail_commands();
         let visible_task =
             self.dispatch_thumbnail_commands_for(visible, ThumbnailTrackerScope::Active);
+        let info_filter = self.active_info_media_tab();
         let info = self.info_media_thumbnail_commands();
-        let info_task = self.dispatch_thumbnail_commands_for(info, ThumbnailTrackerScope::ChatPane);
+        let info_task = match info_filter {
+            Some(filter) => self
+                .dispatch_thumbnail_commands_for(info, ThumbnailTrackerScope::SharedMedia(filter)),
+            None => Task::none(),
+        };
         Task::batch([visible_task, info_task])
     }
 }
@@ -397,9 +462,10 @@ mod tests {
         let peer = PeerId(77);
         app.main.chat_pane.select(peer);
         app.main.info_panel = Some(InfoPanel::ChatInfo);
+        let mut messages = Vec::new();
         for (index, kind) in kinds.iter().enumerate() {
             let id = MessageId(index as i32 + 1);
-            app.main.chat_pane.upsert_message(CoreMessage {
+            messages.push(CoreMessage {
                 id,
                 peer_id: peer,
                 sender_id: None,
@@ -429,6 +495,24 @@ mod tests {
                 send_state: SendState::Sent,
                 local_id: None,
             });
+        }
+        messages.sort_by_key(|message| message.date);
+        messages.reverse();
+        for filter in [SharedMediaFilter::Photos, SharedMediaFilter::Videos] {
+            let _ = app.main.shared_media.pages.ensure_loaded(peer, filter);
+            app.main
+                .shared_media
+                .pages
+                .apply_event(&tgx_core::api::Event::SharedMediaLoaded {
+                    request_id: RequestId(0),
+                    peer_id: peer,
+                    filter,
+                    page: tgx_core::model::SharedMediaPage {
+                        total: messages.len() as u32,
+                        messages: messages.clone(),
+                        next_offset_id: None,
+                    },
+                });
         }
         let mut desktop = Desktop {
             app: Some(app),
@@ -501,11 +585,17 @@ mod tests {
     }
 
     fn pending_thumbnails(desktop: &Desktop, max_id: i32) -> usize {
-        let tracker = &desktop.app.as_ref().unwrap().main.chat_pane.media;
-        (1..=max_id)
-            .map(MessageId)
-            .filter(|message_id| tracker.has_pending_thumbnail(*message_id))
-            .count()
+        let pages = &desktop.app.as_ref().unwrap().main.shared_media.pages;
+        pages
+            .tabs
+            .values()
+            .map(|tab| {
+                (1..=max_id)
+                    .map(MessageId)
+                    .filter(|message_id| tab.media.has_pending_thumbnail(*message_id))
+                    .count()
+            })
+            .sum()
     }
 
     fn deliver_thumbnail(desktop: &mut Desktop, peer_id: PeerId, message_id: MessageId) {
@@ -514,7 +604,8 @@ mod tests {
             .as_mut()
             .unwrap()
             .main
-            .chat_pane
+            .shared_media
+            .pages
             .apply_event(&Event::ThumbnailReady {
                 request_id: RequestId(0),
                 peer_id,
@@ -591,7 +682,8 @@ mod tests {
             .as_mut()
             .unwrap()
             .main
-            .chat_pane
+            .shared_media
+            .pages
             .apply_event(&Event::ThumbnailFailed {
                 request_id: RequestId(0),
                 peer_id: peer,
@@ -642,6 +734,28 @@ mod tests {
         assert_eq!(
             command_message_ids(&videos),
             vec![MessageId(4), MessageId(2)]
+        );
+    }
+
+    #[test]
+    fn info_grid_thumbnails_only_cover_visible_rows() {
+        let (_dir, mut desktop) = desktop_with_media(&[MediaKind::Photo; 30]);
+        let first = desktop.info_media_thumbnail_commands();
+        assert_eq!(
+            command_message_ids(&first),
+            vec![MessageId(30), MessageId(29), MessageId(28)]
+        );
+
+        let pages = &mut desktop.app.as_mut().unwrap().main.shared_media.pages;
+        pages.scroll_offset = 730.0;
+        pages.viewport_height = 99.0 * 2.0;
+        desktop.cancel_stale_thumbnail_requests();
+        assert_eq!(pending_thumbnails(&desktop, 30), 0);
+        desktop.info_tab = InfoTab::Media;
+        let scrolled = desktop.info_media_thumbnail_commands();
+        assert_eq!(
+            command_message_ids(&scrolled),
+            vec![MessageId(12), MessageId(11), MessageId(10)]
         );
     }
 }

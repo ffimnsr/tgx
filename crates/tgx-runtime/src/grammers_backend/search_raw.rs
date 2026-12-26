@@ -85,6 +85,15 @@ impl GrammersBackend {
         client: &Client,
         response: tl::enums::messages::Messages,
     ) -> SearchPage {
+        self.convert_raw_messages_page(client, response, RAW_SEARCH_LIMIT as usize)
+    }
+
+    pub(super) fn convert_raw_messages_page(
+        &self,
+        client: &Client,
+        response: tl::enums::messages::Messages,
+        limit: usize,
+    ) -> SearchPage {
         let (raw_messages, chats, users, total) = match response {
             tl::enums::messages::Messages::Messages(data) => {
                 let total = data.messages.len() as u32;
@@ -110,7 +119,6 @@ impl GrammersBackend {
         for (peer_id, peer_ref) in raw_peer_refs(&chats, &users) {
             self.cache_peer_ref(peer_id, peer_ref);
         }
-        let limit = RAW_SEARCH_LIMIT as usize;
         let messages: Vec<Message> = raw_messages
             .iter()
             .filter_map(|raw| match raw {

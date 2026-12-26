@@ -206,6 +206,26 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                     Ok(ActorReply::SharedMediaCounts(counts))
                 });
             }
+            Command::LoadSharedMedia {
+                peer_id,
+                filter,
+                offset_id,
+                limit,
+            } => {
+                self.pending_shared_media
+                    .insert(request_id, (peer_id, filter));
+                let backend = self.backend.clone();
+                self.spawn_request(request_id, RequestKind::LoadSharedMedia, async move {
+                    let page = backend
+                        .load_shared_media(peer_id, filter, offset_id, limit)
+                        .await?;
+                    Ok(ActorReply::SharedMediaPage {
+                        peer_id,
+                        filter,
+                        page,
+                    })
+                });
+            }
             _ => {}
         }
     }

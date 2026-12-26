@@ -17,7 +17,7 @@ use tgx_core::model::{
     ChatAdminRights, ChatFullInfo, ChatStatistics, Folder, FolderId, GroupCallConnection,
     GroupCallParticipantEdit, InlineBotResults, InstantViewPage, InviteInfo, InviteLink, Message,
     MessageEntity, MessageId, NewsFeedPage, NewsFeedType, NewsPosition, Peer, PeerId, ReactionKind,
-    SharedMediaCounts, StickerCatalog, TranslatedMessage,
+    SharedMediaCounts, SharedMediaFilter, SharedMediaPage, StickerCatalog, TranslatedMessage,
 };
 use tgx_core::session::{SessionLock, SessionOptions};
 
@@ -292,6 +292,12 @@ pub enum FakeCall {
     LoadSharedMediaCounts {
         peer_id: PeerId,
     },
+    LoadSharedMedia {
+        peer_id: PeerId,
+        filter: SharedMediaFilter,
+        offset_id: Option<MessageId>,
+        limit: u32,
+    },
     StartCall {
         peer_id: PeerId,
         video: bool,
@@ -414,6 +420,7 @@ struct FakeState {
     chat_admin_results: VecDeque<Result<ChatFullInfo, ApiError>>,
     chat_stats_results: VecDeque<Result<ChatStatistics, ApiError>>,
     shared_media_counts_results: VecDeque<Result<SharedMediaCounts, ApiError>>,
+    shared_media_results: VecDeque<Result<SharedMediaPage, ApiError>>,
     leave_chat_results: VecDeque<Result<(), ApiError>>,
     call_start_results: VecDeque<Result<CallSession, ApiError>>,
     call_accept_results: VecDeque<Result<CallSession, ApiError>>,
@@ -513,6 +520,7 @@ impl FakeBackend {
             chat_admin_results: VecDeque::new(),
             chat_stats_results: VecDeque::new(),
             shared_media_counts_results: VecDeque::new(),
+            shared_media_results: VecDeque::new(),
             leave_chat_results: VecDeque::new(),
             call_start_results: VecDeque::new(),
             call_accept_results: VecDeque::new(),
@@ -920,30 +928,6 @@ impl FakeBackend {
     pub fn push_join_channel(&self, result: Result<(), ApiError>) {
         lock_push(&self.state, |state| {
             state.join_channel_results.push_back(result)
-        });
-    }
-
-    pub fn push_chat_admin(&self, result: Result<ChatFullInfo, ApiError>) {
-        lock_push(&self.state, |state| {
-            state.chat_admin_results.push_back(result)
-        });
-    }
-
-    pub fn push_chat_stats(&self, result: Result<ChatStatistics, ApiError>) {
-        lock_push(&self.state, |state| {
-            state.chat_stats_results.push_back(result)
-        });
-    }
-
-    pub fn push_shared_media_counts(&self, result: Result<SharedMediaCounts, ApiError>) {
-        lock_push(&self.state, |state| {
-            state.shared_media_counts_results.push_back(result)
-        });
-    }
-
-    pub fn push_leave_chat(&self, result: Result<(), ApiError>) {
-        lock_push(&self.state, |state| {
-            state.leave_chat_results.push_back(result)
         });
     }
 }

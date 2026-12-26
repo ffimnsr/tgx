@@ -798,6 +798,13 @@ impl MainState {
                 }
             }
         }
+        for (peer, message_id, path) in &completed {
+            if self.shared_media.pages.message_peer(*message_id) == Some(*peer) {
+                self.shared_media
+                    .pages
+                    .mark_downloaded(*message_id, path.clone());
+            }
+        }
     }
 
     pub fn refresh_screens(&mut self) {

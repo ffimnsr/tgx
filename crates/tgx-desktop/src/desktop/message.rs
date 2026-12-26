@@ -112,6 +112,11 @@ pub enum Message {
     ToggleInfoPanel,
     CloseInfoPanel,
     SelectInfoTab(InfoTab),
+    InfoPanelScrolled {
+        offset_y: f32,
+        viewport_height: f32,
+        content_height: f32,
+    },
     ToggleChatSearch,
     ChatSearchQuery(String),
     ChatSearchNext,

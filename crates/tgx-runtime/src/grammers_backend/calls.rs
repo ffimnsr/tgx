@@ -152,6 +152,21 @@ macro_rules! grammers_call_methods {
                     .await
             })
         }
+
+        fn load_shared_media(
+            &self,
+            peer_id: PeerId,
+            filter: tgx_core::model::SharedMediaFilter,
+            offset_id: Option<MessageId>,
+            limit: u32,
+        ) -> BoxFuture<Result<tgx_core::model::SharedMediaPage, ApiError>> {
+            let backend = self.clone();
+            Box::pin(async move {
+                backend
+                    .load_shared_media_impl(peer_id, filter, offset_id, limit)
+                    .await
+            })
+        }
     };
 }
 

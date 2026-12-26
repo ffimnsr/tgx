@@ -49,6 +49,7 @@ pub mod security_shell;
 pub mod settings;
 pub mod settings_shell;
 pub mod shared_media;
+pub mod shared_media_pages;
 pub mod shortcuts;
 pub mod theme;
 pub mod toast;

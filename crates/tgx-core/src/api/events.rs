@@ -5,7 +5,7 @@ use crate::model::{
     ChatFullInfo, ChatStatistics, Dialog, Folder, GroupCallInfo, GroupCallParticipant,
     InlineBotResults, InstantViewPage, InviteInfo, InviteLink, LocalMessageId, Message, MessageId,
     MessageReaction, NewsFeedPage, NewsPosition, Peer, PeerId, ReplyMarkup, RequestId,
-    SharedMediaCounts, StickerCatalog, TranslatedMessage,
+    SharedMediaCounts, SharedMediaFilter, SharedMediaPage, StickerCatalog, TranslatedMessage,
 };
 use serde::{Deserialize, Serialize};
 
@@ -369,6 +369,18 @@ pub enum Event {
         request_id: RequestId,
         error: ApiError,
     },
+    SharedMediaLoaded {
+        request_id: RequestId,
+        peer_id: PeerId,
+        filter: SharedMediaFilter,
+        page: SharedMediaPage,
+    },
+    SharedMediaFailed {
+        request_id: RequestId,
+        peer_id: PeerId,
+        filter: SharedMediaFilter,
+        error: ApiError,
+    },
     ChatLeft {
         request_id: RequestId,
         peer_id: PeerId,
@@ -506,5 +518,21 @@ mod tests {
         let json = serde_json::to_string(&event).unwrap();
         let decoded: Event = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded, event);
+    }
+
+    #[test]
+    fn test_shared_media_event_roundtrip() {
+        let event = Event::SharedMediaLoaded {
+            request_id: RequestId(1),
+            peer_id: PeerId(2),
+            filter: SharedMediaFilter::Videos,
+            page: SharedMediaPage {
+                messages: Vec::new(),
+                total: 12,
+                next_offset_id: Some(MessageId(7)),
+            },
+        };
+        let json = serde_json::to_string(&event).unwrap();
+        assert_eq!(serde_json::from_str::<Event>(&json).unwrap(), event);
     }
 }

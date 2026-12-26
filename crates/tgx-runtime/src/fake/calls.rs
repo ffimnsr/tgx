@@ -98,6 +98,16 @@ macro_rules! fake_call_methods {
         ) -> BoxFuture<Result<(), ApiError>> {
             self.set_group_call_join_muted_impl(peer_id, join_muted)
         }
+
+        fn load_shared_media(
+            &self,
+            peer_id: PeerId,
+            filter: tgx_core::model::SharedMediaFilter,
+            offset_id: Option<MessageId>,
+            limit: u32,
+        ) -> BoxFuture<Result<tgx_core::model::SharedMediaPage, ApiError>> {
+            self.load_shared_media_impl(peer_id, filter, offset_id, limit)
+        }
     };
 }
 
