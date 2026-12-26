@@ -435,6 +435,15 @@ impl ChatListState {
         &self.order
     }
 
+    /// Every known dialog in Telegram order, ignoring active folder and search
+    /// filters. Forward pickers must offer all destinations, not just rows
+    /// currently visible in the chat list.
+    pub fn all_dialog_peer_ids(&self) -> Vec<PeerId> {
+        let mut ids: Vec<PeerId> = self.dialogs.keys().copied().collect();
+        ids.sort_by(|a, b| self.compare(*a, *b));
+        ids
+    }
+
     pub fn dialog(&self, peer_id: PeerId) -> Option<&Dialog> {
         self.dialogs.get(&peer_id)
     }

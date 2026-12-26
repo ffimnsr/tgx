@@ -567,7 +567,7 @@ mod tests {
             media_viewer_open: false,
             video_frame_handle: None,
             selectable_text: Default::default(),
-            forward_message_ids: None,
+            forward_picker: None,
             history_cache: DesktopHistoryCache::default(),
         };
         desktop.sync_message_scroll();

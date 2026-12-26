@@ -163,7 +163,7 @@ fn ui_overlays_and_escape_stack_unwinds_in_tdesktop_order() {
         media_viewer_open: false,
         video_frame_handle: None,
         selectable_text: Default::default(),
-        forward_message_ids: None,
+        forward_picker: None,
         history_cache: crate::desktop::chat_cache::DesktopHistoryCache::default(),
     };
 
@@ -334,7 +334,7 @@ fn switching_chat_keeps_app_mounted_without_splash() {
         media_viewer_open: false,
         video_frame_handle: None,
         selectable_text: Default::default(),
-        forward_message_ids: None,
+        forward_picker: None,
         history_cache: crate::desktop::chat_cache::DesktopHistoryCache::default(),
     };
     let _ = desktop.update(Message::OpenChat(PeerId(42)));
@@ -431,7 +431,7 @@ fn visible_media_queues_thumbnail_once() {
         media_viewer_open: false,
         video_frame_handle: None,
         selectable_text: Default::default(),
-        forward_message_ids: None,
+        forward_picker: None,
         history_cache: crate::desktop::chat_cache::DesktopHistoryCache::default(),
     };
     desktop.sync_message_scroll();
@@ -535,7 +535,7 @@ fn media_thumbnail_event_patches_bubble_without_full_rebuild() {
         media_viewer_open: false,
         video_frame_handle: None,
         selectable_text: Default::default(),
-        forward_message_ids: None,
+        forward_picker: None,
         history_cache: crate::desktop::chat_cache::DesktopHistoryCache::default(),
     };
     desktop.sync_message_scroll();
@@ -709,7 +709,7 @@ fn runtime_events_batch_syncs_messages_even_alongside_stream_chunks() {
         media_viewer_open: false,
         video_frame_handle: None,
         selectable_text: Default::default(),
-        forward_message_ids: None,
+        forward_picker: None,
         history_cache: crate::desktop::chat_cache::DesktopHistoryCache::default(),
     };
     desktop.sync_message_scroll();
@@ -861,7 +861,7 @@ fn link_open_shows_chat_back_and_returns_to_previous_chat() {
         media_viewer_open: false,
         video_frame_handle: None,
         selectable_text: Default::default(),
-        forward_message_ids: None,
+        forward_picker: None,
         history_cache: crate::desktop::chat_cache::DesktopHistoryCache::default(),
     };
 

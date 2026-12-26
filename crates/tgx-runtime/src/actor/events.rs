@@ -536,13 +536,15 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
                 })
                 .await;
             }
-            (RequestKind::SendAlbum, ActorReply::SentMany(messages))
-            | (RequestKind::ForwardMessages, ActorReply::SentMany(messages)) => {
+            (RequestKind::SendAlbum, ActorReply::SentMany(messages)) => {
                 for message in messages {
                     self.state.upsert_message(message.clone());
                     self.persist_message(&message).await;
                     self.emit(Event::MessageUpserted { message }).await;
                 }
+            }
+            (RequestKind::ForwardMessages, ActorReply::SentMany(messages)) => {
+                self.handle_forwarded_messages(messages).await;
             }
             (RequestKind::EditMessage, ActorReply::Sent(message)) => {
                 self.state.upsert_message(message.clone());

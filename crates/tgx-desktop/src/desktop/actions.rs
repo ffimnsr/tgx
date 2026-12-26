@@ -14,6 +14,9 @@ use super::{next_language, next_theme, views_chat, views_chat_list, Desktop, Mes
 
 impl Desktop {
     pub(crate) fn handle_sync_message(&mut self, message: Message) -> Task<Message> {
+        if super::forward_picker_actions::is_forward_picker_message(&message) {
+            return self.handle_forward_picker_message(message);
+        }
         if super::community_actions::is_community_sync_message(&message) {
             let commands = self.prepare_community_message(message);
             let tasks: Vec<Task<Message>> = commands
@@ -377,7 +380,7 @@ impl Desktop {
                         return self.dispatch_command(command);
                     }
                     tgx_desktop::message_list::MessageActionOutcome::NeedsForwardTarget(ids) => {
-                        self.forward_message_ids = Some(ids);
+                        self.open_forward_picker(ids);
                     }
                     tgx_desktop::message_list::MessageActionOutcome::Confirmation { .. }
                     | tgx_desktop::message_list::MessageActionOutcome::Selected(_)
@@ -513,12 +516,6 @@ impl Desktop {
                     return iced::clipboard::write(copied);
                 }
             }
-            Message::ForwardSelectedMessages => {
-                let ids = app.main.chat_pane.selection.selected_ids();
-                if !ids.is_empty() {
-                    self.forward_message_ids = Some(ids);
-                }
-            }
             Message::DeleteSelectedMessages => {
                 if let Some(peer_id) = app.main.chat_pane.peer_id {
                     let ids = app.main.chat_pane.selection.selected_ids();
@@ -542,22 +539,6 @@ impl Desktop {
             }
             Message::CancelDeleteMessages => {
                 app.main.cancel_pending_delete();
-            }
-            Message::ConfirmForwardTo(to_peer) => {
-                let ids = self.forward_message_ids.take().unwrap_or_default();
-                app.main.chat_pane.selection.exit();
-                if let Some(from_peer) = app.main.chat_pane.peer_id {
-                    if !ids.is_empty() {
-                        return self.dispatch_command(tgx_core::api::Command::ForwardMessages {
-                            from_peer,
-                            to_peer,
-                            message_ids: ids,
-                        });
-                    }
-                }
-            }
-            Message::CancelForwardPicker => {
-                self.forward_message_ids = None;
             }
             Message::PickAttachment => {
                 let _ = app.pick_attachment_files();
@@ -940,8 +921,8 @@ impl Desktop {
                     app.main.close_picker();
                 } else if app.main.community.reaction_picker.is_some() {
                     app.main.community.close_reaction_picker();
-                } else if self.forward_message_ids.is_some() {
-                    self.forward_message_ids = None;
+                } else if self.forward_picker.is_some() {
+                    self.forward_picker = None;
                 } else if app.main.chat_pane.pending_delete.is_some() {
                     app.main.cancel_pending_delete();
                 } else if app.main.chat_pane.context_menu.is_some() {

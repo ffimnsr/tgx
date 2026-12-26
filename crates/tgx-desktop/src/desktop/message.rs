@@ -252,6 +252,8 @@ pub enum Message {
     CancelDeleteMessages,
     ConfirmForwardTo(PeerId),
     CancelForwardPicker,
+    ForwardPickerQuery(String),
+    ForwardPickerScrolled(f32),
     PickAttachment,
     RemoveAttachment(usize),
     ToggleFormattingToolbar,

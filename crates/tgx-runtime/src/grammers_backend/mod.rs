@@ -132,13 +132,30 @@ impl GrammersBackend {
         Ok(self.resilient().await?.client().await)
     }
 
+    fn is_self_peer(&self, peer_id: PeerId) -> bool {
+        self.account_id.0.parse::<i64>().ok() == Some(peer_id.0)
+    }
+
     async fn resolve_peer_ref(&self, peer_id: PeerId) -> Result<PeerRef, ApiError> {
-        if let Ok(cache) = self.inner.peer_cache.lock() {
-            if let Some(peer_ref) = cache.get(&peer_id.0) {
-                return Ok(*peer_ref);
+        let self_peer = self.is_self_peer(peer_id);
+        if !self_peer {
+            if let Ok(cache) = self.inner.peer_cache.lock() {
+                if let Some(peer_ref) = cache.get(&peer_id.0) {
+                    return Ok(*peer_ref);
+                }
             }
         }
         let resilient = self.resilient().await?;
+        // Forwarding to Saved Messages must target `inputPeerSelf` rather than
+        // a regular user ref, which some accounts/sessions reject.
+        if self_peer {
+            if let Some(peer_ref) = resilient.peer_ref(SessionPeerId::self_user()).await {
+                if let Ok(mut cache) = self.inner.peer_cache.lock() {
+                    cache.insert(peer_id.0, peer_ref);
+                }
+                return Ok(peer_ref);
+            }
+        }
         let mut candidates = Vec::new();
         if let Some(id) = SessionPeerId::user(peer_id.0) {
             candidates.push(id);
@@ -328,4 +345,22 @@ pub(super) fn invocation_error(error: impl std::fmt::Display) -> ApiError {
 
 pub(super) fn anyhow_error(error: anyhow::Error) -> ApiError {
     ApiError::from(CoreError::from_message(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn self_peer_matches_account_id() {
+        let backend = GrammersBackend::new(
+            "777",
+            12345,
+            "0123456789abcdef0123456789abcdef",
+            PathBuf::from("session"),
+            SessionOptions::default(),
+        );
+        assert!(backend.is_self_peer(PeerId(777)));
+        assert!(!backend.is_self_peer(PeerId(778)));
+    }
 }

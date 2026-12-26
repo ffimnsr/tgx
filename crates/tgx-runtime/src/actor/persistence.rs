@@ -258,6 +258,61 @@ impl<B: RuntimeBackend> RuntimeActor<B> {
         ))
     }
 
+    /// Persist forwarded messages and materialize/refresh their destination
+    /// dialog so destinations without a loaded dialog (for example Saved
+    /// Messages) appear in the chat list.
+    pub(super) async fn handle_forwarded_messages(&mut self, messages: Vec<Message>) {
+        for message in messages {
+            if self.state.upsert_message(message.clone()) {
+                self.persist_message(&message).await;
+            }
+            if message.id.0 > 0 {
+                if !self.state.dialogs.contains_key(&message.peer_id) {
+                    if let Some((dialog, peer)) = self.dialog_from_message(&message) {
+                        self.state.dialogs.insert(dialog.peer_id, dialog.clone());
+                        self.state
+                            .unread
+                            .insert(dialog.peer_id, dialog.unread_count);
+                        self.state
+                            .set_dialog_preview(dialog.peer_id, message.preview_line());
+                        self.persist.enqueue_peer(&peer);
+                        self.persist_dialog(&dialog);
+                        self.emit(Event::DialogsLoaded {
+                            request_id: RequestId(0),
+                            dialogs: vec![dialog],
+                            peers: vec![peer],
+                        })
+                        .await;
+                    }
+                } else {
+                    let updated = self
+                        .state
+                        .dialogs
+                        .get_mut(&message.peer_id)
+                        .and_then(|dialog| {
+                            let advanced = dialog
+                                .last_message_id
+                                .map(|id| message.id > id)
+                                .unwrap_or(true);
+                            if !advanced {
+                                return None;
+                            }
+                            dialog.last_message_id = Some(message.id);
+                            dialog.last_message_date = Some(message.date);
+                            dialog.sort_key = message.date;
+                            Some(dialog.clone())
+                        });
+                    if let Some(dialog) = updated {
+                        self.state
+                            .set_dialog_preview(message.peer_id, message.preview_line());
+                        self.persist_dialog(&dialog);
+                    }
+                }
+            }
+            self.emit(Event::MessageUpserted { message }).await;
+        }
+    }
+
     pub(super) async fn handle_update(&mut self, envelope: UpdateEnvelope) {
         let UpdateEnvelope { cursor, payload } = envelope;
         let now = Instant::now();

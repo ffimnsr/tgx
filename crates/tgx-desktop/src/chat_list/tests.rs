@@ -220,6 +220,24 @@ fn folders_filter_rows_and_report_counts() {
 }
 
 #[test]
+fn all_dialog_peer_ids_ignore_active_folder_and_search_filters() {
+    let mut list = ChatListState::new();
+    list.apply_dialogs(
+        vec![dialog(10, 0, 100), dialog(11, 0, 90), dialog(12, 0, 80)],
+        vec![peer(10, "Alice"), peer(11, "Bob"), peer(12, "Carol")],
+    );
+    list.apply_folders(vec![folder(2, "Work", &[10])]);
+    assert!(list.set_active_folder(Some(FolderId(2))));
+    assert!(list.set_query("Bob", Instant::now()));
+
+    assert!(list.peer_ids().is_empty());
+    assert_eq!(
+        list.all_dialog_peer_ids(),
+        vec![PeerId(10), PeerId(11), PeerId(12)]
+    );
+}
+
+#[test]
 fn folder_type_rules_match_groups_and_broadcasts() {
     let mut list = ChatListState::new();
     let mut group_peer = peer(10, "Group");

@@ -12,6 +12,9 @@ mod community_actions;
 #[cfg(test)]
 mod download_tests;
 mod downloads_actions;
+mod forward_picker_actions;
+#[cfg(test)]
+mod forward_picker_tests;
 mod icons;
 mod image_cache;
 mod interactions;
@@ -168,7 +171,7 @@ pub struct Desktop {
     pub(crate) media_viewer_open: bool,
     pub(crate) video_frame_handle: Option<(u64, iced::widget::image::Handle)>,
     pub(crate) selectable_text: HashMap<(PeerId, MessageId), iced::widget::text_editor::Content>,
-    pub(crate) forward_message_ids: Option<Vec<MessageId>>,
+    pub(crate) forward_picker: Option<tgx_desktop::forward_picker::ForwardPickerState>,
     pub(crate) history_cache: chat_cache::DesktopHistoryCache,
 }
 
@@ -234,7 +237,7 @@ impl Desktop {
             media_viewer_open: false,
             video_frame_handle: None,
             selectable_text: HashMap::new(),
-            forward_message_ids: None,
+            forward_picker: None,
             history_cache: chat_cache::DesktopHistoryCache::default(),
         };
         let task = Task::perform(tasks::bootstrap(Box::new(app), paths), |app| {

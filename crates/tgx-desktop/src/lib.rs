@@ -25,6 +25,7 @@ pub mod emoji;
 pub mod error_boundary;
 pub mod event_sync;
 pub mod fonts;
+pub mod forward_picker;
 pub mod i18n;
 pub mod layout;
 pub mod local_folders;
@@ -90,6 +91,7 @@ pub use download_manager::{
     PauseOutcome, RemoveOutcome, MAX_ACTIVE_DOWNLOADS,
 };
 pub use error_boundary::{RecoveryAction, RecoveryOutcome, RecoveryScreen, StartupFailure};
+pub use forward_picker::{ForwardPickerState, ForwardTarget, SAVED_MESSAGES_TITLE};
 pub use i18n::{message_count, translate, translate_args, MessageKey, FALLBACK_LOCALE};
 pub use layout::{LayoutMode, LayoutPlan};
 pub use local_folders::{

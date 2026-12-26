@@ -796,3 +796,49 @@ async fn edit_delete_forward_and_permission_not_found_errors() {
     ));
     handle.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn forwarding_to_missing_self_dialog_creates_destination_dialog() {
+    let fake = FakeBackend::new("777");
+    fake.push_self(Ok(peer(777, "Me")));
+    let handle = spawn_runtime(fake.clone(), None, config("777"));
+
+    handle.send(Command::LoadSelf).await.unwrap();
+    recv_matching(&handle, |event| matches!(event, Event::SelfUpdated { .. })).await;
+
+    let mut forwarded = message(777, 9, "saved");
+    forwarded.outbound = true;
+    fake.push_forward(Ok(vec![forwarded]));
+    handle
+        .send(Command::ForwardMessages {
+            from_peer: PeerId(10),
+            to_peer: PeerId(777),
+            message_ids: vec![MessageId(1)],
+        })
+        .await
+        .unwrap();
+
+    let loaded = recv_matching(&handle, |event| {
+        matches!(event, Event::DialogsLoaded { .. })
+    })
+    .await;
+    match loaded {
+        Event::DialogsLoaded { dialogs, peers, .. } => {
+            assert_eq!(dialogs.len(), 1);
+            assert_eq!(dialogs[0].peer_id, PeerId(777));
+            assert_eq!(peers.len(), 1);
+            assert_eq!(peers[0].id, PeerId(777));
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+    let upserted = recv_matching(&handle, |event| {
+        matches!(event, Event::MessageUpserted { .. })
+    })
+    .await;
+    assert!(matches!(
+        upserted,
+        Event::MessageUpserted { message }
+            if message.id == MessageId(9) && message.peer_id == PeerId(777)
+    ));
+    handle.shutdown().await.unwrap();
+}

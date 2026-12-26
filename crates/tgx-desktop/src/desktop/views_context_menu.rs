@@ -2,13 +2,14 @@
 //! picker, and delete confirmation dialog for `CHAT-04`.
 
 use iced::widget::{
-    button, column, container, mouse_area, row, scrollable, space, stack, text, Column, Row,
+    button, column, container, mouse_area, row, scrollable, space, stack, text, text_input, Column,
+    Row,
 };
 use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
 use tgx_core::model::PeerKind;
 use tgx_core::session::unix_timestamp;
-use tgx_desktop::chat_list::{dialog_is_muted, ChatContextAction};
+use tgx_desktop::chat_list::{dialog_is_muted, visible_range, ChatContextAction};
 use tgx_desktop::i18n::MessageKey;
 use tgx_desktop::message_list::MessageContextAction;
 use tgx_desktop::theme::ThemePalette;
@@ -645,51 +646,105 @@ pub fn chat_header_menu_overlay<'a>(
     Some(stack![backdrop, positioned].width(Fill).height(Fill).into())
 }
 
+const FORWARD_PICKER_ROW_HEIGHT: f32 = 40.0;
+const FORWARD_PICKER_VIEWPORT_HEIGHT: f32 = 260.0;
+const FORWARD_PICKER_OVERSCAN: usize = 4;
+const FORWARD_PICKER_SCROLL_ID: &str = "tgx-forward-picker-list";
+
+pub(super) fn forward_picker_scroll_id() -> iced::widget::Id {
+    iced::widget::Id::new(FORWARD_PICKER_SCROLL_ID)
+}
+
 /// Target chat picker modal for forwarding one or more messages.
 pub fn forward_picker_modal<'a>(
     state: &'a Desktop,
     app: &'a App,
     palette: ThemePalette,
 ) -> Option<Element<'a, Message>> {
-    let ids = state.forward_message_ids.as_ref()?;
+    let picker = state.forward_picker.as_ref()?;
     let primary = style::color(palette.colors.text_primary);
     let secondary = style::color(palette.colors.text_secondary);
+    let accent = style::color(palette.colors.accent);
+    let targets = picker.targets(
+        &app.main.chat_list,
+        app.self_peer.as_ref(),
+        app.main.chat_pane.self_peer_id,
+    );
+    let range = visible_range(
+        targets.len(),
+        FORWARD_PICKER_ROW_HEIGHT,
+        FORWARD_PICKER_VIEWPORT_HEIGHT,
+        picker.scroll_offset(),
+        FORWARD_PICKER_OVERSCAN,
+    );
+    let top = range.start as f32 * FORWARD_PICKER_ROW_HEIGHT;
+    let bottom = targets.len().saturating_sub(range.end) as f32 * FORWARD_PICKER_ROW_HEIGHT;
 
-    let mut list = Column::new().spacing(4.0).width(Fill);
-    for &peer_id in app.main.chat_list.peer_ids().iter().take(40) {
-        let name = app
-            .main
-            .chat_list
-            .peer(peer_id)
-            .map(|p| p.display_name.clone())
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| format!("Chat {}", peer_id.0));
+    let mut list = Column::new().spacing(0.0).width(Fill);
+    if targets.is_empty() {
         list = list.push(
-            button(
-                row![
-                    text(style::truncate_line(&name, 34))
-                        .size(13)
-                        .font(style::font_medium())
-                        .color(primary),
-                    space().width(Fill),
-                ]
-                .align_y(Alignment::Center)
-                .width(Fill),
-            )
-            .on_press(Message::ConfirmForwardTo(peer_id))
-            .padding(Padding::from([8.0, 10.0]))
-            .width(Fill)
-            .style(move |_, status| style::list_item_button(&palette, false, status)),
+            container(text("No chats found").size(13).color(secondary))
+                .center_x(Fill)
+                .center_y(Fill)
+                .height(Length::Fixed(FORWARD_PICKER_VIEWPORT_HEIGHT)),
         );
+    } else {
+        if top > 0.0 {
+            list = list.push(space().height(Length::Fixed(top)));
+        }
+        for target in targets.iter().take(range.end).skip(range.start) {
+            let title = row![text(style::truncate_line(&target.title, 34))
+                .size(13)
+                .font(style::font_medium())
+                .color(primary)]
+            .align_y(Alignment::Center)
+            .width(Fill);
+            let content: Element<'a, Message> = if target.is_saved_messages {
+                row![icon(Icon::Bookmark, 15.0, accent), title]
+                    .spacing(8.0)
+                    .align_y(Alignment::Center)
+                    .width(Fill)
+                    .into()
+            } else {
+                title.into()
+            };
+            list = list.push(
+                button(content)
+                    .on_press(Message::ConfirmForwardTo(target.peer_id))
+                    .height(Length::Fixed(FORWARD_PICKER_ROW_HEIGHT))
+                    .padding(Padding::from([0.0, 10.0]))
+                    .width(Fill)
+                    .style(move |_, status| style::list_item_button(&palette, false, status)),
+            );
+        }
+        if bottom > 0.0 {
+            list = list.push(space().height(Length::Fixed(bottom)));
+        }
     }
+
+    let search = text_input("Search chats", picker.query())
+        .on_input(Message::ForwardPickerQuery)
+        .padding(Padding::from([7.0, 10.0]))
+        .size(13)
+        .style(move |_, status| style::composer_input(&palette, status))
+        .width(Fill);
+    let list_scroll = scrollable(list)
+        .id(forward_picker_scroll_id())
+        .height(Length::Fixed(FORWARD_PICKER_VIEWPORT_HEIGHT))
+        .width(Fill)
+        .style(move |_, status| style::thin_scrollable(&palette, status))
+        .on_scroll(|viewport| Message::ForwardPickerScrolled(viewport.absolute_offset().y));
 
     let modal = container(
         column![
             row![
-                text(format!("Forward {} message(s) to...", ids.len()))
-                    .size(16)
-                    .font(style::font_semibold())
-                    .color(primary),
+                text(format!(
+                    "Forward {} message(s) to...",
+                    picker.message_count()
+                ))
+                .size(16)
+                .font(style::font_semibold())
+                .color(primary),
                 space().width(Fill),
                 button(icon(Icon::Close, 16.0, secondary))
                     .on_press(Message::CancelForwardPicker)
@@ -698,9 +753,10 @@ pub fn forward_picker_modal<'a>(
             ]
             .align_y(Alignment::Center)
             .width(Fill),
-            scrollable(list).height(Length::Fixed(260.0)).width(Fill),
+            search,
+            list_scroll,
         ]
-        .spacing(12.0)
+        .spacing(10.0)
         .width(Fill),
     )
     .width(Length::Fixed(360.0))

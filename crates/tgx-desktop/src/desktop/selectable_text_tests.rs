@@ -79,7 +79,7 @@ fn inline_selectable_bubble_text_and_multi_selection_work() {
         media_viewer_open: false,
         video_frame_handle: None,
         selectable_text: Default::default(),
-        forward_message_ids: None,
+        forward_picker: None,
         history_cache: crate::desktop::chat_cache::DesktopHistoryCache::default(),
     };
 
