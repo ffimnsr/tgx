@@ -6,14 +6,45 @@ use std::time::Instant;
 use iced::Task;
 use tgx_core::api::Command;
 use tgx_core::model::{MediaKind, MessageId};
-use tgx_desktop::message_list::{MediaViewState, MessageListItem};
+use tgx_desktop::main_state::InfoPanel;
+use tgx_desktop::message_list::{MediaTracker, MediaViewState, MessageListItem};
 use tgx_desktop::Screen;
 
 use super::image_cache::PRIORITY_CHAT_BASE;
 use super::shimmer::supports_preview;
-use super::{Desktop, Message};
+use super::{Desktop, InfoTab, Message};
 
 const MAX_THUMBNAIL_REQUESTS_PER_TICK: usize = 4;
+const MAX_INFO_THUMBNAIL_CONCURRENT: usize = 3;
+
+#[derive(Clone, Copy)]
+enum ThumbnailTrackerScope {
+    Active,
+    ChatPane,
+}
+
+fn thumbnail_tracker(
+    app: &mut tgx_desktop::App,
+    scope: ThumbnailTrackerScope,
+) -> &mut MediaTracker {
+    match scope {
+        ThumbnailTrackerScope::Active => app.main.active_media_tracker(),
+        ThumbnailTrackerScope::ChatPane => &mut app.main.chat_pane.media,
+    }
+}
+
+fn info_grid_message_ids(state: &Desktop, videos_only: bool) -> Vec<MessageId> {
+    super::views_info_shared::iter_bubbles(state)
+        .into_iter()
+        .filter(|bubble| {
+            bubble.media.as_ref().is_some_and(|media| {
+                super::views_info_shared::matches_grid_kind(media.kind, videos_only)
+            })
+        })
+        .take(super::views_info_shared::MAX_GRID_ITEMS)
+        .map(|bubble| bubble.message_id)
+        .collect()
+}
 
 fn needs_thumbnail(media: &MediaViewState) -> bool {
     supports_preview(media.kind) && media.preview_path().is_none()
@@ -85,6 +116,69 @@ fn is_thumbnail_kind(kind: MediaKind) -> bool {
 }
 
 impl Desktop {
+    fn active_info_media_tab(&self) -> Option<bool> {
+        let app = self.app.as_ref()?;
+        if app.screen != Screen::Main || app.main.info_panel != Some(InfoPanel::ChatInfo) {
+            return None;
+        }
+        match self.info_tab {
+            InfoTab::Media => Some(false),
+            InfoTab::Videos => Some(true),
+            _ => None,
+        }
+    }
+
+    fn active_info_grid_message_ids(&self) -> Option<Vec<MessageId>> {
+        let videos_only = self.active_info_media_tab()?;
+        Some(info_grid_message_ids(self, videos_only))
+    }
+
+    /// Queue shared-media grid thumbnails with a hard in-flight cap so opening
+    /// Photos/Videos never floods the runtime with dozens of parallel downloads.
+    fn info_media_thumbnail_commands(&mut self) -> Vec<Command> {
+        let Some(videos_only) = self.active_info_media_tab() else {
+            return Vec::new();
+        };
+        let candidates = info_grid_message_ids(self, videos_only);
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let Some(app) = self.app.as_mut() else {
+            return Vec::new();
+        };
+        let Some(peer_id) = app.main.chat_pane.peer_id else {
+            return Vec::new();
+        };
+        let tracker = &mut app.main.chat_pane.media;
+        let pending = candidates
+            .iter()
+            .filter(|message_id| tracker.has_pending_thumbnail(**message_id))
+            .count();
+        if pending >= MAX_INFO_THUMBNAIL_CONCURRENT {
+            return Vec::new();
+        }
+        let mut slots = MAX_INFO_THUMBNAIL_CONCURRENT - pending;
+        let now = Instant::now();
+        let mut commands = Vec::new();
+        for message_id in candidates {
+            if slots == 0 {
+                break;
+            }
+            let needs = tracker.get(message_id).is_some_and(needs_thumbnail);
+            if !needs {
+                continue;
+            }
+            if tracker.request_thumbnail_at(message_id, now) {
+                commands.push(Command::DownloadThumbnail {
+                    peer_id,
+                    message_id,
+                });
+                slots -= 1;
+            }
+        }
+        commands
+    }
+
     /// Lower priority values decode first. Center-of-viewport rows win over
     /// overscan and stale scroll positions.
     pub(super) fn media_decode_priority(&self, index: usize) -> u64 {
@@ -168,17 +262,20 @@ impl Desktop {
         commands
     }
 
-    fn dispatch_thumbnail_commands(&mut self, commands: Vec<Command>) -> Task<Message> {
+    fn dispatch_thumbnail_commands_for(
+        &mut self,
+        commands: Vec<Command>,
+        scope: ThumbnailTrackerScope,
+    ) -> Task<Message> {
         if commands.is_empty() {
             return Task::none();
         }
         let Some(runtime) = self.app.as_ref().and_then(|app| app.runtime.clone()) else {
             if let Some(app) = self.app.as_mut() {
+                let tracker = thumbnail_tracker(app, scope);
                 for command in commands {
                     if let Command::DownloadThumbnail { message_id, .. } = command {
-                        app.main
-                            .active_media_tracker()
-                            .cancel_thumbnail_request(message_id);
+                        tracker.cancel_thumbnail_request(message_id);
                     }
                 }
             }
@@ -192,14 +289,13 @@ impl Desktop {
             match runtime.try_send(command) {
                 Ok(request_id) => {
                     if let Some(app) = self.app.as_mut() {
-                        app.main
-                            .active_media_tracker()
+                        thumbnail_tracker(app, scope)
                             .note_thumbnail_request(message_id, request_id);
                     }
                 }
                 Err(_) => {
                     if let Some(app) = self.app.as_mut() {
-                        app.main.active_media_tracker().on_thumbnail_failed(
+                        thumbnail_tracker(app, scope).on_thumbnail_failed(
                             message_id,
                             None,
                             true,
@@ -222,10 +318,13 @@ impl Desktop {
         } else {
             (self.message_scroll.visible_range(), &self.message_items)
         };
-        let keep = items_ref
+        let mut keep = items_ref
             .get(range.start..range.end)
             .map(visible_message_id_set)
             .unwrap_or_default();
+        if let Some(info_ids) = self.active_info_grid_message_ids() {
+            keep.extend(info_ids);
+        }
         let Some(app) = self.app.as_mut() else {
             return;
         };
@@ -269,14 +368,160 @@ impl Desktop {
 
     pub(super) fn media_thumbnail_task(&mut self) -> Task<Message> {
         self.cancel_stale_thumbnail_requests();
-        let commands = self.visible_media_thumbnail_commands();
-        self.dispatch_thumbnail_commands(commands)
+        let visible = self.visible_media_thumbnail_commands();
+        let visible_task =
+            self.dispatch_thumbnail_commands_for(visible, ThumbnailTrackerScope::Active);
+        let info = self.info_media_thumbnail_commands();
+        let info_task = self.dispatch_thumbnail_commands_for(info, ThumbnailTrackerScope::ChatPane);
+        Task::batch([visible_task, info_task])
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
+    use tgx_core::api::{Event, RequestId};
+    use tgx_core::model::{Media, MediaId, Message as CoreMessage, PeerId, SendState};
+    use tgx_desktop::message_list::{VirtualList, DEFAULT_MESSAGE_ESTIMATE};
+    use tgx_desktop::App;
+
     use super::*;
+    use crate::desktop::chat_cache::DesktopHistoryCache;
+    use crate::desktop::{DesktopPaths, InfoTab, INITIAL_WINDOW_HEIGHT, MESSAGE_OVERSCAN};
+
+    fn desktop_with_media(kinds: &[MediaKind]) -> (tempfile::TempDir, Desktop) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut app = App::new_booting(dir.path().join("missing-config.toml"));
+        app.screen = Screen::Main;
+        let peer = PeerId(77);
+        app.main.chat_pane.select(peer);
+        app.main.info_panel = Some(InfoPanel::ChatInfo);
+        for (index, kind) in kinds.iter().enumerate() {
+            let id = MessageId(index as i32 + 1);
+            app.main.chat_pane.upsert_message(CoreMessage {
+                id,
+                peer_id: peer,
+                sender_id: None,
+                date: 1_700_000_000 + index as i64,
+                edit_date: None,
+                text: String::new(),
+                entities: Vec::new(),
+                media: Some(Media {
+                    id: MediaId(format!("media-{index}")),
+                    kind: *kind,
+                    mime_type: Some("application/octet-stream".into()),
+                    size: Some(1024),
+                    file_name: None,
+                    width: None,
+                    height: None,
+                    duration: Some(5),
+                    downloadable: true,
+                    waveform: None,
+                }),
+                reply_to_message_id: None,
+                grouped_id: None,
+                forward_from: None,
+                outbound: false,
+                service: None,
+                reactions: Vec::new(),
+                comments: None,
+                send_state: SendState::Sent,
+                local_id: None,
+            });
+        }
+        let mut desktop = Desktop {
+            app: Some(app),
+            paths: DesktopPaths {
+                config_path: dir.path().join("config.toml"),
+                db_path: dir.path().join("store.db"),
+                session_path: dir.path().join("session"),
+                cache_root: None,
+            },
+            message_scroll: VirtualList::estimated(
+                0,
+                DEFAULT_MESSAGE_ESTIMATE,
+                520.0,
+                MESSAGE_OVERSCAN,
+            ),
+            message_items: Vec::new(),
+            message_index: HashMap::new(),
+            comment_scroll: VirtualList::estimated(
+                0,
+                DEFAULT_MESSAGE_ESTIMATE,
+                520.0,
+                MESSAGE_OVERSCAN,
+            ),
+            comment_items: Vec::new(),
+            last_comment_revision: 0,
+            last_comment_origin: None,
+            last_comment_peers_revision: 0,
+            applied_comment_scroll_offset: 0.0,
+            comment_scroll_targets: Vec::new(),
+            comment_stick_bottom: true,
+            last_render_revision: 0,
+            last_non_append_revision: 0,
+            last_peers_revision: 0,
+            cached_message_count: 0,
+            applied_scroll_offset: 0.0,
+            programmatic_scroll_targets: Vec::new(),
+            scroll_thumb_deadline: None,
+            shimmer_frame: 0,
+            last_chat: None,
+            last_first_message: None,
+            last_screen: Some(Screen::Main),
+            window_height: INITIAL_WINDOW_HEIGHT,
+            runtime_starting: false,
+            status_error: None,
+            closing: false,
+            drawer_accounts_open: false,
+            settings_home: false,
+            info_tab: InfoTab::Media,
+            player: tgx_desktop::media::MediaPlaybackController::new(),
+            voice_recorder: tgx_desktop::media::VoiceRecorder::new(),
+            call_rtc: Default::default(),
+            media_viewer_open: false,
+            video_frame_handle: None,
+            selectable_text: Default::default(),
+            forward_message_ids: None,
+            history_cache: DesktopHistoryCache::default(),
+        };
+        desktop.sync_message_scroll();
+        (dir, desktop)
+    }
+
+    fn command_message_ids(commands: &[Command]) -> Vec<MessageId> {
+        commands
+            .iter()
+            .map(|command| match command {
+                Command::DownloadThumbnail { message_id, .. } => *message_id,
+                _ => panic!("unexpected command"),
+            })
+            .collect()
+    }
+
+    fn pending_thumbnails(desktop: &Desktop, max_id: i32) -> usize {
+        let tracker = &desktop.app.as_ref().unwrap().main.chat_pane.media;
+        (1..=max_id)
+            .map(MessageId)
+            .filter(|message_id| tracker.has_pending_thumbnail(*message_id))
+            .count()
+    }
+
+    fn deliver_thumbnail(desktop: &mut Desktop, peer_id: PeerId, message_id: MessageId) {
+        desktop
+            .app
+            .as_mut()
+            .unwrap()
+            .main
+            .chat_pane
+            .apply_event(&Event::ThumbnailReady {
+                request_id: RequestId(0),
+                peer_id,
+                message_id,
+                path: format!("thumb-{}.jpg", message_id.0),
+            });
+    }
 
     #[test]
     fn center_nearest_ids_are_ordered_first() {
@@ -299,5 +544,104 @@ mod tests {
         assert!(is_thumbnail_kind(MediaKind::Sticker));
         assert!(!is_thumbnail_kind(MediaKind::Audio));
         assert!(!is_thumbnail_kind(MediaKind::Voice));
+    }
+
+    #[test]
+    fn info_media_thumbnails_queue_three_at_a_time_and_refill() {
+        let (_dir, mut desktop) = desktop_with_media(&[MediaKind::Photo; 7]);
+        let peer = PeerId(77);
+
+        let first = desktop.info_media_thumbnail_commands();
+        assert_eq!(
+            command_message_ids(&first),
+            vec![MessageId(7), MessageId(6), MessageId(5)]
+        );
+        assert!(desktop.info_media_thumbnail_commands().is_empty());
+        assert_eq!(pending_thumbnails(&desktop, 7), 3);
+
+        deliver_thumbnail(&mut desktop, peer, MessageId(7));
+        deliver_thumbnail(&mut desktop, peer, MessageId(6));
+        let refill = desktop.info_media_thumbnail_commands();
+        assert_eq!(
+            command_message_ids(&refill),
+            vec![MessageId(4), MessageId(3)]
+        );
+        assert!(desktop.info_media_thumbnail_commands().is_empty());
+        assert_eq!(pending_thumbnails(&desktop, 7), 3);
+
+        for message_id in [MessageId(5), MessageId(4), MessageId(3)] {
+            deliver_thumbnail(&mut desktop, peer, message_id);
+        }
+        let tail = desktop.info_media_thumbnail_commands();
+        assert_eq!(command_message_ids(&tail), vec![MessageId(2), MessageId(1)]);
+    }
+
+    #[test]
+    fn failed_info_thumbnail_frees_slot_for_next_item() {
+        let (_dir, mut desktop) = desktop_with_media(&[MediaKind::Photo; 4]);
+        let peer = PeerId(77);
+        let first = desktop.info_media_thumbnail_commands();
+        assert_eq!(
+            command_message_ids(&first),
+            vec![MessageId(4), MessageId(3), MessageId(2)]
+        );
+
+        desktop
+            .app
+            .as_mut()
+            .unwrap()
+            .main
+            .chat_pane
+            .apply_event(&Event::ThumbnailFailed {
+                request_id: RequestId(0),
+                peer_id: peer,
+                message_id: MessageId(4),
+                retryable: true,
+            });
+
+        let refill = desktop.info_media_thumbnail_commands();
+        assert_eq!(command_message_ids(&refill), vec![MessageId(1)]);
+        assert_eq!(pending_thumbnails(&desktop, 4), 3);
+    }
+
+    #[test]
+    fn info_grid_thumbnails_survive_stale_cancel_while_tab_visible() {
+        let (_dir, mut desktop) = desktop_with_media(&[MediaKind::Photo; 40]);
+        let first = desktop.info_media_thumbnail_commands();
+        assert_eq!(first.len(), 3);
+
+        desktop.message_scroll.set_scroll_offset(0.0);
+        desktop.cancel_stale_thumbnail_requests();
+        assert_eq!(pending_thumbnails(&desktop, 40), 3);
+
+        desktop.info_tab = InfoTab::Files;
+        desktop.cancel_stale_thumbnail_requests();
+        assert_eq!(pending_thumbnails(&desktop, 40), 0);
+    }
+
+    #[test]
+    fn info_grid_requests_follow_photos_and_videos_tabs() {
+        let (_dir, mut desktop) = desktop_with_media(&[
+            MediaKind::Photo,
+            MediaKind::Video,
+            MediaKind::Photo,
+            MediaKind::Animation,
+        ]);
+        let peer = PeerId(77);
+
+        let photos = desktop.info_media_thumbnail_commands();
+        assert_eq!(
+            command_message_ids(&photos),
+            vec![MessageId(3), MessageId(1)]
+        );
+        deliver_thumbnail(&mut desktop, peer, MessageId(3));
+        deliver_thumbnail(&mut desktop, peer, MessageId(1));
+
+        desktop.info_tab = InfoTab::Videos;
+        let videos = desktop.info_media_thumbnail_commands();
+        assert_eq!(
+            command_message_ids(&videos),
+            vec![MessageId(4), MessageId(2)]
+        );
     }
 }

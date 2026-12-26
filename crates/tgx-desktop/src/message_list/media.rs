@@ -253,6 +253,11 @@ impl MediaTracker {
         self.request_thumbnail_at(message_id, Instant::now())
     }
 
+    /// True when a thumbnail request for `message_id` is already in flight.
+    pub fn has_pending_thumbnail(&self, message_id: MessageId) -> bool {
+        self.requested_thumbnails.contains_key(&message_id)
+    }
+
     pub fn request_thumbnail_at(&mut self, message_id: MessageId, now: Instant) -> bool {
         let Some(state) = self.states.get(&message_id) else {
             return false;

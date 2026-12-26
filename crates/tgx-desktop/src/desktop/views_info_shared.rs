@@ -21,8 +21,19 @@ use super::{Desktop, InfoTab, Message};
 
 const GRID_COLUMNS: usize = 3;
 const GRID_TILE_HEIGHT: f32 = 96.0;
-const MAX_GRID_ITEMS: usize = 60;
+pub(super) const MAX_GRID_ITEMS: usize = 60;
 const MAX_LIST_ITEMS: usize = 40;
+
+pub(super) fn matches_grid_kind(kind: MediaKind, videos_only: bool) -> bool {
+    if videos_only {
+        matches!(
+            kind,
+            MediaKind::Video | MediaKind::Animation | MediaKind::VideoNote
+        )
+    } else {
+        kind == MediaKind::Photo
+    }
+}
 
 pub(super) fn subpage_content<'a>(
     state: &'a Desktop,
@@ -113,7 +124,7 @@ fn tab_button<'a>(
     .into()
 }
 
-fn iter_bubbles(state: &Desktop) -> Vec<&MessageBubble> {
+pub(super) fn iter_bubbles(state: &Desktop) -> Vec<&MessageBubble> {
     let mut out = Vec::new();
     for item in state.message_items().iter().rev() {
         match item {
@@ -160,15 +171,7 @@ fn media_grid_subpage<'a>(
         let Some(media) = &bubble.media else {
             continue;
         };
-        let matches = if videos_only {
-            matches!(
-                media.kind,
-                MediaKind::Video | MediaKind::Animation | MediaKind::VideoNote
-            )
-        } else {
-            media.kind == MediaKind::Photo
-        };
-        if !matches {
+        if !matches_grid_kind(media.kind, videos_only) {
             continue;
         }
         let month = style_ui::format_month_heading(bubble.date);
